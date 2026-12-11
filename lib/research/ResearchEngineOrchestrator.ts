@@ -32,8 +32,6 @@ import { proximityValidationEngine } from '../proximityValidationEngine';
 import { orderFlowEngine } from '../orderFlowEngine';
 import { BASE_PRICES } from '../marketData';
 import type { CurrencyPair, TimeFrame } from '../types';
-import { strategyPlatformService } from '../strategy-platform/StrategyPlatformService';
-import { externalSourceHub } from '../connectors/ExternalSourceHub';
 
 export class ResearchEngineOrchestrator {
   private static instance: ResearchEngineOrchestrator;
@@ -54,12 +52,7 @@ export class ResearchEngineOrchestrator {
   public async executeFullAnalysis(
     symbol: string,
     chartContext?: ChartLiveContext,
-    timeframe: string = '1h',
-    options?: {
-      strategyId?: string;
-      executionMode?: 'SINGLE_STRATEGY' | 'FUSION' | 'MULTI_AGENT';
-      accountEquityUsd?: number;
-    }
+    timeframe: string = '1h'
   ): Promise<ResearchReportSnapshot> {
     const startTime = performance.now();
     const resolvedSym = liveChartTelemetryService.resolveSymbol(symbol).symbol;
@@ -447,38 +440,6 @@ export class ResearchEngineOrchestrator {
       all25SubScores,
       researchDisclaimer: 'LEGAL & RESEARCH COMPLIANCE DISCLAIMER: This platform is an automated multi-agent algorithmic research engine designed solely for institutional research, backtesting, and market observation. All analytical outputs, scores, grades, entries, and synthetic theses are strictly grounded in the real-time Chart.js WebSocket/SSE stream and community chat transcripts, strictly prohibiting hallucinated pricing. No output constitutes financial advice, recommendation, or solicitation.',
     };
-
-    try {
-      const execMode = options?.executionMode ?? (options?.strategyId && options.strategyId !== 'fusion' ? 'SINGLE_STRATEGY' : 'FUSION');
-      const stratExec = await strategyPlatformService.executeStrategyPipeline({
-        symbol: resolvedSym,
-        timeframe: effectiveTf,
-        strategyId: options?.strategyId || 'fusion',
-        executionMode: execMode,
-        candles: (brief.chartContext?.recentCandles || []) as any,
-        spotPrice: brief.pricing.currentPrice,
-        accountEquityUsd: options?.accountEquityUsd ?? 100_000,
-      });
-
-      const extMetrics = externalSourceHub.getNormalizedMetrics(resolvedSym, 20);
-      reportSnapshot.strategyExecution = {
-        executionMode: stratExec.executionMode,
-        strategyId: stratExec.methodology.id,
-        strategyName: stratExec.methodology.name,
-        adapterKey: stratExec.candidate.adapterKey,
-        immutableReportId: stratExec.report.reportId,
-        immutableReportHash: stratExec.report.reportHash,
-        structuralStopLots: stratExec.verdict.structuralStopLots,
-        profitToDrawdownRatio: stratExec.verdict.profitToDrawdownRatio,
-        gateStatus: stratExec.verdict.status,
-        rejectionReasons: [...stratExec.verdict.rejectionReasons],
-        ruleTreePassedNodes: stratExec.candidate.ruleTrace.passedNodesCount,
-        ruleTreeTotalNodes: stratExec.candidate.ruleTrace.totalNodesCount,
-        externalMetricsCount: extMetrics.length,
-      };
-    } catch {
-      // Non-fatal fallback if strategy platform telemetry fails
-    }
 
     this.persistedReports.set(resolvedSym, reportSnapshot);
     return reportSnapshot;

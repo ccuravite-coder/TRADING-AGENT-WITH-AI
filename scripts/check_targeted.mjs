@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
- * Targeted Scope Checker: inspects ONLY modified files (git status / git diff / --files)
- * and runs only the relevant verification checks so unaffected modules are never scanned or tested.
+ * Targeted Scope Checker: inspects ONLY modified files (git status / git diff)
+ * and runs only the relevant checks to avoid scanning or testing unaffected modules.
  */
 import { execSync } from 'node:child_process';
 
@@ -18,14 +18,10 @@ if (filesArgIdx !== -1 && process.argv[filesArgIdx + 1]) {
     .map((s) => s.trim().replace(/\\/g, '/'))
     .filter(Boolean);
 } else {
-  const rawDiff = execSync('git status --porcelain -uall', { encoding: 'utf8' });
+  const rawDiff = execSync('git status --porcelain', { encoding: 'utf8' });
   changed = rawDiff
     .split(/\r?\n/)
-    .map((line) => {
-      const trimmed = line.slice(3).trim();
-      const arrowIdx = trimmed.indexOf(' -> ');
-      return (arrowIdx !== -1 ? trimmed.slice(arrowIdx + 4) : trimmed).replace(/\\/g, '/');
-    })
+    .map((line) => line.slice(3).trim().replace(/\\/g, '/'))
     .filter(Boolean);
 }
 
@@ -39,15 +35,6 @@ console.log(`Changed files (${changed.length}):`);
 changed.forEach((f) => console.log(`  - ${f}`));
 
 const touchesInstitutional = changed.some((f) => f.includes('institutional/') || f.includes('OrderFlow'));
-const touchesStrategyPlatform = changed.some((f) =>
-  f.startsWith('lib/strategy-platform/') ||
-  f.startsWith('lib/db/') ||
-  f.startsWith('lib/connectors/') ||
-  f.startsWith('app/api/strategy-platform/') ||
-  f.includes('StrategyPlatformPanel') ||
-  f.includes('VisionStrategiesEngine') ||
-  f.includes('ResearchEngineOrchestrator')
-);
 const touchesCoreRiskOrFeed = changed.some((f) =>
   f.startsWith('lib/governance/') ||
   f.startsWith('lib/ledger/') ||
@@ -62,7 +49,6 @@ const touchesCoreRiskOrFeed = changed.some((f) =>
 );
 
 run('npx tsc --noEmit');
-if (touchesStrategyPlatform) run('npx tsx scripts/test_strategy_platform.ts');
 if (touchesCoreRiskOrFeed) run('npx tsx scripts/test_system_unification.ts');
 if (touchesInstitutional) run('npx tsx scripts/test_institutional_suite.ts');
 

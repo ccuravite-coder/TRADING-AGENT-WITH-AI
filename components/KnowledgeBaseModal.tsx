@@ -5,7 +5,6 @@ import { Search, Database, CheckCircle, X, ArrowLeft, ShieldAlert, AlertTriangle
 import { KnowledgeRule, FailureConstraintRule } from '@/lib/types';
 import { knowledgeEngine } from '@/lib/knowledge/KnowledgeEngine';
 import { diagnosticReasoningEngine } from '@/lib/diagnosticReasoningEngine';
-import { StrategyPlatformPanel } from './StrategyPlatformPanel';
 
 interface KnowledgeBaseModalProps {
   isOpen?: boolean;
@@ -21,7 +20,7 @@ export const KnowledgeBaseModal: React.FC<KnowledgeBaseModalProps> = ({
   isFullPage = false,
 }) => {
   const [searchTerm, setSearchTerm] = useState('');
-  const [activeTab, setActiveTab] = useState<'ALL' | 'TECHNICAL' | 'FUNDAMENTAL' | 'CANDLESTICK_PATTERN' | 'INDIAN_MARKET' | 'FAILURE_CONSTRAINTS' | 'TRIGGERED' | 'HYBRID_STORE'>('ALL');
+  const [activeTab, setActiveTab] = useState<'ALL' | 'TECHNICAL' | 'FUNDAMENTAL' | 'CANDLESTICK_PATTERN' | 'INDIAN_MARKET' | 'FAILURE_CONSTRAINTS' | 'TRIGGERED'>('ALL');
   const [apiRulesState, setApiRulesState] = useState<{
     tab: string;
     query: string;
@@ -326,14 +325,6 @@ export const KnowledgeBaseModal: React.FC<KnowledgeBaseModalProps> = ({
                 Triggered ({verifiedTriggeredRules.length})
               </button>
             )}
-            <button
-              onClick={() => setActiveTab('HYBRID_STORE')}
-              className={`px-2.5 py-1 rounded transition-colors ${
-                activeTab === 'HYBRID_STORE' ? 'bg-cyan-600 text-white font-bold' : 'text-cyan-400 hover:text-white'
-              }`}
-            >
-              Hybrid Store &amp; Reports
-            </button>
           </div>
 
           {/* Search box */}
@@ -349,12 +340,8 @@ export const KnowledgeBaseModal: React.FC<KnowledgeBaseModalProps> = ({
           </div>
         </div>
 
-        {/* Rules Table / Cards or Hybrid Store Panel */}
+        {/* Rules Table / Cards */}
         <div className="flex-1 overflow-y-auto p-3 sm:p-4 space-y-2.5 font-mono scrollbar-thin">
-          {activeTab === 'HYBRID_STORE' ? (
-            <StrategyPlatformPanel symbol="XAU/USD" timeframe="1h" />
-          ) : (
-            <>
           <div className="text-[11px] text-slate-400 flex items-center justify-between px-1 gap-2 flex-wrap">
             <span>
               SHOWING {Math.min(visibleLimit, filteredRules.length)} OF {filteredRules.length} RULES
@@ -591,8 +578,6 @@ export const KnowledgeBaseModal: React.FC<KnowledgeBaseModalProps> = ({
               </div>
             );
           })}
-            </>
-          )}
         </div>
       </div>
   );

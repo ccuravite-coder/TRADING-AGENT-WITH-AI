@@ -106,18 +106,6 @@ export class MT5BridgeEngine {
   };
 
   private replicatedOrders: MT5ReplicatedOrderRecord[] = [];
-  private verifiedReportSnapshots: Array<{
-    reportId: string;
-    reportHash: string;
-    symbol: string;
-    direction: 'BUY' | 'SELL' | 'HOLD';
-    entryPrice: number;
-    stopLoss: number;
-    takeProfit: number;
-    structuralStopLots: number;
-    status: string;
-    timestamp: number;
-  }> = [];
   private hydrated = false;
 
   private constructor() {}
@@ -518,40 +506,6 @@ export class MT5BridgeEngine {
       items: this.replicatedOrders,
     });
     return record;
-  }
-
-  public ingestImmutableExecutionReport(report: {
-    reportId: string;
-    reportHash: string;
-    symbol: string;
-    direction: 'BUY' | 'SELL' | 'HOLD';
-    entryPrice: number;
-    stopLoss: number;
-    takeProfit: number;
-    structuralStopLots: number;
-    status: string;
-    timestamp: number;
-  }): { acceptedForBridge: boolean; detail: string } {
-    this.verifiedReportSnapshots = [
-      report,
-      ...this.verifiedReportSnapshots.filter((r) => r.reportId !== report.reportId),
-    ].slice(0, 40);
-
-    if (report.status !== 'ACCEPTED' || report.direction === 'HOLD') {
-      return {
-        acceptedForBridge: false,
-        detail: `Bridge blocked non-accepted report (${report.status})`,
-      };
-    }
-
-    return {
-      acceptedForBridge: true,
-      detail: `Armed MT5 SSOT Snapshot (${report.symbol} ${report.direction} ${report.structuralStopLots} lots @ ${report.entryPrice}) [${this.config.mt5.connectionState}]`,
-    };
-  }
-
-  public getVerifiedReportSnapshots(limit = 20) {
-    return this.verifiedReportSnapshots.slice(0, limit);
   }
 
   public getPythonBridgeTemplate(): string {

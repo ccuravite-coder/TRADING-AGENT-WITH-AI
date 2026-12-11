@@ -549,23 +549,6 @@ export interface ResearchReportSnapshot {
     label: string;
     interpretation: string;
   }>;
-
-  // Institutional Strategy Adapter, Profit-to-Drawdown & Immutable Report Trace
-  strategyExecution?: {
-    executionMode: 'SINGLE_STRATEGY' | 'FUSION' | 'MULTI_AGENT';
-    strategyId: string;
-    strategyName: string;
-    adapterKey: string;
-    immutableReportId: string;
-    immutableReportHash: string;
-    structuralStopLots: number;
-    profitToDrawdownRatio: number;
-    gateStatus: 'ACCEPTED' | 'REJECTED_CONFLUENCE' | 'REJECTED_RISK';
-    rejectionReasons: string[];
-    ruleTreePassedNodes: number;
-    ruleTreeTotalNodes: number;
-    externalMetricsCount: number;
-  };
   
   // Disclaimer
   researchDisclaimer: string;

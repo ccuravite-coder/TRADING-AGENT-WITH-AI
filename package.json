@@ -11,7 +11,6 @@
     "typecheck": "tsc --noEmit",
     "test:unification": "tsx scripts/test_system_unification.ts",
     "test:institutional": "tsx scripts/test_institutional_suite.ts",
-    "test:strategy-platform": "tsx scripts/test_strategy_platform.ts",
     "check:targeted": "node scripts/check_targeted.mjs",
     "context:targeted": "node scripts/targeted_context.mjs"
   },
@@ -22,7 +21,6 @@
     "firebase": "^13.2.0",
     "lucide-react": "^0.453.0",
     "next": "^14.2.15",
-    "pg": "^8.13.1",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "rss-parser": "^3.13.0",
@@ -31,14 +29,12 @@
   },
   "devDependencies": {
     "@types/node": "^20.14.0",
-    "@types/pg": "^8.11.10",
     "@types/react": "^18.3.3",
     "@types/react-dom": "^18.3.0",
     "@types/ws": "^8.18.2",
     "autoprefixer": "^10.4.19",
     "postcss": "^8.4.38",
     "tailwindcss": "^3.4.4",
-    "tsx": "^4.19.2",
     "typescript": "^5.4.5"
   }
 }

@@ -54,7 +54,6 @@ import { workflowEngine, SectorRotationItem, OptionsStrategySetup, PreEarningsAn
 import { formatAssetPrice, liveChartTelemetryService } from '@/lib/research/LiveChartTelemetryService';
 import { ChartJsResearchChart } from './research/TradingViewLiveChart';
 import { CommunityLiveChatFeed } from './research/CommunityLiveChatFeed';
-import { StrategyPlatformPanel } from './StrategyPlatformPanel';
 
 export interface TradingResearchEngineDashboardProps {
   initialSymbol?: string;
@@ -72,8 +71,7 @@ export type DashboardTab =
   | 'catalyst' 
   | 'bull-bear' 
   | 'strategy' 
-  | 'workflows'
-  | 'strategy-platform';
+  | 'workflows';
 
 export const TradingResearchEngineDashboard: React.FC<TradingResearchEngineDashboardProps> = ({
   initialSymbol = 'NVDA',
@@ -1347,7 +1345,6 @@ export const TradingResearchEngineDashboard: React.FC<TradingResearchEngineDashb
           { id: 'bull-bear', label: '07. Bull vs. Bear Cards' },
           { id: 'strategy', label: '08. Entry/Exit Strategy Table' },
           { id: 'workflows', label: '09. Asset Deep-Dive' },
-          { id: 'strategy-platform', label: '10. Hybrid Strategy Store & Reports' },
         ].map((tab) => (
           <button
             key={tab.id}
@@ -1888,11 +1885,6 @@ export const TradingResearchEngineDashboard: React.FC<TradingResearchEngineDashb
             </div>
           )}
         </div>
-      )}
-
-      {/* TAB 10: HYBRID POSTGRESQL + JSONB STRATEGY PLATFORM & IMMUTABLE REPORTS */}
-      {activeTab === 'strategy-platform' && (
-        <StrategyPlatformPanel symbol={activeSymbol} timeframe={activeTimeframe} />
       )}
 
       {/* ============================================================= */}

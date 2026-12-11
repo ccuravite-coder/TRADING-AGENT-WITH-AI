@@ -62,7 +62,6 @@ import { BASE_PRICES, FOREX_PAIRS, METALS_COMMODITIES, INDIAN_MARKET_ASSETS } fr
 import { TECHNICAL_KNOWLEDGE_BASE } from '@/lib/knowledge/technicalKnowledge';
 import { FUNDAMENTAL_KNOWLEDGE_BASE } from '@/lib/knowledge/fundamentalKnowledge';
 import { knowledgeEngine } from '@/lib/knowledge/KnowledgeEngine';
-import { StrategyPlatformPanel } from './StrategyPlatformPanel';
 import { diagnosticReasoningEngine } from '@/lib/diagnosticReasoningEngine';
 import { InfinityVisionWorkspace } from './infinity-vision/InfinityVisionWorkspace';
 
@@ -125,7 +124,7 @@ export const VisionAtlasWorkspace: React.FC<VisionAtlasWorkspaceProps> = ({
   const [streamTickCounter, setStreamTickCounter] = useState<number>(0);
 
   // Multi-Factor Confluence Dashboard State
-  const [activeDashboardView, setActiveDashboardView] = useState<'confluence-visualizer' | 'confluence-matrix' | 'knowledge-explorer' | 'strategy-platform'>('confluence-visualizer');
+  const [activeDashboardView, setActiveDashboardView] = useState<'confluence-visualizer' | 'confluence-matrix' | 'knowledge-explorer'>('confluence-visualizer');
   const [strategySearchQuery, setStrategySearchQuery] = useState<string>('');
   const [strategyFilterCategory, setStrategyFilterCategory] = useState<'ALL' | 'TECHNICAL' | 'FUNDAMENTAL' | 'SMC' | 'INDIAN_MARKET' | 'CENTRAL_BANK' | 'FLOWS' | 'OPERATIVE_RULES'>('ALL');
   const [selectedRuleDetail, setSelectedRuleDetail] = useState<KnowledgeRule | null>(null);
@@ -649,18 +648,6 @@ export const VisionAtlasWorkspace: React.FC<VisionAtlasWorkspaceProps> = ({
                 <span className="ml-1 px-1.5 py-0.2 rounded bg-terminal-800 text-[10px] text-cyan-300 font-bold border border-cyan-500/30">
                   {knowledgeEngine.getTotalStats().totalCount}
                 </span>
-              </button>
-
-              <button
-                onClick={() => setActiveDashboardView('strategy-platform')}
-                className={`px-3 py-1 rounded-md transition-all flex items-center gap-1.5 ${
-                  activeDashboardView === 'strategy-platform'
-                    ? 'bg-cyan-600 text-white font-bold shadow'
-                    : 'text-slate-400 hover:text-white'
-                }`}
-              >
-                <ShieldCheck className="w-3.5 h-3.5 text-cyan-200" />
-                <span>Adapters &amp; Reports</span>
               </button>
             </div>
 
@@ -1435,12 +1422,6 @@ export const VisionAtlasWorkspace: React.FC<VisionAtlasWorkspaceProps> = ({
                     </div>
                   );
                 })()}
-              </div>
-            )}
-
-            {activeDashboardView === 'strategy-platform' && (
-              <div className="p-4 bg-terminal-900/90 border border-terminal-border rounded-xl shadow-xl">
-                <StrategyPlatformPanel symbol={selectedPair} timeframe={selectedTimeframe} />
               </div>
             )}
           </div>

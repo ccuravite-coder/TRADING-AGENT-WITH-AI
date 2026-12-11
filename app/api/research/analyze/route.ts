@@ -26,19 +26,9 @@ async function hydrateCanonicalFeed(symbol: string, timeframe: string) {
   }
 }
 
-async function runResearchAnalysisWithGemini(
-  symbol: string,
-  timeframe: string,
-  chartContext?: ChartLiveContext,
-  strategyOptions?: { strategyId?: string; executionMode?: 'SINGLE_STRATEGY' | 'FUSION' | 'MULTI_AGENT' }
-) {
+async function runResearchAnalysisWithGemini(symbol: string, timeframe: string, chartContext?: ChartLiveContext) {
   await hydrateCanonicalFeed(symbol, timeframe);
-  const report = await researchEngineOrchestrator.executeFullAnalysis(
-    symbol,
-    chartContext,
-    timeframe,
-    strategyOptions
-  );
+  const report = await researchEngineOrchestrator.executeFullAnalysis(symbol, chartContext, timeframe);
 
   const livePrice = report.brief.pricing.currentPrice;
   const upsideTarget = report.thesis.bullCatalysts[0]?.upsideTargetPrice ?? report.technical.tradePlan.target1.price;
@@ -114,13 +104,8 @@ export async function POST(req: NextRequest) {
     const symbol: string = body?.symbol || 'NVDA';
     const timeframe: string = body?.timeframe || body?.chartContext?.timeframe || '1h';
     const chartContext: ChartLiveContext | undefined = body?.chartContext;
-    const strategyId: string | undefined = body?.strategyId;
-    const executionMode = body?.executionMode;
 
-    const payload = await runResearchAnalysisWithGemini(symbol, timeframe, chartContext, {
-      strategyId,
-      executionMode,
-    });
+    const payload = await runResearchAnalysisWithGemini(symbol, timeframe, chartContext);
     return NextResponse.json({ success: true, ...payload });
   } catch (err: any) {
     return NextResponse.json(

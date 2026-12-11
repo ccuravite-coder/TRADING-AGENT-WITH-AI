@@ -35,6 +35,3 @@ next-env.d.ts
 # OS Files
 .DS_Store
 Thumbs.db
-
-# Local hybrid JSONB strategy store snapshot
-.qri_strategy_store/

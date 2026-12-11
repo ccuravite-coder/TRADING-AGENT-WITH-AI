@@ -11,12 +11,6 @@ import {
   ProximityRecalculationMethod,
   PriorityConfirmationKind,
 } from '../proximityValidationEngine';
-import { buildInstitutionalRuleTreeCatalog } from '../strategy-platform/RuleTreeCatalog';
-import {
-  normalizeMarketForAdapters,
-  strategyAdapterRegistry,
-} from '../strategy-platform/StrategyAdapters';
-import { confluenceRiskGate } from '../strategy-platform/ConfluenceRiskGate';
 
 export type VisionStrategyId =
   | 'ict'
@@ -69,13 +63,6 @@ export interface VisionStrategySetup {
   confirmationKind?: PriorityConfirmationKind;
   originalStructuralEntry?: number;
   originalDistancePips?: number;
-  adapterKey?: string;
-  structuralStopLots?: number;
-  profitToDrawdownRatio?: number;
-  ruleTreeConfluenceScore?: number;
-  ruleTreeNodesPassed?: number;
-  ruleTreeNodesTotal?: number;
-  riskGateStatus?: 'ACCEPTED' | 'REJECTED_CONFLUENCE' | 'REJECTED_RISK';
 }
 
 const lockedVisionSetups = new Map<string, VisionStrategySetup>();
@@ -173,13 +160,6 @@ export interface EntryZoneSetup {
   confirmationKind?: PriorityConfirmationKind;
   originalStructuralEntry?: number;
   originalDistancePips?: number;
-  adapterKey?: string;
-  structuralStopLots?: number;
-  profitToDrawdownRatio?: number;
-  ruleTreeConfluenceScore?: number;
-  ruleTreeNodesPassed?: number;
-  ruleTreeNodesTotal?: number;
-  riskGateStatus?: 'ACCEPTED' | 'REJECTED_CONFLUENCE' | 'REJECTED_RISK';
 }
 
 export interface HistoricalStrategyStats {
@@ -234,12 +214,6 @@ export interface VisionStrategyEvaluationSummary {
   primarySetup: VisionStrategySetup | null;
   entryZonesByCategory: Record<EntryZoneCategory, EntryZoneSetup[]>;
   historicalStats: HistoricalStrategyStats;
-  adapterDiagnostics?: {
-    evaluatedAdapters: number;
-    normalizedSpotPrice: number;
-    ruleTreeBackedCount: number;
-    rejectedByRiskGateCount: number;
-  };
   evaluatedAt: number;
 }
 
@@ -1739,97 +1713,6 @@ export function evaluateVisionStrategies(params: {
     fusion: fusionSetups,
   };
 
-  // Evaluate decoupled Modular Strategy Adapters against stored JSONB Parameter Rule Trees
-  const catalogDocs = buildInstitutionalRuleTreeCatalog().filter(
-    (d) => d.status === 'ACTIVE' || d.status === 'CANDIDATE'
-  );
-  const catalogMap = new Map(catalogDocs.map((d) => [d.id, d]));
-  const normalizedInput = normalizeMarketForAdapters({
-    symbol,
-    timeframe,
-    candles: evalCandles,
-    spotPrice: liveCloseRef > 0 ? liveCloseRef : undefined,
-    priceDecimals,
-  });
-  let evaluatedAdaptersCount = 0;
-  let rejectedByRiskGateCount = 0;
-  const fusionDoc = catalogMap.get('fusion');
-  const activeAdapterDocs = catalogDocs.filter((d) =>
-    ['ict', 'smc', 'price_action', 'elliott_wave'].includes(d.id)
-  );
-  const fusionEval = fusionDoc
-    ? strategyAdapterRegistry.executeFusionMode(normalizedInput, activeAdapterDocs, fusionDoc)
-    : { fusionCandidate: null, componentCandidates: [] };
-
-  for (const stratId of ['ict', 'smc', 'price_action', 'elliott_wave', 'fusion'] as VisionStrategyId[]) {
-    const doc = catalogMap.get(stratId);
-    const cand =
-      stratId === 'fusion'
-        ? fusionEval.fusionCandidate
-        : doc
-        ? strategyAdapterRegistry.executeSingleAdapter(normalizedInput, doc)
-        : null;
-    if (!doc || !cand) continue;
-    evaluatedAdaptersCount += 1;
-
-    const verdict = confluenceRiskGate.validateAndBuildVerdict({
-      candidate: cand,
-      methodology: doc,
-      market: normalizedInput,
-      enforceStrictRejection: true,
-    });
-    if (!verdict.accepted) {
-      rejectedByRiskGateCount += 1;
-    }
-
-    if (byStrategy[stratId].length > 0) {
-      byStrategy[stratId] = byStrategy[stratId].map((setup, idx) =>
-        idx === 0
-          ? {
-              ...setup,
-              adapterKey: cand.adapterKey,
-              structuralStopLots: verdict.structuralStopLots,
-              profitToDrawdownRatio: verdict.profitToDrawdownRatio,
-              ruleTreeConfluenceScore: cand.confluenceScore,
-              ruleTreeNodesPassed: cand.ruleTrace.passedNodesCount,
-              ruleTreeNodesTotal: cand.ruleTrace.totalNodesCount,
-              riskGateStatus: verdict.status,
-              factors: Array.from(new Set([...setup.factors, ...cand.factors.slice(0, 2)])),
-            }
-          : setup
-      );
-    } else if (verdict.accepted && (unifiedMode || activeStrategies.includes(stratId))) {
-      const idxBar = Math.max(0, evalCandles.length - 1);
-      byStrategy[stratId] = [
-        applyProximityConstraint({
-          id: `adapter_${stratId}_${idxBar}`,
-          strategyId: stratId,
-          strategyLabel: doc.name,
-          direction: cand.direction,
-          grade: verdict.grade === 'A+' || verdict.grade === 'A' ? verdict.grade : 'B',
-          score: Math.round(cand.confluenceScore),
-          entryPrice: verdict.entryPrice,
-          stopLoss: verdict.stopLoss,
-          target1: verdict.takeProfit,
-          target2: verdict.takeProfit,
-          riskReward: verdict.riskRewardRatio,
-          candleIndex: idxBar,
-          timestamp: evalCandles[idxBar]?.timestamp ?? Date.now(),
-          title: `${doc.name} (${cand.ruleTrace.passedNodesCount}/${cand.ruleTrace.totalNodesCount} Rule Tree)`,
-          rationale: cand.rationale,
-          factors: cand.factors,
-          adapterKey: cand.adapterKey,
-          structuralStopLots: verdict.structuralStopLots,
-          profitToDrawdownRatio: verdict.profitToDrawdownRatio,
-          ruleTreeConfluenceScore: cand.confluenceScore,
-          ruleTreeNodesPassed: cand.ruleTrace.passedNodesCount,
-          ruleTreeNodesTotal: cand.ruleTrace.totalNodesCount,
-          riskGateStatus: verdict.status,
-        }),
-      ];
-    }
-  }
-
   // 🔒 Immutable Strategy Entry Lock Lifecycle:
   // 1. Check any locked setup for formal SL/TP2 exit on the latest live bar.
   // 2. While still open inside [SL, TP2], preserve exact locked entry/SL/TP1/TP2 without shifting.
@@ -1999,12 +1882,6 @@ export function evaluateVisionStrategies(params: {
     primarySetup: filteredSetups[0] || null,
     entryZonesByCategory,
     historicalStats,
-    adapterDiagnostics: {
-      evaluatedAdapters: evaluatedAdaptersCount,
-      normalizedSpotPrice: normalizedInput.spotPrice,
-      ruleTreeBackedCount: catalogDocs.length,
-      rejectedByRiskGateCount,
-    },
     evaluatedAt: Date.now(),
   };
 }
