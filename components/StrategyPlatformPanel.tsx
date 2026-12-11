@@ -1,0 +1,444 @@
+'use client';
+
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  Activity,
+  CheckCircle2,
+  Database,
+  Globe,
+  Layers,
+  Lock,
+  Play,
+  RefreshCw,
+  ShieldAlert,
+  ShieldCheck,
+  Sparkles,
+  Trash2,
+} from 'lucide-react';
+import { unifiedEventBus } from '@/lib/unifiedEventBus';
+import type {
+  ExternalConnectorConfig,
+  ImmutableExecutionReport,
+  NormalizedExternalMetric,
+  StrategyAuditRecord,
+  StrategyMethodologyDocument,
+} from '@/lib/strategy-platform/types';
+
+interface StrategyPlatformPanelProps {
+  symbol: string;
+  timeframe?: string;
+}
+
+interface DiagnosticsInfo {
+  storageBackend: 'POSTGRES_JSONB' | 'HYBRID_JSONB_FALLBACK';
+  postgresConnected: boolean;
+  schemaMigrated: boolean;
+  totalMethodologies: number;
+  activeMethodologies: number;
+  prunedOrReplacedMethodologies: number;
+  immutableReportsCount: number;
+  auditLedgerCount: number;
+  connectorsCount: number;
+  externalMetricsCount: number;
+  lastError?: string;
+}
+
+export const StrategyPlatformPanel: React.FC<StrategyPlatformPanelProps> = ({
+  symbol,
+  timeframe = '1h',
+}) => {
+  const [subView, setSubView] = useState<'EXECUTION' | 'STRATEGIES' | 'CONNECTORS' | 'AUDIT'>('EXECUTION');
+  const [loading, setLoading] = useState(false);
+  const [busyAction, setBusyAction] = useState<string | null>(null);
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [diagnostics, setDiagnostics] = useState<DiagnosticsInfo | null>(null);
+  const [strategies, setStrategies] = useState<StrategyMethodologyDocument[]>([]);
+  const [selectedStrategyId, setSelectedStrategyId] = useState<string>('fusion');
+  const [expandedStrategy, setExpandedStrategy] = useState<StrategyMethodologyDocument | null>(null);
+  const [reports, setReports] = useState<ImmutableExecutionReport[]>([]);
+  const [auditLedger, setAuditLedger] = useState<StrategyAuditRecord[]>([]);
+  const [connectors, setConnectors] = useState<ExternalConnectorConfig[]>([]);
+  const [externalMetrics, setExternalMetrics] = useState<NormalizedExternalMetric[]>([]);
+
+  const loadSnapshot = useCallback(async () => {
+    setLoading(true);
+    try {
+      const res = await fetch(
+        `/api/strategy-platform?symbol=${encodeURIComponent(symbol)}`,
+        { cache: 'no-store' }
+      );
+      const json = await res.json();
+      if (json.success) {
+        setDiagnostics(json.diagnostics || null);
+        setStrategies(json.strategies || []);
+        setReports(json.immutableReports || []);
+        setAuditLedger(json.auditLedger || []);
+        setConnectors(json.connectors || []);
+        setExternalMetrics(json.externalMetrics || []);
+      }
+    } catch (err: any) {
+      setStatusMessage(err?.message || 'Failed to load hybrid strategy store');
+    } finally {
+      setLoading(false);
+    }
+  }, [symbol]);
+
+  useEffect(() => {
+    loadSnapshot();
+    const unsub = unifiedEventBus.subscribe('EXECUTION_REPORT_PUBLISHED', (payload) => {
+      if (payload?.report) {
+        setReports((prev) => [payload.report, ...prev.filter((r) => r.reportId !== payload.report.reportId)].slice(0, 25));
+      }
+    });
+    return () => unsub();
+  }, [loadSnapshot]);
+
+  const runAction = async (action: string, payload: Record<string, unknown> = {}) => {
+    setBusyAction(action);
+    setStatusMessage(null);
+    try {
+      const res = await fetch('/api/strategy-platform', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action, symbol, timeframe, ...payload }),
+      });
+      const json = await res.json();
+      if (!json.success && json.error) {
+        setStatusMessage(json.error);
+      } else if (action === 'AUDIT_AND_REPLACE' && json.replacementResult) {
+        const pr = json.replacementResult;
+        setStatusMessage(
+          `Audited ${pr.auditedCount} active models: Pruned/Replaced ${pr.prunedStrategies.length}, Activated ${pr.newlyActivatedReplacements.length} high-yield replacement(s).`
+        );
+      } else if (json.execution?.report) {
+        const rep = json.execution.report as ImmutableExecutionReport;
+        setStatusMessage(
+          `Immutable Report ${rep.reportId} (${rep.status}) | Hash ${rep.reportHash.slice(0, 12)} | Stop-Lots ${rep.structuralStopLots} | P/DD ${rep.profitToDrawdownRatio}x`
+        );
+      } else if (action === 'SYNC_CONNECTOR') {
+        setStatusMessage(
+          json.metric
+            ? `Synced ${json.connector?.providerName}: ${json.metric.metricType} score ${json.metric.normalizedScore}`
+            : `Synced ${json.connector?.providerName}`
+        );
+      }
+      await loadSnapshot();
+    } catch (err: any) {
+      setStatusMessage(err?.message || 'Operation failed');
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const activeStrategies = strategies.filter((s) => s.status === 'ACTIVE' || s.status === 'CANDIDATE');
+
+  return (
+    <div className="space-y-4 font-mono text-xs text-slate-200">
+      {/* Header & Diagnostics */}
+      <div className="p-3.5 rounded-xl bg-terminal-950 border border-cyan-500/30 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div>
+          <div className="flex items-center gap-2">
+            <Database className="w-4 h-4 text-cyan-400" />
+            <span className="font-bold text-white text-sm">
+              Hybrid PostgreSQL + JSONB Strategy & Immutable Execution Hub
+            </span>
+            <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-cyan-500/20 text-cyan-300 border border-cyan-500/30">
+              {diagnostics?.storageBackend || 'HYBRID_JSONB'}
+            </span>
+          </div>
+          <p className="text-[11px] text-slate-400 mt-1">
+            Active Methodologies: <strong className="text-emerald-400">{diagnostics?.activeMethodologies ?? 0}</strong> |{' '}
+            Pruned/Replaced: <strong className="text-rose-400">{diagnostics?.prunedOrReplacedMethodologies ?? 0}</strong> |{' '}
+            Immutable Reports: <strong className="text-cyan-300">{diagnostics?.immutableReportsCount ?? reports.length}</strong> |{' '}
+            External Connectors: <strong className="text-amber-300">{diagnostics?.connectorsCount ?? connectors.length}</strong>
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            value={selectedStrategyId}
+            onChange={(e) => setSelectedStrategyId(e.target.value)}
+            className="bg-terminal-900 border border-terminal-border rounded-lg px-2.5 py-1.5 text-xs text-white"
+          >
+            {activeStrategies.map((s) => (
+              <option key={s.id} value={s.id}>
+                [{s.frameworkFamily}] {s.name} (PF {s.profitFactor})
+              </option>
+            ))}
+          </select>
+
+          <button
+            onClick={() => runAction('EXECUTE_STRATEGY', { strategyId: selectedStrategyId })}
+            disabled={busyAction !== null}
+            className="px-3 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white font-bold flex items-center gap-1.5 disabled:opacity-50"
+          >
+            <Play className="w-3.5 h-3.5" />
+            <span>{busyAction === 'EXECUTE_STRATEGY' ? 'Evaluating...' : 'Execute Adapter'}</span>
+          </button>
+
+          <button
+            onClick={() => runAction('EXECUTE_FUSION')}
+            disabled={busyAction !== null}
+            className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-bold flex items-center gap-1.5 disabled:opacity-50"
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+            <span>{busyAction === 'EXECUTE_FUSION' ? 'Fusing...' : 'Run Fusion Mode'}</span>
+          </button>
+
+          <button
+            onClick={() => runAction('AUDIT_AND_REPLACE')}
+            disabled={busyAction !== null}
+            className="px-3 py-1.5 rounded-lg bg-rose-700 hover:bg-rose-600 text-white font-bold flex items-center gap-1.5 disabled:opacity-50"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            <span>{busyAction === 'AUDIT_AND_REPLACE' ? 'Auditing...' : 'Audit & Replace Legacy'}</span>
+          </button>
+        </div>
+      </div>
+
+      {statusMessage && (
+        <div className="px-3 py-2 rounded-lg bg-cyan-950/60 border border-cyan-500/40 text-cyan-200 text-[11px] flex items-center justify-between">
+          <span>{statusMessage}</span>
+          <button onClick={() => setStatusMessage(null)} className="text-slate-400 hover:text-white ml-3">✕</button>
+        </div>
+      )}
+
+      {/* Sub-navigation */}
+      <div className="flex items-center gap-1.5 border-b border-terminal-border pb-2 flex-wrap">
+        {[
+          { id: 'EXECUTION', label: `Immutable Execution Reports (${reports.length})` },
+          { id: 'STRATEGIES', label: `JSONB Rule Trees & Strategies (${strategies.length})` },
+          { id: 'CONNECTORS', label: `External Data Connectors (${connectors.length})` },
+          { id: 'AUDIT', label: `Audit & Replacement Ledger (${auditLedger.length})` },
+        ].map((tab) => (
+          <button
+            key={tab.id}
+            onClick={() => setSubView(tab.id as any)}
+            className={`px-3 py-1.5 rounded-lg text-[11px] transition-colors ${
+              subView === tab.id
+                ? 'bg-cyan-600 text-white font-bold'
+                : 'bg-terminal-900 text-slate-400 hover:text-white'
+            }`}
+          >
+            {tab.label}
+          </button>
+        ))}
+        <button
+          onClick={loadSnapshot}
+          disabled={loading}
+          className="ml-auto px-2.5 py-1.5 rounded-lg bg-terminal-900 border border-terminal-border text-slate-300 hover:text-white flex items-center gap-1"
+        >
+          <RefreshCw className={`w-3 h-3 ${loading ? 'animate-spin' : ''}`} />
+          <span>Refresh</span>
+        </button>
+      </div>
+
+      {/* 1. IMMUTABLE REPORTS */}
+      {subView === 'EXECUTION' && (
+        <div className="space-y-3">
+          {reports.length === 0 ? (
+            <div className="p-6 rounded-xl bg-terminal-950 border border-terminal-border text-center text-slate-400">
+              No immutable execution reports recorded yet for {symbol}. Click <strong>Execute Adapter</strong> or <strong>Run Fusion Mode</strong> above.
+            </div>
+          ) : (
+            reports.map((rep) => (
+              <div key={rep.reportId} className="p-4 rounded-xl bg-terminal-950 border border-terminal-border space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Lock className="w-3.5 h-3.5 text-cyan-400" />
+                    <span className="font-bold text-white">{rep.strategyName}</span>
+                    <span className="px-2 py-0.5 rounded text-[10px] bg-terminal-800 text-cyan-300">
+                      {rep.executionMode} • {rep.adapterKey}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                      rep.status === 'ACCEPTED'
+                        ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                        : 'bg-rose-500/20 text-rose-300 border border-rose-500/40'
+                    }`}>
+                      {rep.status} ({rep.direction} • Grade {rep.grade})
+                    </span>
+                    <span className="text-[10px] text-slate-400">SHA256: {rep.reportHash.slice(0, 14)}...</span>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-6 gap-2 text-[11px] bg-terminal-900/70 p-2.5 rounded-lg">
+                  <div><span className="text-slate-400 block">Entry</span><strong className="text-white">{rep.entryPrice}</strong></div>
+                  <div><span className="text-slate-400 block">Stop-Loss</span><strong className="text-rose-400">{rep.stopLoss}</strong></div>
+                  <div><span className="text-slate-400 block">Single Target</span><strong className="text-emerald-400">{rep.takeProfit}</strong></div>
+                  <div><span className="text-slate-400 block">Stop-Lots</span><strong className="text-cyan-300">{rep.structuralStopLots} lots</strong></div>
+                  <div><span className="text-slate-400 block">R:R / P:DD</span><strong className="text-amber-300">{rep.riskRewardRatio}:1 / {rep.profitToDrawdownRatio}x</strong></div>
+                  <div><span className="text-slate-400 block">Rule Tree</span><strong className="text-indigo-300">{rep.ruleTreeTrace.passedNodesCount}/{rep.ruleTreeTrace.totalNodesCount} ({rep.confluenceScore}%)</strong></div>
+                </div>
+
+                <p className="text-[11px] text-slate-300">{rep.analyticalJustification.executiveSummary}</p>
+
+                {rep.rejectionReasons.length > 0 && (
+                  <div className="p-2 rounded bg-rose-950/50 border border-rose-500/30 text-rose-300 text-[10px]">
+                    <strong>Gate Rejections:</strong> {rep.rejectionReasons.join(' | ')}
+                  </div>
+                )}
+
+                <div className="flex flex-wrap gap-1.5 pt-1">
+                  {rep.propagationReceipts.map((rc) => (
+                    <span
+                      key={rc.target}
+                      title={rc.statusDetail}
+                      className={`px-2 py-0.5 rounded text-[10px] flex items-center gap-1 border ${
+                        rc.delivered
+                          ? 'bg-emerald-950/40 border-emerald-500/30 text-emerald-300'
+                          : 'bg-rose-950/40 border-rose-500/30 text-rose-300'
+                      }`}
+                    >
+                      <CheckCircle2 className="w-2.5 h-2.5" />
+                      {rc.target}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+      )}
+
+      {/* 2. JSONB STRATEGIES & RULE TREES */}
+      {subView === 'STRATEGIES' && (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          {strategies.map((s) => (
+            <div
+              key={s.id}
+              onClick={() => setExpandedStrategy(expandedStrategy?.id === s.id ? null : s)}
+              className="p-3.5 rounded-xl bg-terminal-950 border border-terminal-border hover:border-cyan-500/50 cursor-pointer space-y-2"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-bold text-white truncate">{s.name}</span>
+                <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                  s.status === 'ACTIVE'
+                    ? 'bg-emerald-500/20 text-emerald-300'
+                    : s.status === 'CANDIDATE'
+                    ? 'bg-cyan-500/20 text-cyan-300'
+                    : 'bg-rose-500/20 text-rose-300'
+                }`}>
+                  {s.status}
+                </span>
+              </div>
+              <div className="flex flex-wrap gap-3 text-[10px] text-slate-400">
+                <span>Family: <strong className="text-cyan-300">{s.frameworkFamily}</strong></span>
+                <span>Adapter: <strong className="text-slate-200">{s.adapterKey}</strong></span>
+                <span>WR: <strong className="text-emerald-400">{s.winRate}%</strong></span>
+                <span>PF: <strong className="text-indigo-300">{s.profitFactor}</strong></span>
+                <span>P/DD: <strong className="text-amber-300">{s.profitToDrawdownRatio}x</strong></span>
+                <span>MaxDD: <strong className="text-rose-300">{s.maxDrawdownPct}%</strong></span>
+              </div>
+              {s.pruneReason && (
+                <div className="text-[10px] text-rose-300 bg-rose-950/40 p-1.5 rounded">
+                  Pruned: {s.pruneReason} {s.replacedById ? `→ Replaced by ${s.replacedById}` : ''}
+                </div>
+              )}
+              {expandedStrategy?.id === s.id && (
+                <pre className="mt-2 p-2 rounded bg-black/50 text-[10px] text-cyan-200 overflow-x-auto max-h-48">
+                  {JSON.stringify({ parameterLibrary: s.parameterLibrary, ruleTree: s.ruleTree }, null, 2)}
+                </pre>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* 3. EXTERNAL CONNECTORS */}
+      {subView === 'CONNECTORS' && (
+        <div className="space-y-3">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {connectors.map((c) => (
+              <div key={c.connectorId} className="p-3.5 rounded-xl bg-terminal-950 border border-terminal-border space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Globe className="w-4 h-4 text-cyan-400" />
+                    <span className="font-bold text-white">{c.providerName}</span>
+                  </div>
+                  <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                    c.healthStatus === 'SYNCED' || c.healthStatus === 'READY'
+                      ? 'bg-emerald-500/20 text-emerald-300'
+                      : 'bg-amber-500/20 text-amber-300'
+                  }`}>
+                    {c.healthStatus}
+                  </span>
+                </div>
+                <div className="text-[10px] text-slate-400">
+                  Auth: <strong className="text-slate-200">{c.authType}</strong> | Domains: <strong className="text-cyan-300">{c.allowedDomains.join(', ')}</strong>
+                </div>
+                <div className="flex items-center gap-2 pt-1">
+                  <button
+                    onClick={() => runAction('TOGGLE_CONNECTOR_PERMISSION', { connectorId: c.connectorId, enabled: !c.enabled })}
+                    className={`px-2.5 py-1 rounded text-[10px] font-bold border ${
+                      c.enabled
+                        ? 'bg-emerald-950/60 border-emerald-500/40 text-emerald-300'
+                        : 'bg-terminal-900 border-terminal-border text-slate-400'
+                    }`}
+                  >
+                    {c.enabled ? 'Permission: GRANTED' : 'Permission: REVOKED'}
+                  </button>
+                  <button
+                    onClick={() => runAction('SYNC_CONNECTOR', { connectorId: c.connectorId })}
+                    disabled={!c.enabled || busyAction !== null}
+                    className="px-2.5 py-1 rounded text-[10px] font-bold bg-cyan-700 hover:bg-cyan-600 text-white disabled:opacity-40"
+                  >
+                    Sync Now
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          {externalMetrics.length > 0 && (
+            <div className="p-3 rounded-xl bg-terminal-950 border border-terminal-border space-y-1.5">
+              <div className="text-[11px] font-bold text-white flex items-center gap-1.5">
+                <Activity className="w-3.5 h-3.5 text-emerald-400" />
+                <span>Normalized External Metrics ({externalMetrics.length})</span>
+              </div>
+              {externalMetrics.slice(0, 8).map((m) => (
+                <div key={m.metricId} className="flex items-center justify-between text-[10px] py-1 border-b border-terminal-border/40">
+                  <span className="text-slate-300">{m.providerName} • {m.symbol} ({m.metricType})</span>
+                  <span className="text-cyan-300 font-bold">Score {m.normalizedScore} (Wt {m.credibilityWeight})</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* 4. AUDIT LEDGER */}
+      {subView === 'AUDIT' && (
+        <div className="space-y-2">
+          {auditLedger.length === 0 ? (
+            <div className="p-6 rounded-xl bg-terminal-950 border border-terminal-border text-center text-slate-400">
+              No lifecycle pruning or replacement actions logged yet. Click <strong>Audit &amp; Replace Legacy</strong> to execute a live profitability audit.
+            </div>
+          ) : (
+            auditLedger.map((a) => (
+              <div key={a.auditId} className="p-3 rounded-xl bg-terminal-950 border border-terminal-border flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[11px]">
+                <div className="flex items-center gap-2">
+                  {a.action === 'PRUNED' || a.action === 'REPLACED' ? (
+                    <ShieldAlert className="w-4 h-4 text-rose-400 shrink-0" />
+                  ) : (
+                    <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />
+                  )}
+                  <div>
+                    <strong className="text-white">{a.strategyId}</strong>{' '}
+                    <span className="text-cyan-300">[{a.action}]</span>
+                    {a.replacementStrategyId && <span className="text-emerald-400"> → {a.replacementStrategyId}</span>}
+                    <div className="text-[10px] text-slate-400">{a.reason}</div>
+                  </div>
+                </div>
+                <span className="text-[10px] text-slate-400 whitespace-nowrap">
+                  WR {a.winRate}% | PF {a.profitFactor} | P/DD {a.profitToDrawdownRatio}x
+                </span>
+              </div>
+            ))
+          )}
+        </div>
+      )}
+    </div>
+  );
+};

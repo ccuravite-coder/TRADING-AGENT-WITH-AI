@@ -1,0 +1,94 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function hasValidTimestamp() {
+      return !('updatedAt' in request.resource.data) || request.resource.data.updatedAt is number;
+    }
+
+    match /portfolios/{docId} {
+      allow read: if true;
+      allow write: if request.resource.data.balance is number
+                   && request.resource.data.balance >= 0
+                   && request.resource.data.balance <= 100000000
+                   && request.resource.data.equity is number
+                   && request.resource.data.equity >= 0
+                   && hasValidTimestamp();
+    }
+
+    match /riskConfigs/{docId} {
+      allow read: if true;
+      allow write: if request.resource.data.maxDailyDrawdownPercent is number
+                   && request.resource.data.maxDailyDrawdownPercent > 0
+                   && request.resource.data.maxDailyDrawdownPercent <= 15
+                   && request.resource.data.maxRiskPerTradePercent is number
+                   && request.resource.data.maxRiskPerTradePercent > 0
+                   && request.resource.data.maxRiskPerTradePercent <= 5
+                   && hasValidTimestamp();
+    }
+
+    match /settings/{docId} {
+      allow read: if true;
+      allow write: if request.resource.data.keys().size() <= 10 && hasValidTimestamp();
+    }
+
+    match /journals/{docId} {
+      allow read: if true;
+      allow write: if request.resource.data.symbol is string
+                   && request.resource.data.entryTimestamp is number
+                   && request.resource.data.lots is number
+                   && request.resource.data.lots > 0;
+    }
+
+    match /trades/{docId} {
+      allow read: if true;
+      allow write: if request.resource.data.symbol is string
+                   && (!('pnl' in request.resource.data) || request.resource.data.pnl is number)
+                   && hasValidTimestamp();
+    }
+
+    match /consensus_history/{docId} {
+      allow read: if true;
+      allow write: if request.resource.data.pair is string
+                   && request.resource.data.timestamp is number
+                   && hasValidTimestamp();
+    }
+
+    match /unified_ledger/{docId} {
+      allow read: if true;
+      allow write: if hasValidTimestamp();
+    }
+
+    match /riskRatioConfigs/{docId} {
+      allow read: if true;
+      allow write: if (!('zeroVetoEnforced' in request.resource.data) || request.resource.data.zeroVetoEnforced == false)
+                   && hasValidTimestamp();
+    }
+
+    match /diagnostics/{docId} {
+      allow read: if true;
+      allow write: if request.resource.data.keys().size() <= 12 && hasValidTimestamp();
+    }
+
+    match /synthesized_failure_rules/{docId} {
+      allow read: if true;
+      allow write: if request.resource.data.id is string
+                   && request.resource.data.ruleName is string
+                   && hasValidTimestamp();
+    }
+
+    match /{collection}/{docId} {
+      allow read: if collection in [
+        'news_memories', 'narrative_threads', 'news_24h_buffer',
+        'macro_historical_archive', 'latched_states', 'execution_telemetry',
+        'invalid_criteria', 'diagnostic_reasoning', 'vision_atlas_logs',
+        'macro_intelligence_history', 'qri_mt5_autopilot'
+      ];
+      allow write: if collection in [
+        'news_memories', 'narrative_threads', 'news_24h_buffer',
+        'macro_historical_archive', 'latched_states', 'execution_telemetry',
+        'invalid_criteria', 'diagnostic_reasoning', 'vision_atlas_logs',
+        'macro_intelligence_history', 'qri_mt5_autopilot'
+      ] && hasValidTimestamp();
+    }
+  }
+}
