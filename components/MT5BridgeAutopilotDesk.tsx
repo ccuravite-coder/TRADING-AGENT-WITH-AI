@@ -23,6 +23,7 @@ import {
   XCircle,
   Zap,
 } from 'lucide-react';
+import { unifiedEventBus } from '@/lib/unifiedEventBus';
 import type {
   AutopilotGradeFilter,
   AutopilotOperationMode,
@@ -109,6 +110,18 @@ export const MT5BridgeAutopilotDesk: React.FC<MT5BridgeAutopilotDeskProps> = ({
   const [config, setConfig] = useState<FullAutopilotModule25Config>(DEFAULT_CLIENT_MT5_CONFIG);
   const [isHydratingBridge, setIsHydratingBridge] = useState<boolean>(true);
   const [orders, setOrders] = useState<MT5ReplicatedOrderRecord[]>([]);
+  const [verifiedReports, setVerifiedReports] = useState<Array<{
+    reportId: string;
+    reportHash: string;
+    symbol: string;
+    direction: 'BUY' | 'SELL' | 'HOLD';
+    entryPrice: number;
+    stopLoss: number;
+    takeProfit: number;
+    structuralStopLots: number;
+    status: string;
+    timestamp: number;
+  }>>([]);
   const [waLogs, setWaLogs] = useState<WhatsAppAlertLogRecord[]>([]);
   const [mtfData, setMtfData] = useState<UnifiedMtfValidationResult | null>(
     consensus?.unifiedMtfValidation || null
@@ -141,6 +154,7 @@ export const MT5BridgeAutopilotDesk: React.FC<MT5BridgeAutopilotDeskProps> = ({
             onConfigSynced?.(bJson.config);
           }
           if (Array.isArray(bJson?.orders)) setOrders(bJson.orders);
+          if (Array.isArray(bJson?.verifiedReports)) setVerifiedReports(bJson.verifiedReports);
           if (typeof bJson?.bridgeScript === 'string') setBridgeScript(bJson.bridgeScript);
         }),
         fetch('/api/whatsapp/notify', { cache: 'no-store', signal: controller.signal }).then(async (waRes) => {
@@ -167,6 +181,26 @@ export const MT5BridgeAutopilotDesk: React.FC<MT5BridgeAutopilotDeskProps> = ({
 
   useEffect(() => {
     void loadAll();
+    const unsub = unifiedEventBus.subscribe('EXECUTION_REPORT_PUBLISHED', (payload) => {
+      const r = payload?.report;
+      if (!r) return;
+      setVerifiedReports((prev) => [
+        {
+          reportId: r.reportId,
+          reportHash: r.reportHash,
+          symbol: r.symbol,
+          direction: r.direction,
+          entryPrice: r.entryPrice,
+          stopLoss: r.stopLoss,
+          takeProfit: r.takeProfit,
+          structuralStopLots: r.structuralStopLots,
+          status: r.status,
+          timestamp: r.timestamp,
+        },
+        ...prev.filter((item) => item.reportId !== r.reportId),
+      ].slice(0, 20));
+    });
+    return () => unsub();
   }, [loadAll]);
 
   useEffect(() => {
@@ -1103,6 +1137,41 @@ export const MT5BridgeAutopilotDesk: React.FC<MT5BridgeAutopilotDeskProps> = ({
                   ))}
                 </tbody>
               </table>
+            </div>
+          )}
+        </div>
+
+        {/* Propagated Immutable SSOT Execution Reports */}
+        <div className="mt-4 pt-3 border-t border-terminal-border/40">
+          <div className="flex items-center justify-between text-xs font-mono font-bold mb-2">
+            <span>Propagated Immutable SSOT Execution Reports ({verifiedReports.length})</span>
+            <span className="text-[10px] opacity-75">Direct Bridge Intake</span>
+          </div>
+          {verifiedReports.length === 0 ? (
+            <div className="p-3 rounded-lg border border-dashed border-terminal-border/60 text-xs font-mono opacity-70">
+              No immutable strategy reports propagated yet. Execute any adapter or Fusion pipeline to arm SSOT bridge levels here.
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2 font-mono text-[11px]">
+              {verifiedReports.slice(0, 6).map((vr) => (
+                <div key={vr.reportId} className={`p-2.5 rounded-lg border ${subCardBg} space-y-1`}>
+                  <div className="flex items-center justify-between gap-2">
+                    <strong className="truncate">{vr.symbol} • {vr.direction}</strong>
+                    <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                      vr.status === 'ACCEPTED' ? 'bg-emerald-500/20 text-emerald-400' : 'bg-rose-500/20 text-rose-400'
+                    }`}>
+                      {vr.status}
+                    </span>
+                  </div>
+                  <div className="text-[10px] opacity-85 flex flex-wrap gap-2">
+                    <span>Entry: <strong>{vr.entryPrice}</strong></span>
+                    <span>SL: <strong>{vr.stopLoss}</strong></span>
+                    <span>TP: <strong>{vr.takeProfit}</strong></span>
+                    <span>Stop-Lots: <strong>{vr.structuralStopLots}</strong></span>
+                  </div>
+                  <div className="text-[9px] opacity-70 truncate">SHA256: {vr.reportHash}</div>
+                </div>
+              ))}
             </div>
           )}
         </div>

@@ -106,6 +106,7 @@ export class StrategyPlatformService {
         verdict,
         market,
       });
+      await postgresHybridStore.flushPostgresWrites();
 
       return {
         executionMode: mode,
@@ -137,6 +138,7 @@ export class StrategyPlatformService {
       verdict,
       market,
     });
+    await postgresHybridStore.flushPostgresWrites();
 
     return {
       executionMode: 'SINGLE_STRATEGY',
@@ -154,6 +156,7 @@ export class StrategyPlatformService {
   }) {
     await postgresHybridStore.ensureReady();
     strategyLifecycleManager.syncVerifiedCorpusIntoStore(30);
+    await postgresHybridStore.flushPostgresWrites();
 
     const allStrategies = await postgresHybridStore.queryStrategiesJsonb(
       params?.frameworkFamily ? { frameworkFamily: params.frameworkFamily } : undefined

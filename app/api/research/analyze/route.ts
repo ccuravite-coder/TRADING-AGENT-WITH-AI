@@ -26,9 +26,19 @@ async function hydrateCanonicalFeed(symbol: string, timeframe: string) {
   }
 }
 
-async function runResearchAnalysisWithGemini(symbol: string, timeframe: string, chartContext?: ChartLiveContext) {
+async function runResearchAnalysisWithGemini(
+  symbol: string,
+  timeframe: string,
+  chartContext?: ChartLiveContext,
+  strategyOptions?: { strategyId?: string; executionMode?: 'SINGLE_STRATEGY' | 'FUSION' | 'MULTI_AGENT' }
+) {
   await hydrateCanonicalFeed(symbol, timeframe);
-  const report = await researchEngineOrchestrator.executeFullAnalysis(symbol, chartContext, timeframe);
+  const report = await researchEngineOrchestrator.executeFullAnalysis(
+    symbol,
+    chartContext,
+    timeframe,
+    strategyOptions
+  );
 
   const livePrice = report.brief.pricing.currentPrice;
   const upsideTarget = report.thesis.bullCatalysts[0]?.upsideTargetPrice ?? report.technical.tradePlan.target1.price;
@@ -87,8 +97,17 @@ export async function GET(req: NextRequest) {
     const { searchParams } = new URL(req.url);
     const symbol = searchParams.get('symbol') || 'NVDA';
     const timeframe = searchParams.get('timeframe') || '1h';
+    const strategyId = searchParams.get('strategyId') || undefined;
+    const rawMode = searchParams.get('executionMode');
+    const executionMode =
+      rawMode === 'SINGLE_STRATEGY' || rawMode === 'FUSION' || rawMode === 'MULTI_AGENT'
+        ? rawMode
+        : undefined;
 
-    const payload = await runResearchAnalysisWithGemini(symbol, timeframe);
+    const payload = await runResearchAnalysisWithGemini(symbol, timeframe, undefined, {
+      strategyId,
+      executionMode,
+    });
     return NextResponse.json({ success: true, ...payload });
   } catch (err: any) {
     return NextResponse.json(
@@ -104,8 +123,13 @@ export async function POST(req: NextRequest) {
     const symbol: string = body?.symbol || 'NVDA';
     const timeframe: string = body?.timeframe || body?.chartContext?.timeframe || '1h';
     const chartContext: ChartLiveContext | undefined = body?.chartContext;
+    const strategyId: string | undefined = body?.strategyId;
+    const executionMode = body?.executionMode;
 
-    const payload = await runResearchAnalysisWithGemini(symbol, timeframe, chartContext);
+    const payload = await runResearchAnalysisWithGemini(symbol, timeframe, chartContext, {
+      strategyId,
+      executionMode,
+    });
     return NextResponse.json({ success: true, ...payload });
   } catch (err: any) {
     return NextResponse.json(

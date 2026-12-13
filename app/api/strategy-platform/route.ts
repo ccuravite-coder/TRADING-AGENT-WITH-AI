@@ -79,6 +79,7 @@ export async function POST(req: NextRequest) {
 
     if (action === 'AUDIT_AND_REPLACE') {
       const replacementResult = await strategyLifecycleManager.auditPruneAndReplaceStrategies();
+      await postgresHybridStore.flushPostgresWrites();
       return NextResponse.json({
         success: true,
         action,
@@ -99,6 +100,7 @@ export async function POST(req: NextRequest) {
       }
       await postgresHybridStore.ensureReady();
       const result = strategyLifecycleManager.ingestStrategyMethodology(incoming);
+      await postgresHybridStore.flushPostgresWrites();
       return NextResponse.json({
         success: true,
         action,
@@ -111,7 +113,9 @@ export async function POST(req: NextRequest) {
       const strategyId = String(body?.strategyId || '');
       const outcome = body?.outcome === 'LOSS' ? 'LOSS' : 'WIN';
       const pnlPct = Number(body?.pnlPct ?? (outcome === 'WIN' ? 3.0 : -1.0));
+      await postgresHybridStore.ensureReady();
       const replacement = strategyLifecycleManager.recordExecutionFeedback(strategyId, outcome, pnlPct);
+      await postgresHybridStore.flushPostgresWrites();
       return NextResponse.json({
         success: true,
         action,
@@ -121,6 +125,7 @@ export async function POST(req: NextRequest) {
     }
 
     if (action === 'SYNC_CONNECTOR') {
+      await postgresHybridStore.ensureReady();
       const connectorId = String(body?.connectorId || 'conn_binance_funding');
       const syncResult = await externalSourceHub.syncConnector({
         connectorId,
@@ -128,6 +133,7 @@ export async function POST(req: NextRequest) {
         runtimeCredential: typeof body?.runtimeCredential === 'string' ? body.runtimeCredential : undefined,
         sampleOverridePayload: body?.sampleOverridePayload,
       });
+      await postgresHybridStore.flushPostgresWrites();
       return NextResponse.json({
         action,
         ...syncResult,
@@ -135,7 +141,21 @@ export async function POST(req: NextRequest) {
       });
     }
 
+    if (action === 'SYNC_ALL_CONNECTORS') {
+      await postgresHybridStore.ensureReady();
+      const batchResult = await externalSourceHub.syncAllEnabledConnectors(symbol);
+      await postgresHybridStore.flushPostgresWrites();
+      return NextResponse.json({
+        success: true,
+        action,
+        ...batchResult,
+        connectors: externalSourceHub.listConnectors(),
+        externalMetrics: externalSourceHub.getNormalizedMetrics(symbol, 30),
+      });
+    }
+
     if (action === 'REGISTER_CONNECTOR') {
+      await postgresHybridStore.ensureReady();
       const conn = externalSourceHub.registerConnector({
         providerName: String(body?.providerName || 'Custom Institutional Endpoint'),
         category: body?.category || 'CUSTOM_REST',
@@ -148,6 +168,7 @@ export async function POST(req: NextRequest) {
         queryParamName: body?.queryParamName,
         fieldMapping: body?.fieldMapping || { metricType: 'CUSTOM_ALPHA' },
       });
+      await postgresHybridStore.flushPostgresWrites();
       return NextResponse.json({
         success: true,
         action,
@@ -157,6 +178,7 @@ export async function POST(req: NextRequest) {
     }
 
     if (action === 'TOGGLE_CONNECTOR_PERMISSION') {
+      await postgresHybridStore.ensureReady();
       const connectorId = String(body?.connectorId || '');
       const updated = externalSourceHub.updateConnectorPermissions(connectorId, {
         enabled: typeof body?.enabled === 'boolean' ? body.enabled : undefined,
@@ -165,6 +187,7 @@ export async function POST(req: NextRequest) {
       if (!updated) {
         return NextResponse.json({ success: false, error: 'Connector not found' }, { status: 404 });
       }
+      await postgresHybridStore.flushPostgresWrites();
       return NextResponse.json({
         success: true,
         action,

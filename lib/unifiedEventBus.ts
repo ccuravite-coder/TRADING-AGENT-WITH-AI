@@ -1,4 +1,5 @@
 import { CurrencyPair, SignalDirection, TimeFrame } from './types';
+import type { ImmutableExecutionReport } from './strategy-platform/types';
 import { PIP_VALUES } from './marketData';
 
 export type UnifiedBusChannel =
@@ -7,7 +8,8 @@ export type UnifiedBusChannel =
   | 'VOLATILITY_SHIFT'
   | 'AGENT_MATRIX_RECALIBRATED'
   | 'PARITY_AUDIT'
-  | 'LEDGER_UPDATE';
+  | 'LEDGER_UPDATE'
+  | 'EXECUTION_REPORT_PUBLISHED';
 
 export interface SynchronizedAgentStatus {
   agentIndex: number; // 00 .. 24 (24 autonomous specialists / operational modules)
@@ -89,6 +91,10 @@ export interface UnifiedBusEventMap {
     equity: number;
     freeMargin: number;
     openPositionsCount: number;
+    timestamp: number;
+  };
+  EXECUTION_REPORT_PUBLISHED: {
+    report: ImmutableExecutionReport;
     timestamp: number;
   };
 }

@@ -28,8 +28,14 @@ const DEFAULT_AUDIT_THRESHOLDS: StrategyAuditThresholds = {
 
 export class StrategyLifecycleManager {
   private static instance: StrategyLifecycleManager;
+  private auditSeq = 0;
 
   private constructor() {}
+
+  private nextAuditId(prefix: string, id: string): string {
+    this.auditSeq += 1;
+    return `${prefix}_${id}_${Date.now()}_${this.auditSeq}`;
+  }
 
   public static getInstance(): StrategyLifecycleManager {
     if (!StrategyLifecycleManager.instance) {
@@ -111,7 +117,7 @@ export class StrategyLifecycleManager {
           postgresHybridStore.upsertStrategySync(promoted);
           newlyActivatedReplacements.push(promoted.id);
           const activateAudit: StrategyAuditRecord = {
-            auditId: `audit_act_${promoted.id}_${Date.now()}`,
+            auditId: this.nextAuditId('audit_act', promoted.id),
             strategyId: promoted.id,
             action: 'ACTIVATED',
             winRate: promoted.winRate,
@@ -138,7 +144,7 @@ export class StrategyLifecycleManager {
       postgresHybridStore.upsertStrategySync(updatedLegacy);
 
       const pruneAudit: StrategyAuditRecord = {
-        auditId: `audit_prune_${strat.id}_${Date.now()}`,
+        auditId: this.nextAuditId('audit_prune', strat.id),
         strategyId: strat.id,
         action: replacementId ? 'REPLACED' : 'PRUNED',
         winRate: strat.winRate,
@@ -192,7 +198,7 @@ export class StrategyLifecycleManager {
     }
     if (ingested > 0) {
       postgresHybridStore.appendAuditRecordSync({
-        auditId: `audit_corpus_sync_${Date.now()}`,
+        auditId: this.nextAuditId('audit_corpus', 'batch'),
         strategyId: 'CORPUS_BATCH',
         action: 'INGESTED',
         winRate: 81.5,
@@ -220,7 +226,7 @@ export class StrategyLifecycleManager {
     };
     const saved = postgresHybridStore.upsertStrategySync(normalizedDoc);
     const audit: StrategyAuditRecord = {
-      auditId: `audit_ingest_${saved.id}_${Date.now()}`,
+      auditId: this.nextAuditId('audit_ingest', saved.id),
       strategyId: saved.id,
       action: check.healthy ? 'INGESTED' : 'PRUNED',
       winRate: saved.winRate,
@@ -297,7 +303,7 @@ export class StrategyLifecycleManager {
         updatedAt: now,
       });
       const rec: StrategyAuditRecord = {
-        auditId: `audit_fb_${strategyId}_${Date.now()}`,
+        auditId: this.nextAuditId('audit_fb', strategyId),
         strategyId,
         action: candidate ? 'REPLACED' : 'PRUNED',
         winRate,

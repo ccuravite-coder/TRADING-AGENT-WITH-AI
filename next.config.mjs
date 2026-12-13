@@ -8,6 +8,9 @@ const nextConfig = {
   typescript: {
     ignoreBuildErrors: false,
   },
+  experimental: {
+    serverComponentsExternalPackages: ['pg'],
+  },
   async headers() {
     return [
       {

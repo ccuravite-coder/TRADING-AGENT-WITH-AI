@@ -9,6 +9,14 @@ import type {
   StrategyMethodologyDocument,
 } from '../strategy-platform/types';
 import { buildInstitutionalRuleTreeCatalog } from '../strategy-platform/RuleTreeCatalog';
+import { HYBRID_STRATEGY_SCHEMA_SQL } from './schemaSql';
+
+declare global {
+  // eslint-disable-next-line no-var
+  var __qriPgPool: PgPool | undefined;
+  // eslint-disable-next-line no-var
+  var __qriPgSchemaMigrated: boolean | undefined;
+}
 
 function getServerModule<T = any>(specifier: string): T | null {
   if (typeof window !== 'undefined') return null;
@@ -77,6 +85,7 @@ export class PostgresHybridStore {
   private pgPool: PgPool | null = null;
   private pgInitialized = false;
   private pgInitPromise: Promise<void> | null = null;
+  private pendingPgWrites = new Set<Promise<void>>();
   private lastPgError: string | undefined;
   private seeded = false;
 
@@ -92,8 +101,29 @@ export class PostgresHybridStore {
   }
 
   private getDatabaseUrl(): string | undefined {
-    const raw = process.env.DATABASE_URL || process.env.POSTGRES_URL;
+    const raw =
+      process.env.DATABASE_URL ||
+      process.env.POSTGRES_URL ||
+      process.env.POSTGRES_PRISMA_URL ||
+      process.env.POSTGRES_URL_NON_POOLING;
     return raw && raw.trim().length > 0 ? raw.trim() : undefined;
+  }
+
+  private trackPgWrite(promise: Promise<unknown>): void {
+    const wrapped = promise
+      .then(() => undefined)
+      .catch((err: any) => {
+        this.lastPgError = err?.message || 'PostgreSQL write error';
+      })
+      .finally(() => {
+        this.pendingPgWrites.delete(wrapped);
+      });
+    this.pendingPgWrites.add(wrapped);
+  }
+
+  public async flushPostgresWrites(): Promise<void> {
+    if (this.pendingPgWrites.size === 0) return;
+    await Promise.allSettled(Array.from(this.pendingPgWrites));
   }
 
   private hydrateLocalFallbackSync(): void {
@@ -154,49 +184,63 @@ export class PostgresHybridStore {
     this.hydrateLocalFallbackSync();
     const dbUrl = this.getDatabaseUrl();
     if (!dbUrl) return;
-    if (this.pgInitialized) return;
+    if (this.pgInitialized && this.pgPool) return;
     if (this.pgInitPromise) return this.pgInitPromise;
 
     this.pgInitPromise = (async () => {
       try {
-        const pgMod = getServerModule<any>('pg');
-        const PoolCtor = pgMod?.Pool || pgMod?.default?.Pool;
-        if (!PoolCtor) {
-          throw new Error('pg Pool constructor unavailable');
-        }
-        const pool: PgPool = new PoolCtor({
-          connectionString: dbUrl,
-          max: 8,
-          idleTimeoutMillis: 15000,
-          connectionTimeoutMillis: 4000,
-          ssl: dbUrl.includes('sslmode=require') || dbUrl.includes('neon.tech') || dbUrl.includes('supabase')
-            ? { rejectUnauthorized: false }
-            : undefined,
-        });
-
-        const fsMod = getServerModule<typeof import('node:fs')>('node:fs');
-        const pathMod = getServerModule<typeof import('node:path')>('node:path');
-        if (fsMod && pathMod) {
-          const migrationPath = pathMod.join(
-            process.cwd(),
-            'lib',
-            'db',
-            'migrations',
-            '001_hybrid_strategy_architecture.sql'
-          );
-          if (fsMod.existsSync(migrationPath)) {
-            const ddl = fsMod.readFileSync(migrationPath, 'utf8');
-            await pool.query(ddl);
+        let pool = globalThis.__qriPgPool ?? null;
+        if (!pool) {
+          const pgMod = getServerModule<any>('pg');
+          const PoolCtor = pgMod?.Pool || pgMod?.default?.Pool;
+          if (!PoolCtor) {
+            throw new Error('pg Pool constructor unavailable');
           }
+          const requiresSsl =
+            dbUrl.includes('sslmode=require') ||
+            dbUrl.includes('neon.tech') ||
+            dbUrl.includes('supabase') ||
+            dbUrl.includes('vercel-storage') ||
+            dbUrl.includes('rds.amazonaws.com') ||
+            process.env.PGSSLMODE === 'require';
+
+          pool = new PoolCtor({
+            connectionString: dbUrl,
+            max: process.env.VERCEL === '1' ? 5 : 8,
+            idleTimeoutMillis: 15000,
+            connectionTimeoutMillis: 5000,
+            ssl: requiresSsl ? { rejectUnauthorized: false } : undefined,
+          }) as PgPool;
+          globalThis.__qriPgPool = pool;
+        }
+
+        if (!globalThis.__qriPgSchemaMigrated) {
+          let ddl = HYBRID_STRATEGY_SCHEMA_SQL;
+          const fsMod = getServerModule<typeof import('node:fs')>('node:fs');
+          const pathMod = getServerModule<typeof import('node:path')>('node:path');
+          if (fsMod && pathMod) {
+            const migrationPath = pathMod.join(
+              process.cwd(),
+              'lib',
+              'db',
+              'migrations',
+              '001_hybrid_strategy_architecture.sql'
+            );
+            if (fsMod.existsSync(migrationPath)) {
+              ddl = fsMod.readFileSync(migrationPath, 'utf8');
+            }
+          }
+          await pool.query(ddl);
+          globalThis.__qriPgSchemaMigrated = true;
         }
 
         this.pgPool = pool;
         this.pgInitialized = true;
         this.lastPgError = undefined;
 
-        // Seed or sync local strategies into PostgreSQL JSONB tables
+        // Seed defaults only if not already present in PostgreSQL so pruned/replaced status persists across cold lambdas
         for (const strat of this.strategies.values()) {
-          await this.upsertStrategyToPostgres(strat);
+          await this.seedStrategyIfMissingInPostgres(strat);
         }
         await this.syncFromPostgres();
       } catch (err: any) {
@@ -209,6 +253,52 @@ export class PostgresHybridStore {
     })();
 
     return this.pgInitPromise;
+  }
+
+  private async seedStrategyIfMissingInPostgres(doc: StrategyMethodologyDocument): Promise<void> {
+    if (!this.pgPool) return;
+    await this.pgPool.query(
+      `INSERT INTO strategy_methodologies (
+        id, slug, name, framework_family, adapter_key, status, tier,
+        win_rate, profit_factor, max_drawdown_pct, profit_to_drawdown_ratio,
+        sharpe_ratio, min_risk_reward, credibility_score, sample_size,
+        replaced_by_id, prune_reason, rule_tree, parameter_library,
+        risk_boundaries, confluence_weights, telemetry_metrics, created_at, updated_at
+      ) VALUES (
+        $1, $2, $3, $4, $5, $6, $7,
+        $8, $9, $10, $11,
+        $12, $13, $14, $15,
+        $16, $17, $18::jsonb, $19::jsonb,
+        $20::jsonb, $21::jsonb, $22::jsonb, $23::timestamptz, $24::timestamptz
+      )
+      ON CONFLICT (id) DO NOTHING`,
+      [
+        doc.id,
+        doc.slug,
+        doc.name,
+        doc.frameworkFamily,
+        doc.adapterKey,
+        doc.status,
+        doc.tier,
+        doc.winRate,
+        doc.profitFactor,
+        doc.maxDrawdownPct,
+        doc.profitToDrawdownRatio,
+        doc.sharpeRatio,
+        doc.minRiskReward,
+        doc.credibilityScore,
+        doc.sampleSize,
+        doc.replacedById ?? null,
+        doc.pruneReason ?? null,
+        JSON.stringify(doc.ruleTree),
+        JSON.stringify(doc.parameterLibrary),
+        JSON.stringify(doc.riskBoundaries),
+        JSON.stringify(doc.confluenceWeights),
+        JSON.stringify(doc.telemetryMetrics),
+        doc.createdAt,
+        doc.updatedAt,
+      ]
+    );
   }
 
   private async upsertStrategyToPostgres(doc: StrategyMethodologyDocument): Promise<void> {
@@ -280,7 +370,20 @@ export class PostgresHybridStore {
 
   private async syncFromPostgres(): Promise<void> {
     if (!this.pgPool) return;
-    const stratRes = await this.pgPool.query('SELECT * FROM strategy_methodologies ORDER BY profit_factor DESC');
+    const [stratRes, auditRes, reportRes, connRes, metricRes] = await Promise.all([
+      this.pgPool.query('SELECT * FROM strategy_methodologies ORDER BY profit_factor DESC'),
+      this.pgPool.query('SELECT * FROM strategy_audit_ledger ORDER BY audited_at DESC LIMIT 300'),
+      this.pgPool.query('SELECT * FROM immutable_execution_reports ORDER BY created_at DESC LIMIT 200'),
+      this.pgPool.query('SELECT * FROM external_data_connectors ORDER BY created_at ASC'),
+      this.pgPool.query(
+        `SELECT m.*, c.provider_name
+         FROM normalized_external_metrics m
+         LEFT JOIN external_data_connectors c ON c.connector_id = m.connector_id
+         ORDER BY m.ingested_at DESC
+         LIMIT 300`
+      ),
+    ]);
+
     for (const row of stratRes.rows) {
       this.strategies.set(row.id, {
         id: row.id,
@@ -308,6 +411,111 @@ export class PostgresHybridStore {
         createdAt: new Date(row.created_at).toISOString(),
         updatedAt: new Date(row.updated_at).toISOString(),
       });
+    }
+
+    if (auditRes.rows.length > 0) {
+      const dbAudits: StrategyAuditRecord[] = auditRes.rows.map((row: any) => ({
+        auditId: row.audit_id,
+        strategyId: row.strategy_id,
+        action: row.action,
+        winRate: Number(row.win_rate ?? 0),
+        profitFactor: Number(row.profit_factor ?? 0),
+        maxDrawdownPct: Number(row.max_drawdown_pct ?? 0),
+        profitToDrawdownRatio: Number(row.profit_to_drawdown_ratio ?? 0),
+        replacementStrategyId: row.replacement_strategy_id ?? undefined,
+        reason: row.reason,
+        profitabilitySnapshot: row.profitability_snapshot || {},
+        auditedAt: new Date(row.audited_at).toISOString(),
+      }));
+      const seenAuditIds = new Set(dbAudits.map((a) => a.auditId));
+      this.auditLedger = [
+        ...dbAudits,
+        ...this.auditLedger.filter((a) => !seenAuditIds.has(a.auditId)),
+      ].slice(0, 500);
+    }
+
+    if (reportRes.rows.length > 0) {
+      const dbReports: ImmutableExecutionReport[] = reportRes.rows.map((row: any) => {
+        const stratName = this.strategies.get(row.strategy_id)?.name || row.strategy_id;
+        return Object.freeze({
+          reportId: row.report_id,
+          sequenceNumber: Number(row.sequence_number || 0),
+          reportHash: row.report_hash,
+          createdAtIso: new Date(row.created_at).toISOString(),
+          timestamp: new Date(row.created_at).getTime(),
+          symbol: row.symbol,
+          timeframe: row.timeframe,
+          executionMode: row.execution_mode,
+          strategyId: row.strategy_id,
+          strategyName: stratName,
+          adapterKey: row.adapter_key,
+          direction: row.direction,
+          grade: row.grade,
+          status: row.status,
+          entryPrice: Number(row.entry_price),
+          stopLoss: Number(row.stop_loss),
+          takeProfit: Number(row.take_profit),
+          structuralStopLots: Number(row.structural_stop_lots),
+          riskAmountUsd: 1000,
+          riskPercent: 1,
+          projectedProfitUsd: Number((1000 * Number(row.risk_reward_ratio || 3)).toFixed(2)),
+          projectedMaxDrawdownPct: 1.5,
+          riskRewardRatio: Number(row.risk_reward_ratio),
+          profitToDrawdownRatio: Number(row.profit_to_drawdown_ratio),
+          targetHorizonBars: 24,
+          winProbability: Number(row.win_probability),
+          confluenceScore: Number(row.confluence_score),
+          rejectionReasons: Object.freeze(Array.isArray(row.rejection_reasons) ? row.rejection_reasons : []),
+          analyticalJustification: row.analytical_justification,
+          ruleTreeTrace: row.rule_tree_trace,
+          marketSnapshot: row.market_snapshot,
+          propagationReceipts: Object.freeze(Array.isArray(row.propagation_receipts) ? row.propagation_receipts : []),
+        });
+      });
+      const seenReportIds = new Set(dbReports.map((r) => r.reportId));
+      this.reports = [
+        ...dbReports,
+        ...this.reports.filter((r) => !seenReportIds.has(r.reportId)),
+      ].slice(0, 300);
+    }
+
+    for (const row of connRes.rows) {
+      this.connectors.set(row.connector_id, {
+        connectorId: row.connector_id,
+        providerName: row.provider_name,
+        category: row.category,
+        authType: row.auth_type,
+        endpointTemplate: row.endpoint_template,
+        enabled: Boolean(row.enabled),
+        permissionScope: row.permission_scope,
+        allowedDomains: row.allowed_domains,
+        credentialEnvVar: row.credential_env_var ?? undefined,
+        headerName: row.header_name ?? undefined,
+        queryParamName: row.query_param_name ?? undefined,
+        fieldMapping: row.field_mapping,
+        healthStatus: row.health_status,
+        lastSyncAt: row.last_sync_at ? new Date(row.last_sync_at).toISOString() : undefined,
+        createdAt: new Date(row.created_at).toISOString(),
+      });
+    }
+
+    if (metricRes.rows.length > 0) {
+      const dbMetrics: NormalizedExternalMetric[] = metricRes.rows.map((row: any) => ({
+        metricId: row.metric_id,
+        connectorId: row.connector_id,
+        providerName: row.provider_name || row.connector_id,
+        symbol: row.symbol,
+        metricType: row.metric_type,
+        normalizedScore: Number(row.normalized_score),
+        credibilityWeight: Number(row.credibility_weight),
+        normalizedPayload: row.normalized_payload || {},
+        ingestedAt: new Date(row.ingested_at).toISOString(),
+      }));
+      const seenIds = new Set(dbMetrics.map((m) => m.metricId));
+      this.externalMetrics = [
+        ...dbMetrics,
+        ...this.externalMetrics.filter((m) => !seenIds.has(m.metricId)),
+      ].slice(0, 500);
     }
   }
 
@@ -403,9 +611,7 @@ export class PostgresHybridStore {
     this.strategies.set(updated.id, updated);
     this.persistLocalFallbackBestEffort();
     if (this.pgPool) {
-      void this.upsertStrategyToPostgres(updated).catch((err) => {
-        this.lastPgError = err?.message;
-      });
+      this.trackPgWrite(this.upsertStrategyToPostgres(updated));
     }
     return updated;
   }
@@ -428,8 +634,8 @@ export class PostgresHybridStore {
     if (this.auditLedger.length > 500) this.auditLedger.length = 500;
     this.persistLocalFallbackBestEffort();
     if (this.pgPool) {
-      void this.pgPool
-        .query(
+      this.trackPgWrite(
+        this.pgPool.query(
           `INSERT INTO strategy_audit_ledger (
             audit_id, strategy_id, action, win_rate, profit_factor,
             max_drawdown_pct, profit_to_drawdown_ratio, replacement_strategy_id,
@@ -450,9 +656,7 @@ export class PostgresHybridStore {
             record.auditedAt,
           ]
         )
-        .catch((err) => {
-          this.lastPgError = err?.message;
-        });
+      );
     }
   }
 
@@ -478,8 +682,8 @@ export class PostgresHybridStore {
     }
 
     if (this.pgPool) {
-      void this.pgPool
-        .query(
+      this.trackPgWrite(
+        this.pgPool.query(
           `INSERT INTO immutable_execution_reports (
             report_id, report_hash, symbol, timeframe, execution_mode,
             strategy_id, adapter_key, direction, grade, status,
@@ -522,9 +726,7 @@ export class PostgresHybridStore {
             frozen.createdAtIso,
           ]
         )
-        .catch((err) => {
-          this.lastPgError = err?.message;
-        });
+      );
     }
     return frozen;
   }
@@ -535,6 +737,84 @@ export class PostgresHybridStore {
     return filtered.slice(0, limit);
   }
 
+  public async queryImmutableReportsJsonb(filters?: {
+    symbol?: string;
+    status?: ImmutableExecutionReport['status'];
+    justificationContains?: Record<string, unknown>;
+    limit?: number;
+  }): Promise<ImmutableExecutionReport[]> {
+    await this.ensureReady();
+    const limit = Math.min(200, Math.max(1, filters?.limit ?? 30));
+    if (this.pgPool) {
+      try {
+        const clauses: string[] = [];
+        const params: unknown[] = [];
+        if (filters?.symbol) {
+          params.push(filters.symbol);
+          clauses.push(`symbol = $${params.length}`);
+        }
+        if (filters?.status) {
+          params.push(filters.status);
+          clauses.push(`status = $${params.length}`);
+        }
+        if (filters?.justificationContains) {
+          params.push(JSON.stringify(filters.justificationContains));
+          clauses.push(`analytical_justification @> $${params.length}::jsonb`);
+        }
+        params.push(limit);
+        const whereSql = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
+        const res = await this.pgPool.query(
+          `SELECT * FROM immutable_execution_reports ${whereSql} ORDER BY created_at DESC LIMIT $${params.length}`,
+          params
+        );
+        return res.rows.map((row: any) =>
+          Object.freeze({
+            reportId: row.report_id,
+            sequenceNumber: Number(row.sequence_number || 0),
+            reportHash: row.report_hash,
+            createdAtIso: new Date(row.created_at).toISOString(),
+            timestamp: new Date(row.created_at).getTime(),
+            symbol: row.symbol,
+            timeframe: row.timeframe,
+            executionMode: row.execution_mode,
+            strategyId: row.strategy_id,
+            strategyName: this.strategies.get(row.strategy_id)?.name || row.strategy_id,
+            adapterKey: row.adapter_key,
+            direction: row.direction,
+            grade: row.grade,
+            status: row.status,
+            entryPrice: Number(row.entry_price),
+            stopLoss: Number(row.stop_loss),
+            takeProfit: Number(row.take_profit),
+            structuralStopLots: Number(row.structural_stop_lots),
+            riskAmountUsd: 1000,
+            riskPercent: 1,
+            projectedProfitUsd: Number((1000 * Number(row.risk_reward_ratio || 3)).toFixed(2)),
+            projectedMaxDrawdownPct: 1.5,
+            riskRewardRatio: Number(row.risk_reward_ratio),
+            profitToDrawdownRatio: Number(row.profit_to_drawdown_ratio),
+            targetHorizonBars: 24,
+            winProbability: Number(row.win_probability),
+            confluenceScore: Number(row.confluence_score),
+            rejectionReasons: Object.freeze(Array.isArray(row.rejection_reasons) ? row.rejection_reasons : []),
+            analyticalJustification: row.analytical_justification,
+            ruleTreeTrace: row.rule_tree_trace,
+            marketSnapshot: row.market_snapshot,
+            propagationReceipts: Object.freeze(Array.isArray(row.propagation_receipts) ? row.propagation_receipts : []),
+          })
+        );
+      } catch (err: any) {
+        this.lastPgError = err?.message;
+      }
+    }
+    let list = this.getImmutableReportsSync(filters?.symbol, 200);
+    if (filters?.status) list = list.filter((r) => r.status === filters.status);
+    if (filters?.justificationContains) {
+      list = list.filter((r) => matchesJsonbContainment(r.analyticalJustification, filters.justificationContains!));
+    }
+    return list.slice(0, limit);
+  }
+
   // -------------------------------------------------------------------------
   // External Data Connectors & Normalized Metrics
   // -------------------------------------------------------------------------
@@ -543,8 +823,8 @@ export class PostgresHybridStore {
     this.connectors.set(connector.connectorId, connector);
     this.persistLocalFallbackBestEffort();
     if (this.pgPool) {
-      void this.pgPool
-        .query(
+      this.trackPgWrite(
+        this.pgPool.query(
           `INSERT INTO external_data_connectors (
             connector_id, provider_name, category, auth_type, endpoint_template,
             enabled, permission_scope, allowed_domains, credential_env_var,
@@ -574,9 +854,7 @@ export class PostgresHybridStore {
             connector.createdAt,
           ]
         )
-        .catch((err) => {
-          this.lastPgError = err?.message;
-        });
+      );
     }
     return connector;
   }
@@ -593,8 +871,8 @@ export class PostgresHybridStore {
     this.persistLocalFallbackBestEffort();
     if (this.pgPool) {
       for (const m of metrics) {
-        void this.pgPool
-          .query(
+        this.trackPgWrite(
+          this.pgPool.query(
             `INSERT INTO normalized_external_metrics (
               metric_id, connector_id, symbol, metric_type, normalized_score,
               credibility_weight, normalized_payload, ingested_at
@@ -611,9 +889,7 @@ export class PostgresHybridStore {
               m.ingestedAt,
             ]
           )
-          .catch((err) => {
-            this.lastPgError = err?.message;
-          });
+        );
       }
     }
   }

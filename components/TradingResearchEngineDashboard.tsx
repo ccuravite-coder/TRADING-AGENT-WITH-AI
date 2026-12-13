@@ -50,10 +50,17 @@ import {
   AssetClass,
   ChartLiveContext
 } from '@/lib/research/types';
-import { workflowEngine, SectorRotationItem, OptionsStrategySetup, PreEarningsAnalysis, StockScreenerResultItem } from '@/lib/research/WorkflowEngine';
+import {
+  parseResearchSlashCommand,
+  SectorRotationItem,
+  OptionsStrategySetup,
+  PreEarningsAnalysis,
+  StockScreenerResultItem,
+} from '@/lib/research/workflowClientHelpers';
 import { formatAssetPrice, liveChartTelemetryService } from '@/lib/research/LiveChartTelemetryService';
 import { ChartJsResearchChart } from './research/TradingViewLiveChart';
 import { CommunityLiveChatFeed } from './research/CommunityLiveChatFeed';
+import { StrategyPlatformPanel } from './StrategyPlatformPanel';
 
 export interface TradingResearchEngineDashboardProps {
   initialSymbol?: string;
@@ -71,7 +78,8 @@ export type DashboardTab =
   | 'catalyst' 
   | 'bull-bear' 
   | 'strategy' 
-  | 'workflows';
+  | 'workflows'
+  | 'strategy-platform';
 
 export const TradingResearchEngineDashboard: React.FC<TradingResearchEngineDashboardProps> = ({
   initialSymbol = 'NVDA',
@@ -94,6 +102,7 @@ export const TradingResearchEngineDashboard: React.FC<TradingResearchEngineDashb
 
   const [activeWorkflow, setActiveWorkflow] = useState<ResearchEngineWorkflow>('ANALYZE_FULL');
   const [activeTab, setActiveTab] = useState<DashboardTab>('overview');
+  const [selectedStrategyMode, setSelectedStrategyMode] = useState<string>('fusion');
   
   // Execution & Streaming State
   const [isExecuting, setIsExecuting] = useState<boolean>(false);
@@ -217,7 +226,7 @@ export const TradingResearchEngineDashboard: React.FC<TradingResearchEngineDashb
   const syncCommandInputWithSymbol = (nextSym: string) => {
     const trimmed = symbolInput.trim();
     if (trimmed.startsWith('/')) {
-      const parsed = workflowEngine.parseSlashCommand(trimmed);
+      const parsed = parseResearchSlashCommand(trimmed);
       const parts = trimmed.split(/\s+/);
       if (parts[0].toLowerCase() === '/trade' && parts.length >= 2) {
         setSymbolInput(`/trade ${parts[1]} ${nextSym}`);
@@ -448,7 +457,7 @@ export const TradingResearchEngineDashboard: React.FC<TradingResearchEngineDashb
       void handleGeminiPromptSubmit(trimmed);
       return;
     }
-    const parsed = workflowEngine.parseSlashCommand(trimmed);
+    const parsed = parseResearchSlashCommand(trimmed);
     const resolvedTarget = liveChartTelemetryService.resolveSymbol(
       parsed.primarySymbol || activeSymbol
     ).symbol;
@@ -552,6 +561,8 @@ export const TradingResearchEngineDashboard: React.FC<TradingResearchEngineDashb
             symbol: cleanSym,
             timeframe: targetTf,
             chartContext: matchingTelemetry,
+            strategyId: selectedStrategyMode,
+            executionMode: selectedStrategyMode === 'fusion' ? 'FUSION' : 'SINGLE_STRATEGY',
           }),
         });
 
@@ -717,6 +728,8 @@ export const TradingResearchEngineDashboard: React.FC<TradingResearchEngineDashb
             symbol: cleanSym,
             timeframe: targetTf,
             chartContext: matchingTelemetry,
+            strategyId: selectedStrategyMode,
+            executionMode: selectedStrategyMode === 'fusion' ? 'FUSION' : 'SINGLE_STRATEGY',
           }),
         });
         if (res.ok) {
@@ -734,7 +747,7 @@ export const TradingResearchEngineDashboard: React.FC<TradingResearchEngineDashb
   const handleDownloadPdf = async (sym: string = activeSymbol) => {
     try {
       const targetSym = sym.trim().startsWith('/')
-        ? workflowEngine.parseSlashCommand(sym).primarySymbol
+        ? parseResearchSlashCommand(sym).primarySymbol
         : liveChartTelemetryService.resolveSymbol(sym || activeSymbol).symbol;
       const candidate = activeChartTelemetryRef.current;
       const matchingTelemetry =
@@ -836,6 +849,19 @@ export const TradingResearchEngineDashboard: React.FC<TradingResearchEngineDashb
           </div>
 
           <div className="flex items-center gap-2 flex-wrap">
+            <select
+              value={selectedStrategyMode}
+              onChange={(e) => setSelectedStrategyMode(e.target.value)}
+              aria-label="Strategy Adapter Mode"
+              className="px-2.5 py-1 rounded-lg bg-terminal-900 border border-cyan-500/40 text-cyan-200 font-mono text-[11px] font-semibold max-w-full"
+            >
+              <option value="fusion">Adapter: Fusion Mode (Multi-Tree)</option>
+              <option value="ict">Adapter: ICT IPDA FVG/OTE</option>
+              <option value="smc">Adapter: SMC Order Block</option>
+              <option value="price_action">Adapter: Price Action Sweep</option>
+              <option value="elliott_wave">Adapter: Elliott Wave Impulse</option>
+              <option value="vwap_cvd_absorption">Adapter: VWAP / CVD Flow</option>
+            </select>
             <span className="px-2.5 py-1 rounded-lg bg-emerald-950/70 border border-emerald-500/40 text-emerald-300 font-mono text-[11px] font-semibold">
               LIVE SYNC: {activeSymbol} ({activeTimeframe.toUpperCase()})
             </span>
@@ -1301,6 +1327,42 @@ export const TradingResearchEngineDashboard: React.FC<TradingResearchEngineDashb
             </div>
           </div>
 
+          {/* Immutable Strategy Adapter & Risk Boundary Trace */}
+          {report.strategyExecution && (
+            <div className="p-3 rounded-xl bg-terminal-950/90 border border-cyan-500/30 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 font-mono text-[11px]">
+              <div>
+                <span className="text-slate-400 block text-[10px]">ACTIVE ADAPTER</span>
+                <strong className="text-cyan-300 truncate block">{report.strategyExecution.adapterKey}</strong>
+              </div>
+              <div>
+                <span className="text-slate-400 block text-[10px]">EXECUTION MODE</span>
+                <strong className="text-white">{report.strategyExecution.executionMode}</strong>
+              </div>
+              <div>
+                <span className="text-slate-400 block text-[10px]">RULE TREE NODES</span>
+                <strong className="text-indigo-300">
+                  {report.strategyExecution.ruleTreePassedNodes}/{report.strategyExecution.ruleTreeTotalNodes}
+                </strong>
+              </div>
+              <div>
+                <span className="text-slate-400 block text-[10px]">STOP-LOTS / P:DD</span>
+                <strong className="text-amber-300">
+                  {report.strategyExecution.structuralStopLots} lots ({report.strategyExecution.profitToDrawdownRatio}x)
+                </strong>
+              </div>
+              <div>
+                <span className="text-slate-400 block text-[10px]">GATE VERDICT</span>
+                <strong className={report.strategyExecution.gateStatus === 'ACCEPTED' ? 'text-emerald-400' : 'text-rose-400'}>
+                  {report.strategyExecution.gateStatus}
+                </strong>
+              </div>
+              <div>
+                <span className="text-slate-400 block text-[10px]">IMMUTABLE SHA256</span>
+                <strong className="text-slate-300 truncate block">{report.strategyExecution.immutableReportHash.slice(0, 14)}...</strong>
+              </div>
+            </div>
+          )}
+
           {/* 5-Dimension Weighted Table */}
           <div className="overflow-x-auto pt-2">
             <table className="w-full text-xs font-mono text-left">
@@ -1331,6 +1393,11 @@ export const TradingResearchEngineDashboard: React.FC<TradingResearchEngineDashb
         </div>
       )}
 
+      {/* TAB 10: HYBRID POSTGRESQL + JSONB STRATEGY PLATFORM & IMMUTABLE REPORTS */}
+      {activeTab === 'strategy-platform' && (
+        <StrategyPlatformPanel symbol={activeSymbol} timeframe={activeTimeframe} theme="dark" />
+      )}
+
       {/* ============================================================= */}
       {/* 4. WORKFLOW & RESEARCH TAB NAVIGATION */}
       {/* ============================================================= */}
@@ -1345,6 +1412,7 @@ export const TradingResearchEngineDashboard: React.FC<TradingResearchEngineDashb
           { id: 'bull-bear', label: '07. Bull vs. Bear Cards' },
           { id: 'strategy', label: '08. Entry/Exit Strategy Table' },
           { id: 'workflows', label: '09. Asset Deep-Dive' },
+          { id: 'strategy-platform', label: '10. Hybrid Strategy Store & Reports' },
         ].map((tab) => (
           <button
             key={tab.id}
@@ -1885,6 +1953,11 @@ export const TradingResearchEngineDashboard: React.FC<TradingResearchEngineDashb
             </div>
           )}
         </div>
+      )}
+
+      {/* TAB 10: HYBRID POSTGRESQL + JSONB STRATEGY PLATFORM & IMMUTABLE REPORTS */}
+      {activeTab === 'strategy-platform' && (
+        <StrategyPlatformPanel symbol={activeSymbol} timeframe={activeTimeframe} theme="dark" />
       )}
 
       {/* ============================================================= */}

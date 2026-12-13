@@ -39,6 +39,18 @@ export function normalizeWhatsAppNumber(raw: string): {
 export class WhatsAppNotificationService {
   private static instance: WhatsAppNotificationService;
   private logs: WhatsAppAlertLogRecord[] = [];
+  private reportAlertPreviews: Array<{
+    reportId: string;
+    symbol: string;
+    direction: 'BUY' | 'SELL' | 'HOLD';
+    grade: string;
+    status: string;
+    structuralStopLots: number;
+    entryPrice: number;
+    stopLoss: number;
+    takeProfit: number;
+    timestamp: number;
+  }> = [];
   private sentSignalKeys = new Set<string>();
   private hydrated = false;
 
@@ -71,6 +83,32 @@ export class WhatsAppNotificationService {
 
   public getLogs(limit = 30): WhatsAppAlertLogRecord[] {
     return this.logs.slice(0, limit);
+  }
+
+  public registerImmutableReportPreview(preview: {
+    reportId: string;
+    symbol: string;
+    direction: 'BUY' | 'SELL' | 'HOLD';
+    grade: string;
+    status: string;
+    structuralStopLots: number;
+    entryPrice: number;
+    stopLoss: number;
+    takeProfit: number;
+    timestamp: number;
+  }): { armed: boolean; queueCount: number } {
+    this.reportAlertPreviews = [
+      preview,
+      ...this.reportAlertPreviews.filter((p) => p.reportId !== preview.reportId),
+    ].slice(0, 40);
+    return {
+      armed: preview.status === 'ACCEPTED' && preview.direction !== 'HOLD',
+      queueCount: this.reportAlertPreviews.length,
+    };
+  }
+
+  public getImmutableReportPreviews(limit = 20) {
+    return this.reportAlertPreviews.slice(0, limit);
   }
 
   public hasAlreadyDispatched(signalKey: string): boolean {

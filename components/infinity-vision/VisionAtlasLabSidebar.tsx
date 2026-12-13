@@ -161,7 +161,7 @@ export const VisionAtlasLabSidebar: React.FC<VisionAtlasLabSidebarProps> = ({
               className={`px-3 py-1 rounded text-xs font-bold transition-colors ${
                 selectedLanguage === 'ta'
                   ? 'bg-slate-900 text-white dark:bg-cyan-600'
-                  : 'border border-slate-300 dark:border-terminal-border text-slate-600 dark:text-slate-300 hover:bg-slate-100'
+                  : 'border border-slate-300 dark:border-terminal-border text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-terminal-800'
               }`}
             >
               தமிழ் (Tamil)
@@ -171,7 +171,7 @@ export const VisionAtlasLabSidebar: React.FC<VisionAtlasLabSidebarProps> = ({
               className={`px-3 py-1 rounded text-xs font-bold transition-colors ${
                 selectedLanguage === 'en'
                   ? 'bg-slate-900 text-white dark:bg-cyan-600'
-                  : 'border border-slate-300 dark:border-terminal-border text-slate-600 dark:text-slate-300 hover:bg-slate-100'
+                  : 'border border-slate-300 dark:border-terminal-border text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-terminal-800'
               }`}
             >
               English
@@ -279,10 +279,10 @@ export const VisionAtlasLabSidebar: React.FC<VisionAtlasLabSidebarProps> = ({
           </span>
 
           <div className="grid grid-cols-2 gap-2 text-xs">
-            <select className="px-2 py-1 rounded border border-slate-300 dark:border-terminal-border bg-white dark:bg-terminal-900 font-semibold">
+            <select className="px-2 py-1 rounded border border-slate-300 dark:border-terminal-border bg-white dark:bg-terminal-900 text-slate-800 dark:text-slate-100 font-semibold">
               <option>{cleanPair}</option>
             </select>
-            <select className="px-2 py-1 rounded border border-slate-300 dark:border-terminal-border bg-white dark:bg-terminal-900 font-semibold">
+            <select className="px-2 py-1 rounded border border-slate-300 dark:border-terminal-border bg-white dark:bg-terminal-900 text-slate-800 dark:text-slate-100 font-semibold">
               <option>{timeframe}</option>
             </select>
           </div>
@@ -442,6 +442,50 @@ export const VisionAtlasLabSidebar: React.FC<VisionAtlasLabSidebarProps> = ({
             {vaSnapshot.signalEngineDetail}
           </p>
         </div>
+
+        {/* Modular Strategy Adapter & Immutable Report Sync */}
+        {report?.strategyExecution && (
+          <div className="p-2.5 rounded-lg border border-cyan-500/30 bg-cyan-500/5 space-y-1.5 font-mono text-[10px]">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-bold text-cyan-600 dark:text-cyan-400 uppercase">
+                SSOT Strategy Adapter
+              </span>
+              <span
+                className={`px-1.5 py-0.5 rounded font-bold ${
+                  report.strategyExecution.gateStatus === 'ACCEPTED'
+                    ? 'bg-emerald-500/20 text-emerald-500'
+                    : 'bg-rose-500/20 text-rose-500'
+                }`}
+              >
+                {report.strategyExecution.gateStatus}
+              </span>
+            </div>
+            <div className="grid grid-cols-2 gap-1.5">
+              <div>
+                <span className="text-slate-400 block">Adapter</span>
+                <strong className="truncate block">{report.strategyExecution.adapterKey}</strong>
+              </div>
+              <div>
+                <span className="text-slate-400 block">Rule Tree</span>
+                <strong>
+                  {report.strategyExecution.ruleTreePassedNodes}/{report.strategyExecution.ruleTreeTotalNodes} nodes
+                </strong>
+              </div>
+              <div>
+                <span className="text-slate-400 block">Stop-Lots</span>
+                <strong className="text-cyan-500">{report.strategyExecution.structuralStopLots} lots</strong>
+              </div>
+              <div>
+                <span className="text-slate-400 block">P/DD Ratio</span>
+                <strong className="text-emerald-500">{report.strategyExecution.profitToDrawdownRatio}x</strong>
+              </div>
+            </div>
+            <div className="text-[9px] text-slate-400 truncate">
+              SHA256: {report.strategyExecution.immutableReportHash.slice(0, 16)}... • Ext Metrics:{' '}
+              {report.strategyExecution.externalMetricsCount}
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

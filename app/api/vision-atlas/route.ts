@@ -16,6 +16,8 @@ import {
 import { CurrencyPair, TimeFrame } from '@/lib/types';
 import { geminiBackendClient } from '@/lib/ai/GeminiBackendClient';
 import { geminiStructureReasoningEngine } from '@/lib/ai/GeminiStructureReasoningEngine';
+import { strategyPlatformService } from '@/lib/strategy-platform/StrategyPlatformService';
+import { externalSourceHub } from '@/lib/connectors/ExternalSourceHub';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -85,6 +87,17 @@ export async function GET(req: NextRequest) {
       payload.marketReport.executiveSummary = `${geminiVision.data.executiveSummary} (${geminiVision.data.confluenceInsight})`;
     }
     const structureParity = geminiStructureReasoningEngine.peekSynchronizedEvaluation(symbol, timeframe);
+    const activeStrategyParam = searchParams.get('strategyId') || 'fusion';
+    const platformExec = await strategyPlatformService
+      .executeStrategyPipeline({
+        symbol,
+        timeframe: fetchTf,
+        strategyId: activeStrategyParam,
+        executionMode: activeStrategyParam === 'fusion' ? 'FUSION' : 'SINGLE_STRATEGY',
+        candles: activeCandles,
+        spotPrice: hydrated.livePrice || payload.telemetry?.currentPrice,
+      })
+      .catch(() => null);
 
     return NextResponse.json({
       success: true,
@@ -93,6 +106,8 @@ export async function GET(req: NextRequest) {
       strategyEvaluation,
       scenarioProjection,
       structureParity,
+      immutableReport: platformExec?.report ?? null,
+      externalMetrics: externalSourceHub.getNormalizedMetrics(symbol, 15),
       geminiTelemetry: {
         geminiPowered: geminiVision.geminiPowered,
         model: geminiVision.model,

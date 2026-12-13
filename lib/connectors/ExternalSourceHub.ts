@@ -175,6 +175,58 @@ function buildDefaultConnectors(): ExternalConnectorConfig[] {
       healthStatus: process.env.ALPHA_VANTAGE_API_KEY ? 'READY' : 'AUTH_REQUIRED',
       createdAt: now,
     },
+    {
+      connectorId: 'conn_polygon_market',
+      providerName: 'Polygon.io Institutional Aggregates & Liquidity (Permissioned)',
+      category: 'MARKET_DATA',
+      authType: 'QUERY_PARAM',
+      endpointTemplate: 'https://api.polygon.io/v2/aggs/ticker/{SYMBOL}/prev?adjusted=true',
+      enabled: Boolean(process.env.POLYGON_API_KEY),
+      permissionScope: {
+        readMarketData: true,
+        readMacroCalendar: false,
+        readOrderBook: true,
+        readSentiment: false,
+        readOnChain: false,
+        allowLiveSync: true,
+      },
+      allowedDomains: ['api.polygon.io'],
+      credentialEnvVar: 'POLYGON_API_KEY',
+      queryParamName: 'apiKey',
+      fieldMapping: {
+        valuePath: 'results.0.v',
+        scoreMultiplier: 0.00001,
+        metricType: 'LIQUIDITY_DEPTH',
+      },
+      healthStatus: process.env.POLYGON_API_KEY ? 'READY' : 'AUTH_REQUIRED',
+      createdAt: now,
+    },
+    {
+      connectorId: 'conn_coingecko_onchain',
+      providerName: 'CoinGecko Crypto Market & Sentiment Pulse (Permissioned)',
+      category: 'SENTIMENT',
+      authType: 'API_KEY_HEADER',
+      endpointTemplate: 'https://api.coingecko.com/api/v3/simple/price?ids=bitcoin,ethereum,solana&vs_currencies=usd&include_24hr_change=true',
+      enabled: Boolean(process.env.COINGECKO_API_KEY),
+      permissionScope: {
+        readMarketData: true,
+        readMacroCalendar: false,
+        readOrderBook: false,
+        readSentiment: true,
+        readOnChain: true,
+        allowLiveSync: true,
+      },
+      allowedDomains: ['api.coingecko.com', 'pro-api.coingecko.com'],
+      credentialEnvVar: 'COINGECKO_API_KEY',
+      headerName: 'x-cg-demo-api-key',
+      fieldMapping: {
+        valuePath: 'bitcoin.usd_24h_change',
+        scoreMultiplier: 5,
+        metricType: 'SENTIMENT_INDEX',
+      },
+      healthStatus: process.env.COINGECKO_API_KEY ? 'READY' : 'AUTH_REQUIRED',
+      createdAt: now,
+    },
   ];
 }
 
@@ -196,9 +248,9 @@ export class ExternalSourceHub {
   private ensureDefaults(): void {
     if (this.initialized) return;
     this.initialized = true;
-    const existing = postgresHybridStore.listConnectorsSync();
-    if (existing.length === 0) {
-      for (const conn of buildDefaultConnectors()) {
+    const existingIds = new Set(postgresHybridStore.listConnectorsSync().map((c) => c.connectorId));
+    for (const conn of buildDefaultConnectors()) {
+      if (!existingIds.has(conn.connectorId)) {
         postgresHybridStore.upsertConnectorSync(conn);
       }
     }
@@ -501,6 +553,39 @@ export class ExternalSourceHub {
         error: err?.message || 'Connector fetch failed',
       };
     }
+  }
+
+  public async syncAllEnabledConnectors(symbol: string): Promise<{
+    totalAttempted: number;
+    succeededCount: number;
+    metricsIngested: NormalizedExternalMetric[];
+    results: Array<{ connectorId: string; providerName: string; success: boolean; error?: string }>;
+  }> {
+    this.ensureDefaults();
+    const enabledOnes = postgresHybridStore
+      .listConnectorsSync()
+      .filter((c) => c.enabled && c.permissionScope.allowLiveSync);
+    const metricsIngested: NormalizedExternalMetric[] = [];
+    const results: Array<{ connectorId: string; providerName: string; success: boolean; error?: string }> = [];
+
+    const settled = await Promise.all(
+      enabledOnes.map((c) => this.syncConnector({ connectorId: c.connectorId, symbol }))
+    );
+    for (const res of settled) {
+      if (res.metric) metricsIngested.push(res.metric);
+      results.push({
+        connectorId: res.connector.connectorId,
+        providerName: res.connector.providerName,
+        success: res.success,
+        error: res.error,
+      });
+    }
+    return {
+      totalAttempted: enabledOnes.length,
+      succeededCount: results.filter((r) => r.success).length,
+      metricsIngested,
+      results,
+    };
   }
 }
 

@@ -139,14 +139,26 @@ export class ImmutableReportHub {
       });
     }
 
-    // 2. Propagate to Alert Pipeline (WhatsAppNotificationService readiness check)
+    // 2. Propagate to Alert Pipeline (WhatsAppNotificationService armed queue + readiness check)
     try {
+      const alertState = whatsappNotificationService.registerImmutableReportPreview({
+        reportId,
+        symbol: market.symbol,
+        direction: coreBody.direction,
+        grade: coreBody.grade,
+        status: coreBody.status,
+        structuralStopLots: coreBody.structuralStopLots,
+        entryPrice: coreBody.entryPrice,
+        stopLoss: coreBody.stopLoss,
+        takeProfit: coreBody.takeProfit,
+        timestamp: now,
+      });
       const logsCount = whatsappNotificationService.getLogs(1).length;
       receipts.push({
         target: 'WHATSAPP_ALERT_PIPELINE',
         delivered: true,
         statusDetail: verdict.accepted
-          ? `Alert payload armed for ${market.symbol} ${candidate.direction} (${verdict.structuralStopLots} lots, Grade ${verdict.grade}); prior alert logs=${logsCount}`
+          ? `Alert payload armed for ${market.symbol} ${candidate.direction} (${verdict.structuralStopLots} lots, Grade ${verdict.grade}); armedQueue=${alertState.queueCount}, priorLogs=${logsCount}`
           : `Alert suppressed due to deterministic rejection (${verdict.status})`,
         deliveredAt: createdAtIso,
       });

@@ -11,12 +11,14 @@ export async function GET(req: NextRequest) {
     const symbol = (searchParams.get('symbol') || 'XAU/USD') as CurrencyPair;
     const config = await mt5BridgeEngine.hydrate();
     const orders = mt5BridgeEngine.getReplicatedOrders(40);
+    const verifiedReports = mt5BridgeEngine.getVerifiedReportSnapshots(20);
     const bridgeScript = mt5BridgeEngine.getPythonBridgeTemplate();
     const structureParity = geminiStructureReasoningEngine.peekSynchronizedEvaluation(symbol, '1h');
     return NextResponse.json({
       success: true,
       config,
       orders,
+      verifiedReports,
       bridgeScript,
       structureParity,
     });

@@ -444,15 +444,34 @@ function buildStructuralLevels(
   direction: 'BUY' | 'SELL',
   minRr: number
 ): { entry: number; sl: number; tp: number } {
-  const r = (v: number) => Number(v.toFixed(market.priceDecimals));
+  const safeDec = Math.min(8, Math.max(0, Number.isFinite(market.priceDecimals) ? market.priceDecimals : 2));
+  const r = (v: number) => Number(v.toFixed(safeDec));
   const atr = Math.max(market.atr14, market.spotPrice * 0.0025);
-  const entry = r(market.spotPrice);
+  const maxAnchorDrift = atr * 0.35;
+  const candidateNodes =
+    direction === 'BUY'
+      ? [market.orderFlow.valPrice, market.orderFlow.pocPrice, market.spotPrice]
+      : [market.orderFlow.vahPrice, market.orderFlow.pocPrice, market.spotPrice];
+
+  let anchoredEntry = market.spotPrice;
+  for (const node of candidateNodes) {
+    if (Number.isFinite(node) && node > 0 && Math.abs(node - market.spotPrice) <= maxAnchorDrift) {
+      anchoredEntry = node;
+      break;
+    }
+  }
+
+  const entry = r(anchoredEntry);
   const slDist = atr * 1.15;
   const tpDist = slDist * Math.max(3.05, minRr);
   if (direction === 'BUY') {
-    return { entry, sl: r(Math.max(entry * 0.5, entry - slDist)), tp: r(entry + tpDist) };
+    const sl = r(Math.max(entry * 0.5, entry - slDist));
+    const tp = r(entry + Math.max(tpDist, (entry - sl) * Math.max(3.05, minRr)));
+    return { entry, sl, tp };
   }
-  return { entry, sl: r(entry + slDist), tp: r(Math.max(entry * 0.25, entry - tpDist)) };
+  const sl = r(entry + slDist);
+  const tp = r(Math.max(entry * 0.25, entry - Math.max(tpDist, (sl - entry) * Math.max(3.05, minRr))));
+  return { entry, sl, tp };
 }
 
 function mapGrade(score: number): 'A+' | 'A' | 'B' | 'C' {
