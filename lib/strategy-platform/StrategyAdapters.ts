@@ -253,7 +253,7 @@ function evaluatePrimitive(
   primitive: RuleConditionPrimitive,
   market: NormalizedStrategyMarketInput,
   direction: 'BUY' | 'SELL',
-  params: Record<string, number | string | boolean | number[]>,
+  params: Record<string, number | string | boolean | number[] | string[]>,
   quorumMatchCount = 0
 ): { passed: boolean; observedValue: string | number | boolean } {
   const last = market.candles[market.candles.length - 1];
@@ -522,7 +522,8 @@ function inferDirectionalBias(market: NormalizedStrategyMarketInput): 'BUY' | 'S
 function buildStructuralLevels(
   market: NormalizedStrategyMarketInput,
   direction: 'BUY' | 'SELL',
-  minRr: number
+  minRr: number,
+  calibratedSlAtrBuffer?: number
 ): { entry: number; sl: number; tp: number } {
   const safeDec = Math.min(8, Math.max(0, Number.isFinite(market.priceDecimals) ? market.priceDecimals : 2));
   const r = (v: number) => Number(v.toFixed(safeDec));
@@ -542,7 +543,8 @@ function buildStructuralLevels(
   }
 
   const entry = r(anchoredEntry);
-  const slDist = atr * 1.15;
+  const slMult = Math.max(0.85, Math.min(2.2, calibratedSlAtrBuffer ?? 1.15));
+  const slDist = atr * slMult;
   const tpDist = slDist * Math.max(3.05, minRr);
   if (direction === 'BUY') {
     const sl = r(Math.max(entry * 0.5, entry - slDist));
@@ -594,7 +596,16 @@ class ParameterizedFrameworkAdapter implements StrategyAdapter {
         : inferred;
 
     const trace = direction === 'BUY' ? buyTrace : sellTrace;
-    const levels = buildStructuralLevels(market, direction, methodology.riskBoundaries.minRiskReward);
+    const calSlMult =
+      typeof methodology.parameterLibrary?.calibratedSlAtrBuffer === 'number'
+        ? methodology.parameterLibrary.calibratedSlAtrBuffer
+        : undefined;
+    const levels = buildStructuralLevels(
+      market,
+      direction,
+      methodology.riskBoundaries.minRiskReward,
+      calSlMult
+    );
     const winProbability = Number(
       Math.min(
         96,

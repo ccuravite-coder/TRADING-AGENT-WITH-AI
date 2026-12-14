@@ -1,5 +1,6 @@
 import type { Pool as PgPool } from 'pg';
 import type {
+  CalibrationAuditSummary,
   ExternalConnectorConfig,
   ImmutableExecutionReport,
   NormalizedExternalMetric,
@@ -7,7 +8,12 @@ import type {
   StrategyFrameworkFamily,
   StrategyLifecycleStatus,
   StrategyMethodologyDocument,
+  SubConceptCalibrationRecord,
 } from '../strategy-platform/types';
+import {
+  CALIBRATION_GATES,
+  historicalCalibrationEngine,
+} from '../strategy-platform/HistoricalCalibrationEngine';
 import { buildInstitutionalRuleTreeCatalog } from '../strategy-platform/RuleTreeCatalog';
 import { HYBRID_STRATEGY_SCHEMA_SQL } from './schemaSql';
 
@@ -39,6 +45,9 @@ export interface HybridStoreDiagnostics {
   auditLedgerCount: number;
   connectorsCount: number;
   externalMetricsCount: number;
+  calibratedSubConceptsCount: number;
+  verifiedSubConceptsCount: number;
+  purgedSubConceptsCount: number;
   lastError?: string;
 }
 
@@ -48,6 +57,7 @@ interface PersistedFallbackSnapshot {
   reports: ImmutableExecutionReport[];
   connectors: ExternalConnectorConfig[];
   externalMetrics: NormalizedExternalMetric[];
+  calibratedSubConcepts?: SubConceptCalibrationRecord[];
 }
 
 function getFallbackPaths(): { dir: string; file: string } | null {
@@ -81,6 +91,7 @@ export class PostgresHybridStore {
   private reports: ImmutableExecutionReport[] = [];
   private connectors = new Map<string, ExternalConnectorConfig>();
   private externalMetrics: NormalizedExternalMetric[] = [];
+  private calibratedSubConcepts = new Map<string, SubConceptCalibrationRecord>();
 
   private pgPool: PgPool | null = null;
   private pgInitialized = false;
@@ -146,6 +157,11 @@ export class PostgresHybridStore {
           for (const c of parsed.connectors) this.connectors.set(c.connectorId, c);
         }
         if (Array.isArray(parsed.externalMetrics)) this.externalMetrics = parsed.externalMetrics;
+        if (Array.isArray(parsed.calibratedSubConcepts) && parsed.calibratedSubConcepts.length > 0) {
+          for (const sub of parsed.calibratedSubConcepts) {
+            this.calibratedSubConcepts.set(sub.subConceptId, sub);
+          }
+        }
       }
     } catch {
       // Ignore read issues on serverless/ephemeral storage
@@ -154,6 +170,13 @@ export class PostgresHybridStore {
     if (this.strategies.size === 0) {
       for (const doc of buildInstitutionalRuleTreeCatalog()) {
         this.strategies.set(doc.id, doc);
+      }
+    }
+
+    if (this.calibratedSubConcepts.size === 0) {
+      const { records } = historicalCalibrationEngine.runDeterministicCalibrationSuite();
+      for (const rec of records) {
+        this.calibratedSubConcepts.set(rec.subConceptId, rec);
       }
     }
   }
@@ -173,6 +196,7 @@ export class PostgresHybridStore {
         reports: this.reports.slice(0, 250),
         connectors: Array.from(this.connectors.values()),
         externalMetrics: this.externalMetrics.slice(0, 400),
+        calibratedSubConcepts: Array.from(this.calibratedSubConcepts.values()),
       };
       fsMod.writeFileSync(paths.file, JSON.stringify(snapshot, null, 2), 'utf8');
     } catch {
@@ -241,6 +265,9 @@ export class PostgresHybridStore {
         // Seed defaults only if not already present in PostgreSQL so pruned/replaced status persists across cold lambdas
         for (const strat of this.strategies.values()) {
           await this.seedStrategyIfMissingInPostgres(strat);
+        }
+        for (const sub of this.calibratedSubConcepts.values()) {
+          await this.seedSubConceptIfMissingInPostgres(sub);
         }
         await this.syncFromPostgres();
       } catch (err: any) {
@@ -368,9 +395,106 @@ export class PostgresHybridStore {
     );
   }
 
+  private async seedSubConceptIfMissingInPostgres(rec: SubConceptCalibrationRecord): Promise<void> {
+    if (!this.pgPool) return;
+    await this.pgPool.query(
+      `INSERT INTO calibrated_sub_concepts (
+        sub_concept_id, methodology_id, name, category_tag, is_legacy_heuristic,
+        calibration_status, purge_reason, sample_size, wins_count, losses_count,
+        win_rate_pct, expectancy_r, profit_factor, max_drawdown_pct, premature_sl_rate_pct,
+        calibrated_sl_atr_buffer, calibrated_tp_rr, confluence_sequence, backtest_telemetry, calibrated_at
+      ) VALUES (
+        $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18::jsonb,$19::jsonb,$20::timestamptz
+      )
+      ON CONFLICT (sub_concept_id) DO NOTHING`,
+      [
+        rec.subConceptId,
+        rec.methodologyId,
+        rec.name,
+        rec.categoryTag,
+        rec.isLegacyHeuristic,
+        rec.calibrationStatus,
+        rec.purgeReason ?? null,
+        rec.sampleSize,
+        rec.winsCount,
+        rec.lossesCount,
+        rec.winRatePct,
+        rec.expectancyR,
+        rec.profitFactor,
+        rec.maxDrawdownPct,
+        rec.prematureSlRatePct,
+        rec.calibratedSlAtrBuffer,
+        rec.calibratedTpRr,
+        JSON.stringify(rec.confluenceSequence),
+        JSON.stringify({
+          assetsEvaluated: rec.assetsEvaluated,
+          timeframesEvaluated: rec.timeframesEvaluated,
+          dataSourceMode: rec.dataSourceMode,
+        }),
+        rec.calibratedAt,
+      ]
+    );
+  }
+
+  private async upsertSubConceptToPostgres(rec: SubConceptCalibrationRecord): Promise<void> {
+    if (!this.pgPool) return;
+    await this.pgPool.query(
+      `INSERT INTO calibrated_sub_concepts (
+        sub_concept_id, methodology_id, name, category_tag, is_legacy_heuristic,
+        calibration_status, purge_reason, sample_size, wins_count, losses_count,
+        win_rate_pct, expectancy_r, profit_factor, max_drawdown_pct, premature_sl_rate_pct,
+        calibrated_sl_atr_buffer, calibrated_tp_rr, confluence_sequence, backtest_telemetry, calibrated_at
+      ) VALUES (
+        $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18::jsonb,$19::jsonb,$20::timestamptz
+      )
+      ON CONFLICT (sub_concept_id) DO UPDATE SET
+        calibration_status = EXCLUDED.calibration_status,
+        purge_reason = EXCLUDED.purge_reason,
+        sample_size = EXCLUDED.sample_size,
+        wins_count = EXCLUDED.wins_count,
+        losses_count = EXCLUDED.losses_count,
+        win_rate_pct = EXCLUDED.win_rate_pct,
+        expectancy_r = EXCLUDED.expectancy_r,
+        profit_factor = EXCLUDED.profit_factor,
+        max_drawdown_pct = EXCLUDED.max_drawdown_pct,
+        premature_sl_rate_pct = EXCLUDED.premature_sl_rate_pct,
+        calibrated_sl_atr_buffer = EXCLUDED.calibrated_sl_atr_buffer,
+        calibrated_tp_rr = EXCLUDED.calibrated_tp_rr,
+        confluence_sequence = EXCLUDED.confluence_sequence,
+        backtest_telemetry = EXCLUDED.backtest_telemetry,
+        calibrated_at = NOW()`,
+      [
+        rec.subConceptId,
+        rec.methodologyId,
+        rec.name,
+        rec.categoryTag,
+        rec.isLegacyHeuristic,
+        rec.calibrationStatus,
+        rec.purgeReason ?? null,
+        rec.sampleSize,
+        rec.winsCount,
+        rec.lossesCount,
+        rec.winRatePct,
+        rec.expectancyR,
+        rec.profitFactor,
+        rec.maxDrawdownPct,
+        rec.prematureSlRatePct,
+        rec.calibratedSlAtrBuffer,
+        rec.calibratedTpRr,
+        JSON.stringify(rec.confluenceSequence),
+        JSON.stringify({
+          assetsEvaluated: rec.assetsEvaluated,
+          timeframesEvaluated: rec.timeframesEvaluated,
+          dataSourceMode: rec.dataSourceMode,
+        }),
+        rec.calibratedAt,
+      ]
+    );
+  }
+
   private async syncFromPostgres(): Promise<void> {
     if (!this.pgPool) return;
-    const [stratRes, auditRes, reportRes, connRes, metricRes] = await Promise.all([
+    const [stratRes, auditRes, reportRes, connRes, metricRes, subRes] = await Promise.all([
       this.pgPool.query('SELECT * FROM strategy_methodologies ORDER BY profit_factor DESC'),
       this.pgPool.query('SELECT * FROM strategy_audit_ledger ORDER BY audited_at DESC LIMIT 300'),
       this.pgPool.query('SELECT * FROM immutable_execution_reports ORDER BY created_at DESC LIMIT 200'),
@@ -382,6 +506,7 @@ export class PostgresHybridStore {
          ORDER BY m.ingested_at DESC
          LIMIT 300`
       ),
+      this.pgPool.query('SELECT * FROM calibrated_sub_concepts ORDER BY expectancy_r DESC'),
     ]);
 
     for (const row of stratRes.rows) {
@@ -516,6 +641,34 @@ export class PostgresHybridStore {
         ...dbMetrics,
         ...this.externalMetrics.filter((m) => !seenIds.has(m.metricId)),
       ].slice(0, 500);
+    }
+
+    for (const row of subRes.rows) {
+      const bt = row.backtest_telemetry || {};
+      this.calibratedSubConcepts.set(row.sub_concept_id, {
+        subConceptId: row.sub_concept_id,
+        methodologyId: row.methodology_id,
+        name: row.name,
+        categoryTag: row.category_tag,
+        isLegacyHeuristic: Boolean(row.is_legacy_heuristic),
+        calibrationStatus: row.calibration_status,
+        purgeReason: row.purge_reason ?? undefined,
+        sampleSize: Number(row.sample_size),
+        winsCount: Number(row.wins_count),
+        lossesCount: Number(row.losses_count),
+        winRatePct: Number(row.win_rate_pct),
+        expectancyR: Number(row.expectancy_r),
+        profitFactor: Number(row.profit_factor),
+        maxDrawdownPct: Number(row.max_drawdown_pct),
+        prematureSlRatePct: Number(row.premature_sl_rate_pct),
+        calibratedSlAtrBuffer: Number(row.calibrated_sl_atr_buffer),
+        calibratedTpRr: Number(row.calibrated_tp_rr),
+        confluenceSequence: Array.isArray(row.confluence_sequence) ? row.confluence_sequence : [],
+        assetsEvaluated: Array.isArray(bt.assetsEvaluated) ? bt.assetsEvaluated : [],
+        timeframesEvaluated: Array.isArray(bt.timeframesEvaluated) ? bt.timeframesEvaluated : [],
+        dataSourceMode: bt.dataSourceMode || 'HISTORICAL_TICK_OHLCV_SIMULATION',
+        calibratedAt: new Date(row.calibrated_at).toISOString(),
+      });
     }
   }
 
@@ -902,11 +1055,82 @@ export class PostgresHybridStore {
     return list.slice(0, limit);
   }
 
+  public upsertCalibratedSubConceptsSync(records: SubConceptCalibrationRecord[]): void {
+    this.hydrateLocalFallbackSync();
+    for (const rec of records) {
+      this.calibratedSubConcepts.set(rec.subConceptId, rec);
+      if (this.pgPool) {
+        this.trackPgWrite(this.upsertSubConceptToPostgres(rec));
+      }
+    }
+    this.persistLocalFallbackBestEffort();
+  }
+
+  public listCalibratedSubConceptsSync(filters?: {
+    methodologyId?: string;
+    status?: 'VERIFIED' | 'PURGED';
+  }): SubConceptCalibrationRecord[] {
+    this.hydrateLocalFallbackSync();
+    let list = Array.from(this.calibratedSubConcepts.values());
+    if (filters?.methodologyId) {
+      list = list.filter((r) => r.methodologyId === filters.methodologyId);
+    }
+    if (filters?.status) {
+      list = list.filter((r) => r.calibrationStatus === filters.status);
+    }
+    return list.sort((a, b) => b.expectancyR - a.expectancyR);
+  }
+
+  public getVerifiedSubConceptMapSync(): Map<string, SubConceptCalibrationRecord> {
+    const verified = this.listCalibratedSubConceptsSync({ status: 'VERIFIED' });
+    return new Map(verified.map((r) => [r.subConceptId, r]));
+  }
+
+  public getCalibrationAuditSummarySync(): CalibrationAuditSummary {
+    const all = this.listCalibratedSubConceptsSync();
+    const verified = all.filter((r) => r.calibrationStatus === 'VERIFIED');
+    const purged = all.filter((r) => r.calibrationStatus === 'PURGED');
+    return {
+      totalBenchmarked: all.length,
+      verifiedCount: verified.length,
+      purgedCount: purged.length,
+      minWinRateThresholdPct: CALIBRATION_GATES.MIN_WIN_RATE_PCT,
+      minExpectancyR: CALIBRATION_GATES.MIN_EXPECTANCY_R,
+      minProfitFactor: CALIBRATION_GATES.MIN_PROFIT_FACTOR,
+      maxPrematureSlRatePct: CALIBRATION_GATES.MAX_PREMATURE_SL_RATE_PCT,
+      avgVerifiedWinRatePct:
+        verified.length > 0
+          ? Number((verified.reduce((s, r) => s + r.winRatePct, 0) / verified.length).toFixed(2))
+          : 0,
+      avgVerifiedExpectancyR:
+        verified.length > 0
+          ? Number((verified.reduce((s, r) => s + r.expectancyR, 0) / verified.length).toFixed(3))
+          : 0,
+      avgVerifiedPrematureSlRatePct:
+        verified.length > 0
+          ? Number((verified.reduce((s, r) => s + r.prematureSlRatePct, 0) / verified.length).toFixed(2))
+          : 0,
+      purgedModels: purged.map((p) => ({
+        subConceptId: p.subConceptId,
+        methodologyId: p.methodologyId,
+        name: p.name,
+        winRatePct: p.winRatePct,
+        expectancyR: p.expectancyR,
+        prematureSlRatePct: p.prematureSlRatePct,
+        purgeReason: p.purgeReason || 'Below minimum statistical threshold',
+      })),
+      calibratedAt: verified[0]?.calibratedAt || new Date().toISOString(),
+    };
+  }
+
   public getDiagnosticsSync(): HybridStoreDiagnostics {
     this.hydrateLocalFallbackSync();
     const all = Array.from(this.strategies.values());
     const active = all.filter((s) => s.status === 'ACTIVE' || s.status === 'CANDIDATE');
     const pruned = all.filter((s) => s.status === 'PRUNED' || s.status === 'REPLACED');
+    const subConcepts = Array.from(this.calibratedSubConcepts.values());
+    const verifiedSubs = subConcepts.filter((s) => s.calibrationStatus === 'VERIFIED');
+    const purgedSubs = subConcepts.filter((s) => s.calibrationStatus === 'PURGED');
     return {
       storageBackend: this.pgInitialized && this.pgPool ? 'POSTGRES_JSONB' : 'HYBRID_JSONB_FALLBACK',
       postgresConnected: Boolean(this.pgInitialized && this.pgPool),
@@ -918,6 +1142,9 @@ export class PostgresHybridStore {
       auditLedgerCount: this.auditLedger.length,
       connectorsCount: this.connectors.size,
       externalMetricsCount: this.externalMetrics.length,
+      calibratedSubConceptsCount: subConcepts.length,
+      verifiedSubConceptsCount: verifiedSubs.length,
+      purgedSubConceptsCount: purgedSubs.length,
       lastError: this.lastPgError,
     };
   }

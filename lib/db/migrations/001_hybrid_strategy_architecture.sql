@@ -122,3 +122,32 @@ CREATE TABLE IF NOT EXISTS normalized_external_metrics (
 
 CREATE INDEX IF NOT EXISTS idx_normalized_metrics_symbol_type
   ON normalized_external_metrics (symbol, metric_type, ingested_at DESC);
+
+CREATE TABLE IF NOT EXISTS calibrated_sub_concepts (
+  sub_concept_id TEXT PRIMARY KEY,
+  methodology_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  category_tag TEXT NOT NULL,
+  is_legacy_heuristic BOOLEAN NOT NULL DEFAULT FALSE,
+  calibration_status TEXT NOT NULL CHECK (calibration_status IN ('VERIFIED', 'PURGED')),
+  purge_reason TEXT,
+  sample_size INTEGER NOT NULL,
+  wins_count INTEGER NOT NULL,
+  losses_count INTEGER NOT NULL,
+  win_rate_pct NUMERIC(6, 2) NOT NULL,
+  expectancy_r NUMERIC(8, 3) NOT NULL,
+  profit_factor NUMERIC(8, 3) NOT NULL,
+  max_drawdown_pct NUMERIC(6, 2) NOT NULL,
+  premature_sl_rate_pct NUMERIC(6, 2) NOT NULL,
+  calibrated_sl_atr_buffer NUMERIC(6, 3) NOT NULL,
+  calibrated_tp_rr NUMERIC(6, 2) NOT NULL,
+  confluence_sequence JSONB NOT NULL,
+  backtest_telemetry JSONB NOT NULL DEFAULT '{}'::jsonb,
+  calibrated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_calibrated_sub_concepts_meth_status
+  ON calibrated_sub_concepts (methodology_id, calibration_status, expectancy_r DESC);
+
+CREATE INDEX IF NOT EXISTS idx_calibrated_sub_concepts_seq_gin
+  ON calibrated_sub_concepts USING GIN (confluence_sequence jsonb_path_ops);

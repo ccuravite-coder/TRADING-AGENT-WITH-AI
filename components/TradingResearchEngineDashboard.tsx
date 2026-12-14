@@ -1381,6 +1381,11 @@ export const TradingResearchEngineDashboard: React.FC<TradingResearchEngineDashb
                       {report.concurrentDebate.deterministicGateStatus} • {report.concurrentDebate.multiStrategyAlignedCount}/8 ({report.concurrentDebate.multiStrategyConfluenceScore}%)
                     </span>
                   )}
+                  {report.concurrentDebate?.calibrationAudit && (
+                    <span className="px-2 py-0.5 rounded text-[10px] font-bold border bg-emerald-500/15 text-emerald-300 border-emerald-500/30">
+                      DB CALIBRATED: {report.concurrentDebate.calibrationAudit.verifiedSubConceptsCount} VERIFIED ({report.concurrentDebate.calibrationAudit.avgVerifiedWinRatePct}% WR / +{report.concurrentDebate.calibrationAudit.avgVerifiedExpectancyR}R) • {report.concurrentDebate.calibrationAudit.purgedHeuristicsCount} PURGED
+                    </span>
+                  )}
                 </div>
                 {report.mtfAlignment && (
                   <span className={`px-2 py-0.5 rounded text-[10px] font-bold border ${

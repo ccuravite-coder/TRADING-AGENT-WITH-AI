@@ -452,7 +452,7 @@ export const VisionToolsDropdown: React.FC<VisionToolsDropdownProps> = ({
 
               {summary.aPlusIndex && (
                 <div className="px-2.5 py-1.5 rounded-lg bg-cyan-500/10 border border-cyan-500/30 text-[10px] font-mono space-y-1">
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between gap-2">
                     <span className="font-bold text-cyan-400">8-METHODOLOGY A+ INDEX</span>
                     <span className="font-bold text-emerald-400">
                       {summary.aPlusIndex.dominantAlignedCount}/8 {summary.aPlusIndex.dominantDirection} ({summary.aPlusIndex.multiStrategyConfluenceScore}%)
@@ -461,6 +461,15 @@ export const VisionToolsDropdown: React.FC<VisionToolsDropdownProps> = ({
                   <div className="text-[9px] text-slate-400 truncate">
                     POC {summary.aPlusIndex.volumeProfile.poc} • AVWAP {summary.aPlusIndex.volumeProfile.anchoredVwap} • Z={summary.aPlusIndex.quantMomentum.zScore20}
                   </div>
+                  {(summary.calibrationSummary || summary.aPlusIndex.calibrationSummary) && (() => {
+                    const cal = summary.calibrationSummary || summary.aPlusIndex!.calibrationSummary!;
+                    return (
+                      <div className="text-[9px] text-emerald-400/90 flex items-center justify-between gap-2 pt-0.5 border-t border-cyan-500/20">
+                        <span>Backtest: {cal.verifiedCount} Verified • {cal.avgVerifiedWinRatePct}% WR (+{cal.avgVerifiedExpectancyR}R)</span>
+                        <span className="text-rose-400 shrink-0">{cal.purgedCount} Purged</span>
+                      </div>
+                    );
+                  })()}
                 </div>
               )}
 

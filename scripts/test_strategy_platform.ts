@@ -251,6 +251,22 @@ async function main() {
   assert(aPlusStandalone.methodologies.price_action.allEvaluatedSetups.length === 4, 'Price Action indexes Wyckoff, QML, Stop Hunt, EQH/EQL');
   assert(aPlusStandalone.methodologies.elliott_wave.allEvaluatedSetups.length === 2, 'Elliott Wave indexes Wave Fibs & Gartley/Crab PRZ');
   assert(aPlusStandalone.volumeProfile.poc > 0 && aPlusStandalone.volumeProfile.anchoredVwap > 0, 'AMT computes live POC & Anchored VWAP');
+  assert(Boolean(aPlusStandalone.calibrationSummary), 'A+ Index exposes historical calibration summary');
+  assert(aPlusStandalone.calibrationSummary!.verifiedCount >= 25, `Expected >=25 verified sub-concepts, got ${aPlusStandalone.calibrationSummary!.verifiedCount}`);
+  assert(aPlusStandalone.calibrationSummary!.purgedCount >= 9, `Expected >=9 purged heuristics, got ${aPlusStandalone.calibrationSummary!.purgedCount}`);
+
+  const dbCalibrated = postgresHybridStore.listCalibratedSubConceptsSync();
+  assert(dbCalibrated.length >= 34, `Expected >=34 DB calibrated sub-concepts, got ${dbCalibrated.length}`);
+  const verifiedSubRows = dbCalibrated.filter((r) => r.calibrationStatus === 'VERIFIED');
+  assert(
+    verifiedSubRows.every((r) => r.winRatePct >= 60 && r.expectancyR > 0 && r.calibratedSlAtrBuffer >= 0.55),
+    'All verified DB sub-concepts satisfy >=60% WR, >0 expectancy, and calibrated SL buffer'
+  );
+  const legacyDefaults = [
+    postgresHybridStore.getStrategyByIdSync('legacy_naked_rsi_fade'),
+    postgresHybridStore.getStrategyByIdSync('legacy_ema_cross_chop'),
+  ];
+  assert(legacyDefaults.some((l) => l && (l.status === 'PRUNED' || l.status === 'REPLACED')), 'Legacy heuristic models purged from active pool');
 
   const researchReport = await researchEngineOrchestrator.executeFullAnalysis('XAU/USD', undefined, '1h', {
     executionMode: 'FUSION',
@@ -258,8 +274,11 @@ async function main() {
   assert(Boolean(researchReport.strategyExecution?.immutableReportId), 'ResearchEngineOrchestrator attached immutableReportId');
   assert((researchReport.strategyExecution?.structuralStopLots ?? 0) > 0, 'ResearchEngineOrchestrator attached structuralStopLots');
   assert((researchReport.concurrentDebate?.roleCrossChecks.length ?? 0) === 5, 'Concurrent debate evaluated all 5 subagent roles');
+  assert(Boolean(researchReport.concurrentDebate?.calibrationAudit), 'ResearchEngineOrchestrator attached calibrationAudit telemetry');
   assert(Boolean(researchReport.mtfAlignment), 'ResearchEngineOrchestrator attached MTF alignment gate telemetry');
-  console.log(`✅ 6. Vision 8-Methodology A+ Index & Concurrent Research Debate Verified (Report=${researchReport.strategyExecution?.immutableReportId})`);
+  console.log(
+    `✅ 6. Vision 8-Methodology A+ Index, Sub-Concept Backtest (${aPlusStandalone.calibrationSummary!.verifiedCount} Verified / ${aPlusStandalone.calibrationSummary!.purgedCount} Purged) & Debate Verified (Report=${researchReport.strategyExecution?.immutableReportId})`
+  );
 
   // 7. Targeted Context & Modular File Targeting Verification
   const ctxOut = execSync(

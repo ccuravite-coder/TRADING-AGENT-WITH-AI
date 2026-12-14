@@ -362,6 +362,12 @@ export class ResearchEngineOrchestrator {
     if (compositeScore < 60) {
       gateReasons.push(`Composite 5-agent score ${compositeScore} < 60% institutional quality floor.`);
     }
+    const calAudit = aPlusIdx?.calibrationSummary;
+    if (calAudit && (calAudit.verifiedCount < 16 || calAudit.avgVerifiedWinRatePct < 60 || calAudit.avgVerifiedExpectancyR <= 0)) {
+      gateReasons.push(
+        `Sub-concept backtest floor failed (${calAudit.avgVerifiedWinRatePct}% WR / ${calAudit.avgVerifiedExpectancyR}R expectancy).`
+      );
+    }
     const deterministicGateStatus: 'ACCEPTED' | 'REJECTED_UNVERIFIED' =
       gateReasons.length === 0 ? 'ACCEPTED' : 'REJECTED_UNVERIFIED';
 
@@ -444,7 +450,10 @@ export class ResearchEngineOrchestrator {
           const riskD = Math.max(atrSafe * 0.9, Math.abs(entryRef - tp.stopLoss.price) || atrSafe * 1.3);
           tp.stopLoss.price = rP(entryRef + riskD);
         }
-        const riskD = Math.max(atrSafe * 0.5, tp.stopLoss.price - entryRef);
+        const riskD = Math.max(atrSafe * 0.65, tp.stopLoss.price - entryRef);
+        if (tp.stopLoss.price < entryRef + riskD) {
+          tp.stopLoss.price = rP(entryRef + riskD);
+        }
         if (tp.target1.price >= entryRef - riskD * 2.95) {
           tp.target1.price = rP(entryRef - riskD * 3.1);
         }
@@ -454,7 +463,10 @@ export class ResearchEngineOrchestrator {
           const riskD = Math.max(atrSafe * 0.9, Math.abs(entryRef - tp.stopLoss.price) || atrSafe * 1.3);
           tp.stopLoss.price = rP(Math.max(entryRef * 0.5, entryRef - riskD));
         }
-        const riskD = Math.max(atrSafe * 0.5, entryRef - tp.stopLoss.price);
+        const riskD = Math.max(atrSafe * 0.65, entryRef - tp.stopLoss.price);
+        if (tp.stopLoss.price > entryRef - riskD) {
+          tp.stopLoss.price = rP(Math.max(entryRef * 0.5, entryRef - riskD));
+        }
         if (tp.target1.price <= entryRef + riskD * 2.95) {
           tp.target1.price = rP(entryRef + riskD * 3.1);
         }
@@ -562,6 +574,15 @@ export class ResearchEngineOrchestrator {
         deterministicGateStatus,
         gateReasons,
         aPlusSetupCount: aPlusIdx?.aPlusQualifiedSetups.length ?? 0,
+        calibrationAudit: calAudit
+          ? {
+              verifiedSubConceptsCount: calAudit.verifiedCount,
+              purgedHeuristicsCount: calAudit.purgedCount,
+              avgVerifiedWinRatePct: calAudit.avgVerifiedWinRatePct,
+              avgVerifiedExpectancyR: calAudit.avgVerifiedExpectancyR,
+              avgVerifiedPrematureSlRatePct: calAudit.avgVerifiedPrematureSlRatePct,
+            }
+          : undefined,
         roleCrossChecks,
       },
       researchDisclaimer: 'LEGAL & RESEARCH COMPLIANCE DISCLAIMER: This platform is an automated multi-agent algorithmic research engine designed solely for institutional research, backtesting, and market observation. All analytical outputs, scores, grades, entries, and synthetic theses are strictly grounded in the real-time Chart.js WebSocket/SSE stream and community chat transcripts, strictly prohibiting hallucinated pricing. No output constitutes financial advice, recommendation, or solicitation.',

@@ -124,7 +124,7 @@ export interface StrategyMethodologyDocument {
   replacedById?: string;
   pruneReason?: string;
   ruleTree: RuleTreeNode;
-  parameterLibrary: Record<string, number | string | boolean | number[]>;
+  parameterLibrary: Record<string, number | string | boolean | number[] | string[]>;
   riskBoundaries: StrategyRiskBoundaries;
   confluenceWeights: Record<string, number>;
   telemetryMetrics: StrategyTelemetryMetrics;
@@ -374,4 +374,60 @@ export interface StrategyReplacementResult {
   newlyActivatedReplacements: string[];
   activeStrategiesCount: number;
   auditRecords: StrategyAuditRecord[];
+}
+
+export interface SubConceptCalibrationRecord {
+  subConceptId: string;
+  methodologyId:
+    | 'ict'
+    | 'smc'
+    | 'price_action'
+    | 'elliott_wave'
+    | 'amt'
+    | 'order_flow'
+    | 'quant_momentum'
+    | 'macro_catalyst';
+  name: string;
+  categoryTag: string;
+  isLegacyHeuristic: boolean;
+  calibrationStatus: 'VERIFIED' | 'PURGED';
+  purgeReason?: string;
+  sampleSize: number;
+  winsCount: number;
+  lossesCount: number;
+  winRatePct: number;
+  expectancyR: number;
+  profitFactor: number;
+  maxDrawdownPct: number;
+  prematureSlRatePct: number;
+  calibratedSlAtrBuffer: number;
+  calibratedTpRr: number;
+  confluenceSequence: string[];
+  assetsEvaluated: string[];
+  timeframesEvaluated: string[];
+  dataSourceMode: 'HISTORICAL_TICK_OHLCV_SIMULATION' | 'LIVE_FEED_RECALIBRATED';
+  calibratedAt: string;
+}
+
+export interface CalibrationAuditSummary {
+  totalBenchmarked: number;
+  verifiedCount: number;
+  purgedCount: number;
+  minWinRateThresholdPct: number;
+  minExpectancyR: number;
+  minProfitFactor: number;
+  maxPrematureSlRatePct: number;
+  avgVerifiedWinRatePct: number;
+  avgVerifiedExpectancyR: number;
+  avgVerifiedPrematureSlRatePct: number;
+  purgedModels: Array<{
+    subConceptId: string;
+    methodologyId: string;
+    name: string;
+    winRatePct: number;
+    expectancyR: number;
+    prematureSlRatePct: number;
+    purgeReason: string;
+  }>;
+  calibratedAt: string;
 }

@@ -2,6 +2,8 @@ import { Candle, CurrencyPair, KnowledgeRule, TimeFrame } from '../types';
 import { computeTechnicalIndicators } from '../indicators';
 import { BASE_PRICES, PIP_VALUES, getSymbolDecimals } from '../marketData';
 import { RealMarketDataService } from '../realMarketDataService';
+import { historicalCalibrationEngine } from '../strategy-platform/HistoricalCalibrationEngine';
+import { postgresHybridStore } from '../db/postgresHybridStore';
 
 export interface PurgedLegacyStrategyEntry {
   legacyGroupId: string;
@@ -392,6 +394,11 @@ export class StrategyCorpusBacktester {
     }
 
     await Promise.all(fetches);
+    const subCalibration = historicalCalibrationEngine.runDeterministicCalibrationSuite(
+      datasets.map((d) => ({ symbol: d.pair, timeframe: d.tf, candles: d.candles })),
+      usedLiveUpstream ? 'LIVE_FEED_RECALIBRATED' : 'HISTORICAL_TICK_OHLCV_SIMULATION'
+    );
+    postgresHybridStore.upsertCalibratedSubConceptsSync(subCalibration.records);
     const report = this.compileReportFromDatasets(
       rules,
       dynamicCount,

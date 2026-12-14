@@ -19,12 +19,14 @@ import {
 } from 'lucide-react';
 import { unifiedEventBus } from '@/lib/unifiedEventBus';
 import type {
+  CalibrationAuditSummary,
   ExternalConnectorConfig,
   ImmutableExecutionReport,
   NormalizedExternalMetric,
   StrategyAuditRecord,
   StrategyFrameworkFamily,
   StrategyMethodologyDocument,
+  SubConceptCalibrationRecord,
 } from '@/lib/strategy-platform/types';
 
 interface StrategyPlatformPanelProps {
@@ -65,7 +67,9 @@ export const StrategyPlatformPanel: React.FC<StrategyPlatformPanelProps> = ({
   theme = 'dark',
 }) => {
   const isLight = theme === 'light';
-  const [subView, setSubView] = useState<'EXECUTION' | 'STRATEGIES' | 'CONNECTORS' | 'AUDIT'>('EXECUTION');
+  const [subView, setSubView] = useState<'EXECUTION' | 'CALIBRATION' | 'STRATEGIES' | 'CONNECTORS' | 'AUDIT'>('EXECUTION');
+  const [calibratedSubConcepts, setCalibratedSubConcepts] = useState<SubConceptCalibrationRecord[]>([]);
+  const [calibrationSummary, setCalibrationSummary] = useState<CalibrationAuditSummary | null>(null);
   const [loading, setLoading] = useState(false);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
@@ -121,6 +125,8 @@ export const StrategyPlatformPanel: React.FC<StrategyPlatformPanelProps> = ({
         setAuditLedger(json.auditLedger || []);
         setConnectors(json.connectors || []);
         setExternalMetrics(json.externalMetrics || []);
+        setCalibratedSubConcepts(json.calibratedSubConcepts || []);
+        setCalibrationSummary(json.calibrationSummary || null);
       }
     } catch (err: any) {
       setStatusMessage(err?.message || 'Failed to load hybrid strategy store');
@@ -185,6 +191,13 @@ export const StrategyPlatformPanel: React.FC<StrategyPlatformPanelProps> = ({
         setStatusMessage(`Registered HTTPS connector ${json.connector?.providerName} with scoped permissions.`);
         setShowConnectorForm(false);
         setConnProviderName('');
+      } else if (action === 'RECALIBRATE_BACKTEST') {
+        const sum = json.summary as CalibrationAuditSummary | undefined;
+        setStatusMessage(
+          sum
+            ? `Historical Tick/OHLCV Recalibration Complete (${json.liveDatasetsCount ?? 0} live feeds): ${sum.verifiedCount} Verified (${sum.avgVerifiedWinRatePct}% WR, +${sum.avgVerifiedExpectancyR}R), ${sum.purgedCount} Legacy Heuristics Purged.`
+            : 'Historical sub-concept backtest recalibration completed.'
+        );
       } else if (action === 'RECORD_FEEDBACK') {
         setStatusMessage(
           json.replacement
@@ -401,6 +414,15 @@ export const StrategyPlatformPanel: React.FC<StrategyPlatformPanelProps> = ({
             <Trash2 className="w-3.5 h-3.5" />
             <span>{busyAction === 'AUDIT_AND_REPLACE' ? 'Auditing...' : 'Audit & Replace Legacy'}</span>
           </button>
+
+          <button
+            onClick={() => runAction('RECALIBRATE_BACKTEST')}
+            disabled={busyAction !== null}
+            className="px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white font-bold flex items-center gap-1.5 disabled:opacity-50"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${busyAction === 'RECALIBRATE_BACKTEST' ? 'animate-spin' : ''}`} />
+            <span>{busyAction === 'RECALIBRATE_BACKTEST' ? 'Calibrating...' : 'Recalibrate Backtest'}</span>
+          </button>
         </div>
       </div>
 
@@ -415,6 +437,7 @@ export const StrategyPlatformPanel: React.FC<StrategyPlatformPanelProps> = ({
       <div className="flex items-center gap-1.5 border-b border-terminal-border pb-2 flex-wrap">
         {[
           { id: 'EXECUTION', label: `Immutable Reports (${reports.length})` },
+          { id: 'CALIBRATION', label: `Sub-Concept Backtest (${calibrationSummary?.verifiedCount ?? 0} Verified / ${calibrationSummary?.purgedCount ?? 0} Purged)` },
           { id: 'STRATEGIES', label: `JSONB Rule Trees (${strategies.length})` },
           { id: 'CONNECTORS', label: `External Connectors (${connectors.length})` },
           { id: 'AUDIT', label: `Audit Ledger (${auditLedger.length})` },
@@ -831,6 +854,88 @@ export const StrategyPlatformPanel: React.FC<StrategyPlatformPanelProps> = ({
               ))}
             </div>
           )}
+        </div>
+      )}
+
+      {/* 1B. CALIBRATED SUB-CONCEPT BENCHMARKS & PURGED HEURISTICS */}
+      {subView === 'CALIBRATION' && (
+        <div className="space-y-3">
+          {calibrationSummary && (
+            <div className={`p-3 rounded-xl border grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px] ${cardBg}`}>
+              <div>
+                <div className="text-slate-400 text-[10px]">Verified Sub-Concepts</div>
+                <strong className="text-emerald-400 text-sm">
+                  {calibrationSummary.verifiedCount} / {calibrationSummary.totalBenchmarked}
+                </strong>
+              </div>
+              <div>
+                <div className="text-slate-400 text-[10px]">Purged Legacy Heuristics</div>
+                <strong className="text-rose-400 text-sm">{calibrationSummary.purgedCount}</strong>
+              </div>
+              <div>
+                <div className="text-slate-400 text-[10px]">Avg Verified Win Rate</div>
+                <strong className="text-cyan-400 text-sm">{calibrationSummary.avgVerifiedWinRatePct}%</strong>
+              </div>
+              <div>
+                <div className="text-slate-400 text-[10px]">Avg Expectancy / Pre-SL</div>
+                <strong className="text-emerald-400 text-sm">
+                  +{calibrationSummary.avgVerifiedExpectancyR}R ({calibrationSummary.avgVerifiedPrematureSlRatePct}%)
+                </strong>
+              </div>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+            {calibratedSubConcepts.map((sc) => (
+              <div
+                key={sc.subConceptId}
+                className={`p-3 rounded-xl border space-y-1.5 ${cardBg} ${
+                  sc.calibrationStatus === 'PURGED' ? 'opacity-80 border-rose-500/40' : ''
+                }`}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="font-bold text-[11px] truncate">{sc.name}</div>
+                    <div className="text-[9px] text-slate-400 uppercase">
+                      {sc.methodologyId} • {sc.categoryTag} • n={sc.sampleSize}
+                    </div>
+                  </div>
+                  <span
+                    className={`px-2 py-0.5 rounded text-[9px] font-bold shrink-0 ${
+                      sc.calibrationStatus === 'VERIFIED'
+                        ? 'bg-emerald-500/20 text-emerald-400'
+                        : 'bg-rose-500/20 text-rose-400'
+                    }`}
+                  >
+                    {sc.calibrationStatus}
+                  </span>
+                </div>
+                <div className="grid grid-cols-4 gap-1.5 text-[10px]">
+                  <div className={`p-1.5 rounded border ${subCardBg}`}>
+                    <span className="block text-[8px] text-slate-400">Win Rate</span>
+                    <strong className={sc.winRatePct >= 60 ? 'text-emerald-400' : 'text-rose-400'}>{sc.winRatePct}%</strong>
+                  </div>
+                  <div className={`p-1.5 rounded border ${subCardBg}`}>
+                    <span className="block text-[8px] text-slate-400">Expectancy</span>
+                    <strong className={sc.expectancyR > 0 ? 'text-cyan-400' : 'text-rose-400'}>{sc.expectancyR}R</strong>
+                  </div>
+                  <div className={`p-1.5 rounded border ${subCardBg}`}>
+                    <span className="block text-[8px] text-slate-400">Pre-SL Rate</span>
+                    <strong>{sc.prematureSlRatePct}%</strong>
+                  </div>
+                  <div className={`p-1.5 rounded border ${subCardBg}`}>
+                    <span className="block text-[8px] text-slate-400">SL Buffer</span>
+                    <strong>{sc.calibratedSlAtrBuffer}x ATR</strong>
+                  </div>
+                </div>
+                <div className="text-[9px] text-slate-400 break-words">
+                  {sc.purgeReason
+                    ? `Purge Reason: ${sc.purgeReason}`
+                    : `Verified Sequence: ${sc.confluenceSequence.join(' → ')}`}
+                </div>
+              </div>
+            ))}
+          </div>
         </div>
       )}
 

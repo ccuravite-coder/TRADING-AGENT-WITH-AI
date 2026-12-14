@@ -7,6 +7,8 @@ import { normalizeMarketForAdapters, strategyAdapterRegistry } from './StrategyA
 import { confluenceRiskGate } from './ConfluenceRiskGate';
 import { strategyLifecycleManager } from './StrategyLifecycleManager';
 import { immutableReportHub } from './ImmutableReportHub';
+import { historicalCalibrationEngine } from './HistoricalCalibrationEngine';
+import { buildInstitutionalRuleTreeCatalog } from './RuleTreeCatalog';
 import type {
   AdapterEvaluationCandidate,
   ConfluenceRiskGateVerdict,
@@ -176,6 +178,28 @@ export class StrategyPlatformService {
       immutableReports: immutableReportHub.getReports(params?.symbol, 25),
       connectors: externalSourceHub.listConnectors(),
       externalMetrics: externalSourceHub.getNormalizedMetrics(params?.symbol, 30),
+      calibratedSubConcepts: postgresHybridStore.listCalibratedSubConceptsSync(),
+      calibrationSummary: postgresHybridStore.getCalibrationAuditSummarySync(),
+    };
+  }
+
+  public async recalibrateSubConceptsWithLiveData(symbols?: CurrencyPair[]) {
+    await postgresHybridStore.ensureReady();
+    const res = await historicalCalibrationEngine.recalibrateWithLiveOhlcv(symbols);
+    postgresHybridStore.upsertCalibratedSubConceptsSync(res.records);
+    const refreshedCatalog = buildInstitutionalRuleTreeCatalog();
+    for (const doc of refreshedCatalog) {
+      const existing = postgresHybridStore.getStrategyByIdSync(doc.id);
+      if (!existing || (existing.status !== 'PRUNED' && existing.status !== 'REPLACED')) {
+        postgresHybridStore.upsertStrategySync(doc);
+      }
+    }
+    await postgresHybridStore.flushPostgresWrites();
+    return {
+      summary: res.summary,
+      calibratedSubConcepts: res.records,
+      liveDatasetsCount: res.liveDatasetsCount,
+      diagnostics: postgresHybridStore.getDiagnosticsSync(),
     };
   }
 }

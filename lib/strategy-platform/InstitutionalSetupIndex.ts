@@ -1,8 +1,10 @@
 import type { Candle } from '../types';
 import type {
+  CalibrationAuditSummary,
   NormalizedExternalMetric,
   NormalizedStrategyMarketInput,
 } from './types';
+import { postgresHybridStore } from '../db/postgresHybridStore';
 
 export type EightMethodologyId =
   | 'ict'
@@ -27,6 +29,14 @@ export interface APlusSetupDefinition {
   telemetryEvidence: string;
   anchorPrice?: number;
   invalidationPrice?: number;
+  calibrationStatus?: 'VERIFIED' | 'PURGED';
+  calibratedWinRatePct?: number;
+  calibratedExpectancyR?: number;
+  calibratedProfitFactor?: number;
+  calibratedSlAtrBuffer?: number;
+  prematureSlRatePct?: number;
+  sampleSize?: number;
+  requiredConfluenceSequence?: string[];
 }
 
 export interface EightMethodologySnapshot {
@@ -40,6 +50,9 @@ export interface EightMethodologySnapshot {
   totalCatalogSetups: number;
   matchedSetups: APlusSetupDefinition[];
   allEvaluatedSetups: APlusSetupDefinition[];
+  calibratedAvgWinRatePct?: number;
+  calibratedAvgExpectancyR?: number;
+  calibratedSlAtrBuffer?: number;
   summary: string;
 }
 
@@ -57,6 +70,7 @@ export interface APlusSetupIndexReport {
   dominantDirection: 'BUY' | 'SELL' | 'NEUTRAL';
   dominantAlignedCount: number;
   multiStrategyConfluenceScore: number; // 0..100
+  calibrationSummary?: CalibrationAuditSummary;
   volumeProfile: {
     poc: number;
     vah: number;
@@ -922,15 +936,71 @@ export function evaluateEightMethodologiesAPlusIndex(params: {
     },
   ];
 
-  // Compile all 8 Methodology Snapshots
+  const verifiedSubConcepts = postgresHybridStore.getVerifiedSubConceptMapSync();
+  const calibrationSummary = postgresHybridStore.getCalibrationAuditSummarySync();
+
+  // Compile all 8 Methodology Snapshots strictly gated by verified historical calibration
   const buildSnapshot = (
     methodologyId: EightMethodologyId,
     label: string,
     shortTag: string,
-    setups: APlusSetupDefinition[]
+    rawSetups: APlusSetupDefinition[]
   ): EightMethodologySnapshot => {
-    const matched = setups.filter((s) => s.detected);
-    const aPlusMatched = setups.filter((s) => s.isAPlusQualified);
+    const volConfirmation = lastVol >= avgVol * 1.02 || absorptionDetected || domSweepDetected;
+    const setups: APlusSetupDefinition[] = rawSetups.map((s) => {
+      const cal = verifiedSubConcepts.get(s.setupId);
+      if (!cal || cal.calibrationStatus !== 'VERIFIED' || cal.winRatePct < 60 || cal.expectancyR <= 0) {
+        return {
+          ...s,
+          detected: false,
+          isAPlusQualified: false,
+          confidenceScore: 0,
+          calibrationStatus: 'PURGED',
+        };
+      }
+
+      const confluenceOk =
+        s.direction !== 'NEUTRAL' &&
+        (s.direction === macroTrendDir || s.direction === ofDir || volConfirmation);
+      const isDetected = s.detected && confluenceOk;
+      const isAPlus = s.isAPlusQualified && isDetected;
+      const calConfidence = hasEnoughBars
+        ? isAPlus
+          ? Math.min(97, Math.round(cal.winRatePct * 0.62 + Math.min(24, cal.expectancyR * 9.5) + 12))
+          : isDetected
+            ? Math.min(86, Math.round(cal.winRatePct * 0.60 + Math.min(20, cal.expectancyR * 8) + 6))
+            : Math.max(38, Math.round(cal.winRatePct * 0.52))
+        : 0;
+      const anchor = s.anchorPrice ?? spotPrice;
+      const slBuf = Math.max(0.6, cal.calibratedSlAtrBuffer) * atr;
+      const invPrice =
+        s.invalidationPrice ??
+        (s.direction === 'BUY'
+          ? roundP(anchor - slBuf, priceDecimals)
+          : s.direction === 'SELL'
+            ? roundP(anchor + slBuf, priceDecimals)
+            : undefined);
+
+      return {
+        ...s,
+        detected: isDetected,
+        isAPlusQualified: isAPlus,
+        confidenceScore: calConfidence,
+        invalidationPrice: invPrice,
+        calibrationStatus: cal.calibrationStatus,
+        calibratedWinRatePct: cal.winRatePct,
+        calibratedExpectancyR: cal.expectancyR,
+        calibratedProfitFactor: cal.profitFactor,
+        calibratedSlAtrBuffer: cal.calibratedSlAtrBuffer,
+        prematureSlRatePct: cal.prematureSlRatePct,
+        sampleSize: cal.sampleSize,
+        requiredConfluenceSequence: cal.confluenceSequence,
+      };
+    });
+
+    const verifiedOnly = setups.filter((s) => s.calibrationStatus === 'VERIFIED');
+    const matched = verifiedOnly.filter((s) => s.detected);
+    const aPlusMatched = verifiedOnly.filter((s) => s.isAPlusQualified);
     let buyVotes = 0;
     let sellVotes = 0;
     for (const s of matched) {
@@ -950,8 +1020,21 @@ export function evaluateEightMethodologiesAPlusIndex(params: {
       matched.length > 0
         ? matched.reduce((sum, s) => sum + s.confidenceScore, 0) / matched.length
         : 40;
-    const bonus = Math.min(12, aPlusMatched.length * 4);
-    const score = hasEnoughBars ? Math.min(98, Math.round(avgConf + bonus)) : 0;
+    const bonus = Math.min(10, aPlusMatched.length * 3);
+    const score = hasEnoughBars && matched.length > 0 ? Math.min(98, Math.round(avgConf + bonus)) : 0;
+
+    const calibratedAvgWinRatePct =
+      verifiedOnly.length > 0
+        ? Number((verifiedOnly.reduce((s, x) => s + (x.calibratedWinRatePct || 0), 0) / verifiedOnly.length).toFixed(2))
+        : 0;
+    const calibratedAvgExpectancyR =
+      verifiedOnly.length > 0
+        ? Number((verifiedOnly.reduce((s, x) => s + (x.calibratedExpectancyR || 0), 0) / verifiedOnly.length).toFixed(3))
+        : 0;
+    const calibratedSlAtrBuffer =
+      verifiedOnly.length > 0
+        ? Number((verifiedOnly.reduce((s, x) => s + (x.calibratedSlAtrBuffer || 0.75), 0) / verifiedOnly.length).toFixed(2))
+        : 0.85;
 
     return {
       methodologyId,
@@ -961,13 +1044,16 @@ export function evaluateEightMethodologiesAPlusIndex(params: {
       score,
       grade: scoreToGrade(score),
       matchedAPlusCount: aPlusMatched.length,
-      totalCatalogSetups: setups.length,
+      totalCatalogSetups: verifiedOnly.length,
       matchedSetups: aPlusMatched.length > 0 ? aPlusMatched : matched,
       allEvaluatedSetups: setups,
+      calibratedAvgWinRatePct,
+      calibratedAvgExpectancyR,
+      calibratedSlAtrBuffer,
       summary:
         aPlusMatched.length > 0
-          ? `${aPlusMatched.length}/${setups.length} A+ criteria confirmed (${aPlusMatched.map((s) => s.categoryTag).join(', ')})`
-          : `${matched.length}/${setups.length} setups active; awaiting A+ trigger confirmation`,
+          ? `${aPlusMatched.length}/${verifiedOnly.length} verified A+ (${calibratedAvgWinRatePct}% WR, +${calibratedAvgExpectancyR}R)`
+          : `${matched.length}/${verifiedOnly.length} verified setups active (${calibratedAvgWinRatePct}% WR benchmark); awaiting A+ confluence`,
     };
   };
 
@@ -1027,6 +1113,7 @@ export function evaluateEightMethodologiesAPlusIndex(params: {
     dominantDirection,
     dominantAlignedCount,
     multiStrategyConfluenceScore,
+    calibrationSummary,
     volumeProfile: vp,
     quantMomentum: {
       atr14: roundP(atr, priceDecimals),

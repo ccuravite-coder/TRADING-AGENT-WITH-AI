@@ -590,6 +590,13 @@ export interface ResearchReportSnapshot {
     deterministicGateStatus: 'ACCEPTED' | 'REJECTED_UNVERIFIED';
     gateReasons: string[];
     aPlusSetupCount: number;
+    calibrationAudit?: {
+      verifiedSubConceptsCount: number;
+      purgedHeuristicsCount: number;
+      avgVerifiedWinRatePct: number;
+      avgVerifiedExpectancyR: number;
+      avgVerifiedPrematureSlRatePct: number;
+    };
     roleCrossChecks: Array<{
       role: 'Technical' | 'Fundamental' | 'Sentiment' | 'Risk' | 'Thesis';
       stance: 'BULLISH' | 'BEARISH' | 'NEUTRAL';

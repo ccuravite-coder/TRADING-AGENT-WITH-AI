@@ -196,6 +196,17 @@ export async function POST(req: NextRequest) {
       });
     }
 
+    if (action === 'RECALIBRATE_BACKTEST') {
+      const recalibration = await strategyPlatformService.recalibrateSubConceptsWithLiveData(
+        Array.isArray(body?.symbols) ? body.symbols : undefined
+      );
+      return NextResponse.json({
+        success: true,
+        action,
+        ...recalibration,
+      });
+    }
+
     return NextResponse.json({ success: false, error: `Unsupported action: ${action}` }, { status: 400 });
   } catch (err: any) {
     return NextResponse.json(
