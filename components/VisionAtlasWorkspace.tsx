@@ -65,6 +65,7 @@ import { knowledgeEngine } from '@/lib/knowledge/KnowledgeEngine';
 import { StrategyPlatformPanel } from './StrategyPlatformPanel';
 import { diagnosticReasoningEngine } from '@/lib/diagnosticReasoningEngine';
 import { InfinityVisionWorkspace } from './infinity-vision/InfinityVisionWorkspace';
+import { InteractiveEntryCard } from './charts/InteractiveEntryCard';
 
 export interface VisionAtlasWorkspaceProps {
   pair: CurrencyPair;
@@ -1965,50 +1966,59 @@ export const VisionAtlasWorkspace: React.FC<VisionAtlasWorkspaceProps> = ({
               </div>
             </div>
 
-            {/* Section 7: Actionable Execution Blueprint & Sync to Terminal */}
-            <div className="p-3 rounded-xl bg-terminal-950 border border-cyan-500/50 space-y-2.5">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-cyan-300 block border-b border-terminal-border/60 pb-1">
-                ACTIONABLE EXECUTION BLUEPRINT
-              </span>
-
-              <div className="grid grid-cols-2 gap-2 text-[10px]">
-                <div>
-                  <span className="text-[9px] text-slate-500 uppercase block">Entry Trigger</span>
-                  <span className="text-white font-bold">${payload?.executionBlueprint.recommendedEntry}</span>
-                </div>
-                <div>
-                  <span className="text-[9px] text-rose-400 uppercase block">Hard Stop Loss</span>
-                  <span className="text-rose-400 font-bold">${payload?.executionBlueprint.hardStopLoss}</span>
-                </div>
-                <div>
-                  <span className="text-[9px] text-emerald-400 uppercase block">Take Profit 1</span>
-                  <span className="text-emerald-400 font-bold">${payload?.executionBlueprint.takeProfit1}</span>
-                </div>
-                <div>
-                  <span className="text-[9px] text-cyan-400 uppercase block">R:R Ratio</span>
-                  <span className="text-cyan-300 font-bold">1:{payload?.executionBlueprint.riskRewardRatio}</span>
-                </div>
-              </div>
-
-              {/* Sync Button */}
-              {onSyncToTerminal && payload && (
-                <button
-                  onClick={() => {
-                    onSyncToTerminal({
-                      symbol: selectedPair,
-                      direction: payload.telemetry.directionalBias === 'BULLISH' ? 'BUY' : 'SELL',
-                      entry: payload.executionBlueprint.recommendedEntry,
-                      stopLoss: payload.executionBlueprint.hardStopLoss,
-                      takeProfit: payload.executionBlueprint.takeProfit1,
-                    });
-                  }}
-                  className="w-full py-2 px-3 rounded-lg bg-gradient-to-r from-cyan-600 to-indigo-600 hover:from-cyan-500 hover:to-indigo-500 text-white font-bold text-xs flex items-center justify-center gap-1.5 transition-all shadow-md active:scale-98"
-                >
-                  <Zap className="w-3.5 h-3.5 text-cyan-200" />
-                  <span>SYNC TO TERMINAL TICKET</span>
-                </button>
-              )}
-            </div>
+            {/* Section 7: Interactive Click-to-Expand Entry Blueprint & Sync to Terminal */}
+            {payload && (
+              <InteractiveEntryCard
+                symbol={selectedPair}
+                timeframe={selectedTimeframe}
+                direction={payload.telemetry.directionalBias === 'BULLISH' ? 'BUY' : 'SELL'}
+                grade={payload.confidenceBreakdown?.grade || 'A+'}
+                score={payload.confidenceBreakdown?.percentage}
+                strategyLabel="Vision Atlas Confluence Blueprint (208+ A+ KB)"
+                modeBadge="UNIFIED_COMBINATION"
+                entryPrice={payload.executionBlueprint.recommendedEntry}
+                stopLoss={payload.executionBlueprint.hardStopLoss}
+                takeProfit={payload.executionBlueprint.takeProfit1}
+                riskReward={payload.executionBlueprint.riskRewardRatio}
+                priceDecimals={selectedPair.includes('JPY') ? 3 : selectedPair.includes('XAU') ? 2 : 5}
+                candles={allVisibleCandles}
+                liveBid={payload.telemetry.bid}
+                liveAsk={payload.telemetry.ask}
+                factors={[
+                  payload.smcAnalysis.orderBlocks.length > 0
+                    ? `${payload.smcAnalysis.orderBlocks.length} Unmitigated Order Blocks`
+                    : 'Order Flow Support',
+                  payload.smcAnalysis.fractalSwings.swingHighs.length +
+                    payload.smcAnalysis.fractalSwings.swingLows.length > 0
+                    ? 'Liquidity Sweep + BOS Structure'
+                    : 'Market Structure Shift',
+                  `FVG + S/D (${payload.smcAnalysis.premiumDiscount.currentZone})`,
+                ]}
+                rationale={payload.marketReport.executiveSummary}
+                theme={theme}
+                compact={true}
+                actionSlot={
+                  onSyncToTerminal ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onSyncToTerminal({
+                          symbol: selectedPair,
+                          direction: payload.telemetry.directionalBias === 'BULLISH' ? 'BUY' : 'SELL',
+                          entry: payload.executionBlueprint.recommendedEntry,
+                          stopLoss: payload.executionBlueprint.hardStopLoss,
+                          takeProfit: payload.executionBlueprint.takeProfit1,
+                        });
+                      }}
+                      className="w-full py-2 px-3 rounded-lg bg-gradient-to-r from-cyan-600 to-indigo-600 hover:from-cyan-500 hover:to-indigo-500 text-white font-bold text-xs flex items-center justify-center gap-1.5 transition-all shadow-md active:scale-98"
+                    >
+                      <Zap className="w-3.5 h-3.5 text-cyan-200" />
+                      <span>SYNC TO TERMINAL TICKET</span>
+                    </button>
+                  ) : undefined
+                }
+              />
+            )}
 
             {/* Section 8: Market Report Summary Card & Persistence */}
             <div className="p-3 rounded-xl bg-terminal-950 border border-terminal-border space-y-2">

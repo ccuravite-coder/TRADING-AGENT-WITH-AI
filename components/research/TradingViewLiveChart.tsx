@@ -993,6 +993,8 @@ export const ChartJsResearchChart: React.FC<TradingViewLiveChartProps> = memo(({
                 setSelectedEntryZoneId(ez.id);
                 setShowEntryZoneOverlay(true);
               }}
+              candles={visionCandles}
+              timeframe={strategyDataScope === 'HISTORICAL_60D' ? '1d' : timeframe}
             />
 
             <button

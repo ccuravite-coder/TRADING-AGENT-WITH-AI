@@ -61,6 +61,7 @@ import { formatAssetPrice, liveChartTelemetryService } from '@/lib/research/Live
 import { ChartJsResearchChart } from './research/TradingViewLiveChart';
 import { CommunityLiveChatFeed } from './research/CommunityLiveChatFeed';
 import { StrategyPlatformPanel } from './StrategyPlatformPanel';
+import { InteractiveEntryCard } from './charts/InteractiveEntryCard';
 
 export interface TradingResearchEngineDashboardProps {
   initialSymbol?: string;
@@ -991,27 +992,27 @@ export const TradingResearchEngineDashboard: React.FC<TradingResearchEngineDashb
               </div>
             </div>
             <p className="text-slate-100 font-sans text-xs leading-relaxed">{geminiPromptResult.data.answer}</p>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1 text-[11px]">
-              <div className="p-2 rounded bg-terminal-950 border border-terminal-border">
-                <span className="text-slate-400 block text-[10px]">ORDER FLOW ENTRY (EXACT)</span>
-                <strong className="text-cyan-300">{geminiPromptResult.orderFlowCredentials.entryPrice}</strong>
-              </div>
-              <div className="p-2 rounded bg-terminal-950 border border-terminal-border">
-                <span className="text-slate-400 block text-[10px]">STRUCTURAL SL</span>
-                <strong className="text-rose-400">{geminiPromptResult.orderFlowCredentials.stopLoss}</strong>
-              </div>
-              <div className="p-2 rounded bg-terminal-950 border border-terminal-border">
-                <span className="text-slate-400 block text-[10px]">SINGLE TARGET</span>
-                <strong className="text-emerald-400">{geminiPromptResult.orderFlowCredentials.takeProfit}</strong>
-              </div>
-              <div className="p-2 rounded bg-terminal-950 border border-terminal-border">
-                <span className="text-slate-400 block text-[10px]">R:R RATIO</span>
-                <strong className="text-white">{geminiPromptResult.orderFlowCredentials.riskRewardRatio}:1</strong>
-              </div>
-            </div>
-            <div className="text-[10px] text-slate-400">
-              Basis: {geminiPromptResult.data.keyLiquidityNote} • Invalidation: {geminiPromptResult.data.invalidationRule}
-            </div>
+            <InteractiveEntryCard
+              symbol={activeSymbol}
+              timeframe={activeTimeframe}
+              direction={geminiPromptResult.data.directionalBias === 'SELL' ? 'SELL' : 'BUY'}
+              grade="A+"
+              strategyLabel="Gemini Server Order Flow Synthesis"
+              modeBadge={selectedStrategyMode === 'fusion' ? 'UNIFIED_COMBINATION' : 'SINGLE_STRATEGY'}
+              entryPrice={geminiPromptResult.orderFlowCredentials.entryPrice}
+              stopLoss={geminiPromptResult.orderFlowCredentials.stopLoss}
+              takeProfit={geminiPromptResult.orderFlowCredentials.takeProfit}
+              riskReward={geminiPromptResult.orderFlowCredentials.riskRewardRatio}
+              priceDecimals={activeSymbol.includes('JPY') ? 3 : activeSymbol.includes('XAU') ? 2 : 5}
+              candles={(activeChartTelemetry?.recentCandles || []) as any}
+              factors={[
+                geminiPromptResult.data.keyLiquidityNote,
+                geminiPromptResult.data.invalidationRule,
+              ]}
+              rationale={geminiPromptResult.data.answer}
+              theme="dark"
+              compact={true}
+            />
           </div>
         )}
 
@@ -1078,6 +1079,7 @@ export const TradingResearchEngineDashboard: React.FC<TradingResearchEngineDashb
                 ? {
                     enabled: true,
                     currency: report.brief.pricing.currency,
+                    entryPrice: report.technical.tradePlan.entryZone.min,
                     entryMin: report.technical.tradePlan.entryZone.min,
                     entryMax: report.technical.tradePlan.entryZone.min,
                     stopLoss: report.technical.tradePlan.stopLoss.price,
@@ -1364,6 +1366,38 @@ export const TradingResearchEngineDashboard: React.FC<TradingResearchEngineDashb
                 <strong className="text-slate-300 truncate block">{report.strategyExecution.immutableReportHash.slice(0, 14)}...</strong>
               </div>
             </div>
+          )}
+
+          {/* Interactive Click-to-Expand Multi-Agent Trade Entry Card */}
+          {report.technical?.tradePlan && report.technical.tradePlan.entryZone.min > 0 && (
+            <InteractiveEntryCard
+              symbol={report.symbol}
+              timeframe={report.brief.chartContext?.timeframe || activeTimeframe}
+              direction={report.technical.tradePlan.target1.price >= report.technical.tradePlan.entryZone.min ? 'BUY' : 'SELL'}
+              grade={report.grade}
+              score={report.compositeScore}
+              strategyLabel={
+                selectedStrategyMode === 'fusion'
+                  ? 'Unified 8-Strategy Multi-Agent Entry'
+                  : `Single-Strategy (${selectedStrategyMode.toUpperCase()})`
+              }
+              modeBadge={
+                selectedStrategyMode === 'fusion' ? 'UNIFIED_COMBINATION' : 'ISOLATED_SINGLE'
+              }
+              entryPrice={report.technical.tradePlan.entryZone.min}
+              stopLoss={report.technical.tradePlan.stopLoss.price}
+              takeProfit={report.technical.tradePlan.target1.price}
+              riskReward={report.technical.tradePlan.target1.riskRewardRatio}
+              priceDecimals={report.assetClass === 'FOREX' && !report.symbol.includes('JPY') ? 5 : report.symbol.includes('JPY') ? 3 : 2}
+              candles={((activeChartTelemetry?.recentCandles?.length ? activeChartTelemetry.recentCandles : report.brief.chartContext?.recentCandles) || []) as any}
+              factors={
+                report.brief.aPlusSetupIndex?.aPlusQualifiedSetups?.length
+                  ? report.brief.aPlusSetupIndex.aPlusQualifiedSetups.slice(0, 4).map((s) => s.name)
+                  : [report.technical.tradePlan.entryZone.note]
+              }
+              rationale={report.technical.tradePlan.stopLoss.rationale}
+              theme="dark"
+            />
           )}
 
           {/* 8-Methodology A+ Setup Index, Concurrent Subagent Debate & MTF Gate */}
@@ -1858,6 +1892,35 @@ export const TradingResearchEngineDashboard: React.FC<TradingResearchEngineDashb
       {/* TAB 8: REALISTIC TRADE PLAN TABLE */}
       {activeTab === 'strategy' && report && (
         <div className="space-y-4 font-mono text-xs">
+          <InteractiveEntryCard
+            symbol={report.symbol}
+            timeframe={report.brief.chartContext?.timeframe || activeTimeframe}
+            direction={report.technical.tradePlan.target1.price >= report.technical.tradePlan.entryZone.min ? 'BUY' : 'SELL'}
+            grade={report.grade}
+            score={report.compositeScore}
+            strategyLabel={
+              selectedStrategyMode === 'fusion'
+                ? 'Unified 8-Strategy Execution Card'
+                : `Single-Strategy (${selectedStrategyMode.toUpperCase()})`
+            }
+            modeBadge={
+              selectedStrategyMode === 'fusion' ? 'UNIFIED_COMBINATION' : 'ISOLATED_SINGLE'
+            }
+            entryPrice={report.technical.tradePlan.entryZone.min}
+            stopLoss={report.technical.tradePlan.stopLoss.price}
+            takeProfit={report.technical.tradePlan.target1.price}
+            riskReward={report.technical.tradePlan.target1.riskRewardRatio}
+            priceDecimals={report.assetClass === 'FOREX' && !report.symbol.includes('JPY') ? 5 : report.symbol.includes('JPY') ? 3 : 2}
+            candles={((activeChartTelemetry?.recentCandles?.length ? activeChartTelemetry.recentCandles : report.brief.chartContext?.recentCandles) || []) as any}
+            factors={
+              report.brief.aPlusSetupIndex?.aPlusQualifiedSetups?.length
+                ? report.brief.aPlusSetupIndex.aPlusQualifiedSetups.slice(0, 4).map((s) => s.name)
+                : [report.technical.tradePlan.entryZone.note]
+            }
+            rationale={report.technical.tradePlan.stopLoss.rationale}
+            theme="dark"
+            defaultExpanded={true}
+          />
           <div className="p-4 rounded-xl bg-terminal-950 border border-terminal-border space-y-3">
             <h3 className="text-sm font-bold text-white flex items-center gap-2">
               <Crosshair className="w-4 h-4 text-cyan-400" />

@@ -549,6 +549,54 @@ class QriOverlayPaneRenderer implements ISeriesPrimitivePaneRenderer {
         }
       }
 
+      // 2b. Structural Swing Trendline Confluence & Liquidity Sweep Overlay
+      if (va?.enabled && (va.showMarketStructure !== false || va.showLabZones)) {
+        const recentStart = Math.max(0, n - 45);
+        const recentSlice = data.candles.slice(recentStart);
+        if (recentSlice.length >= 10) {
+          let firstLowIdx = 0;
+          let secondLowIdx = Math.floor(recentSlice.length / 2);
+          let firstHiIdx = 0;
+          let secondHiIdx = Math.floor(recentSlice.length / 2);
+          const midCut = Math.max(4, Math.floor(recentSlice.length * 0.55));
+          for (let k = 1; k < midCut; k++) {
+            if (recentSlice[k].low < recentSlice[firstLowIdx].low) firstLowIdx = k;
+            if (recentSlice[k].high > recentSlice[firstHiIdx].high) firstHiIdx = k;
+          }
+          for (let k = midCut; k < recentSlice.length - 1; k++) {
+            if (recentSlice[k].low < recentSlice[secondLowIdx].low) secondLowIdx = k;
+            if (recentSlice[k].high > recentSlice[secondHiIdx].high) secondHiIdx = k;
+          }
+          const primaryDir = data.strategyOverlay?.setups?.[0]?.direction;
+          const isBull =
+            primaryDir === 'BUY' ||
+            (!primaryDir && data.candles[n - 1].close >= data.candles[recentStart].close);
+          const idxA = recentStart + (isBull ? firstLowIdx : firstHiIdx);
+          const idxB = recentStart + (isBull ? secondLowIdx : secondHiIdx);
+          const pxA = isBull ? data.candles[idxA].low : data.candles[idxA].high;
+          const pxB = isBull ? data.candles[idxB].low : data.candles[idxB].high;
+          const x1 = this.toX(idxA, width);
+          const y1 = this.toY(pxA);
+          const x2 = this.toX(idxB, width);
+          const y2 = this.toY(pxB);
+          const xExt = this.toX(n - 1, width);
+          if (x1 !== null && y1 !== null && x2 !== null && y2 !== null && xExt !== null && x2 > x1) {
+            const slope = (y2 - y1) / (x2 - x1);
+            const yExt = y2 + slope * (xExt - x2);
+            ctx.beginPath();
+            ctx.setLineDash([4, 3]);
+            ctx.strokeStyle = isBull ? 'rgba(34, 211, 238, 0.72)' : 'rgba(251, 146, 60, 0.72)';
+            ctx.lineWidth = 1.4;
+            ctx.moveTo(x1, y1);
+            ctx.lineTo(xExt, yExt);
+            ctx.stroke();
+            ctx.setLineDash([]);
+            ctx.fillStyle = isBull ? 'rgba(34, 211, 238, 0.85)' : 'rgba(251, 146, 60, 0.85)';
+            ctx.fillText('TRENDLINE CONFLUENCE', Math.max(8, x2 - 20), Math.max(12, y2 - 6));
+          }
+        }
+      }
+
       // 3. Vision Strategy Overlay Geometry (Primary Setup & Projected Scenario)
       const so = data.strategyOverlay;
       if (so?.enabled) {
@@ -876,10 +924,11 @@ export function buildSetupPriceLineSpecs(params: {
       }
     );
   } else if (tradePlan?.enabled) {
-    if (tradePlan.entryPrice && tradePlan.entryPrice > 0) {
+    const planEntry = tradePlan.entryPrice || tradePlan.entryMin;
+    if (planEntry && planEntry > 0) {
       specs.push({
         id: 'plan_entry',
-        price: tradePlan.entryPrice,
+        price: planEntry,
         title: 'AI ENTRY',
         color: '#06b6d4',
         lineWidth: 2,

@@ -22,7 +22,10 @@ import {
   liveChartTelemetryService,
   roundAssetPrice,
 } from './LiveChartTelemetryService';
-import { evaluateEightMethodologiesAPlusIndex } from '../strategy-platform/InstitutionalSetupIndex';
+import {
+  evaluateEightMethodologiesAPlusIndex,
+  type EightMethodologyId,
+} from '../strategy-platform/InstitutionalSetupIndex';
 import type { Candle } from '../types';
 import type { NormalizedExternalMetric } from '../strategy-platform/types';
 
@@ -59,7 +62,11 @@ export class DiscoveryBriefCompiler {
     symbol: string,
     providedChartContext?: ChartLiveContext,
     timeframe: string = '1h',
-    externalMetrics: NormalizedExternalMetric[] = []
+    externalMetrics: NormalizedExternalMetric[] = [],
+    strategyIsolation?: {
+      strictIsolation?: boolean;
+      isolatedMethodologies?: EightMethodologyId[];
+    }
   ): Promise<DiscoveryBrief> {
     const resolved = liveChartTelemetryService.resolveSymbol(symbol);
     const cleanSym = resolved.symbol;
@@ -168,6 +175,8 @@ export class DiscoveryBriefCompiler {
       spotPrice: livePrice,
       externalMetrics,
       liveDataVerified,
+      strictIsolation: Boolean(strategyIsolation?.strictIsolation),
+      isolatedMethodologies: strategyIsolation?.isolatedMethodologies,
     });
 
     const brief: DiscoveryBrief = {

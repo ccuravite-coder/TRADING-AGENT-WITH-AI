@@ -30,6 +30,8 @@ import {
   VisionStrategyId,
   VisionStrategySetup,
 } from '@/lib/research/VisionStrategiesEngine';
+import type { Candle } from '@/lib/types';
+import { InteractiveEntryCard } from '@/components/charts/InteractiveEntryCard';
 
 export interface VisionToolsDropdownProps {
   theme?: 'light' | 'dark';
@@ -53,6 +55,10 @@ export interface VisionToolsDropdownProps {
   onChangeEntryZoneTab?: (tab: EntryZoneCategory) => void;
   activeEntryZoneId?: string | null;
   onSelectEntryZone?: (ez: EntryZoneSetup) => void;
+  candles?: Candle[];
+  timeframe?: string;
+  liveBid?: number;
+  liveAsk?: number;
 }
 
 const STRATEGY_ICONS: Record<VisionStrategyId, React.ReactNode> = {
@@ -89,6 +95,10 @@ export const VisionToolsDropdown: React.FC<VisionToolsDropdownProps> = ({
   onChangeEntryZoneTab,
   activeEntryZoneId = null,
   onSelectEntryZone,
+  candles = [],
+  timeframe = '1h',
+  liveBid,
+  liveAsk,
 }) => {
   const isLight = theme === 'light';
   const [isOpen, setIsOpen] = useState(false);
@@ -159,7 +169,7 @@ export const VisionToolsDropdown: React.FC<VisionToolsDropdownProps> = ({
       {/* Unrestricted Non-Clipped Floating Dropdown Menu */}
       {isOpen && (
         <div
-          className={`min-h-0 absolute left-0 top-full mt-1.5 z-[160] w-[325px] sm:w-[355px] max-w-[92vw] max-h-[78vh] overflow-y-auto rounded-2xl border shadow-2xl backdrop-blur-md transition-all ${
+          className={`min-h-0 absolute left-0 top-full mt-1.5 z-[160] w-[345px] sm:w-[410px] max-w-[92vw] max-h-[82vh] overflow-y-auto rounded-2xl border shadow-2xl backdrop-blur-md transition-all ${
             isLight
               ? 'bg-white/98 border-slate-200 text-slate-900'
               : 'bg-terminal-950/98 border-terminal-border text-slate-100'
@@ -260,38 +270,33 @@ export const VisionToolsDropdown: React.FC<VisionToolsDropdownProps> = ({
                 </button>
               </div>
 
-              {/* Active Setup Single-Price Snapshot */}
+              {/* Active Setup Interactive Click-to-Expand Entry Card */}
               {summary.primarySetup ? (
-                <div
-                  className={`mt-1 p-2.5 rounded-xl border text-[11px] font-mono space-y-1.5 ${
-                    isLight
-                      ? 'bg-slate-50 border-slate-200 text-slate-800'
-                      : 'bg-terminal-900/90 border-terminal-border text-slate-200'
-                  }`}
-                >
-                  <div className="flex items-center justify-between">
-                    <span className="font-bold text-cyan-500">
-                      {summary.primarySetup.strategyLabel} • {summary.primarySetup.direction}
-                    </span>
-                    <span className={`px-1.5 py-0.5 rounded border text-[10px] font-bold ${gradeBadgeClass(summary.primarySetup.grade)}`}>
-                      GRADE {summary.primarySetup.grade} ({summary.primarySetup.score}) • 1:{summary.primarySetup.riskReward}
-                    </span>
-                  </div>
-                  <div className="grid grid-cols-3 gap-1.5 text-[10px]">
-                    <div>
-                      <span className="text-slate-400">Exact OF Entry: </span>
-                      <span className="font-bold text-cyan-400">{summary.primarySetup.entryPrice.toFixed(dec)}</span>
-                    </div>
-                    <div>
-                      <span className="text-slate-400">Stop Loss: </span>
-                      <span className="font-bold text-rose-400">{summary.primarySetup.stopLoss.toFixed(dec)}</span>
-                    </div>
-                    <div>
-                      <span className="text-slate-400">Single Target: </span>
-                      <span className="font-bold text-emerald-400">{summary.primarySetup.target1.toFixed(dec)}</span>
-                    </div>
-                  </div>
-                </div>
+                <InteractiveEntryCard
+                  symbol={summary.symbol}
+                  timeframe={timeframe || summary.timeframe}
+                  direction={summary.primarySetup.direction}
+                  grade={summary.primarySetup.grade}
+                  score={summary.primarySetup.score}
+                  strategyLabel={summary.primarySetup.strategyLabel}
+                  modeBadge={summary.executionMode}
+                  entryPrice={summary.primarySetup.entryPrice}
+                  stopLoss={summary.primarySetup.stopLoss}
+                  takeProfit={summary.primarySetup.target1}
+                  riskReward={summary.primarySetup.riskReward}
+                  priceDecimals={dec}
+                  candles={candles}
+                  liveBid={liveBid}
+                  liveAsk={liveAsk}
+                  factors={summary.primarySetup.factors}
+                  rationale={summary.primarySetup.rationale}
+                  geometry={summary.primarySetup.geometry}
+                  theme={theme}
+                  isLocked={summary.primarySetup.isLocked}
+                  compact={true}
+                  onLockSetup={onSelectSetup ? () => onSelectSetup(summary.primarySetup!) : undefined}
+                  onUnlockSetup={onUnlockSetup ? () => onUnlockSetup(summary.primarySetup!.strategyId) : undefined}
+                />
               ) : (
                 <div className="px-3 py-2 rounded-lg text-[10px] font-mono text-slate-400 bg-slate-500/5 border border-slate-500/15">
                   Activate a strategy inside Strategies to plot single-price entries &amp; targets.
@@ -342,45 +347,34 @@ export const VisionToolsDropdown: React.FC<VisionToolsDropdownProps> = ({
 
               {/* Active Tab Setups */}
               <div className="space-y-1.5">
-                {(summary.entryZonesByCategory?.[activeEntryZoneTab] || []).map((ez) => {
-                  const isSelected = activeEntryZoneId === ez.id;
-                  return (
-                    <button
-                      key={ez.id}
-                      type="button"
-                      onClick={() => {
-                        onToggleEntryZone(true);
-                        onSelectEntryZone?.(ez);
-                      }}
-                      className={`w-full text-left p-2.5 rounded-xl border text-[10px] font-mono transition-all space-y-1 ${
-                        isSelected
-                          ? isLight
-                            ? 'bg-cyan-50 border-cyan-500 text-slate-900'
-                            : 'bg-cyan-950/35 border-cyan-400 text-slate-100'
-                          : isLight
-                            ? 'bg-slate-50 border-slate-200 hover:border-cyan-400 text-slate-800'
-                            : 'bg-terminal-900 border-terminal-border hover:border-cyan-500/60 text-slate-200'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-1">
-                        <span className="font-bold text-cyan-400 truncate">
-                          {ez.direction} • {ez.structuralAnchorLabel}
-                        </span>
-                        <span className={`px-1.5 py-0.2 rounded border text-[9px] font-bold shrink-0 ${gradeBadgeClass(ez.grade)}`}>
-                          {ez.grade} • 1:{ez.riskReward}
-                        </span>
-                      </div>
-                      <div className="grid grid-cols-3 gap-1 text-[9.5px]">
-                        <span>OF Entry: <strong className="text-cyan-400">{ez.entryTrigger.toFixed(dec)}</strong></span>
-                        <span>Tight SL: <strong className="text-rose-400">{ez.tightStopLoss.toFixed(dec)}</strong></span>
-                        <span>Single Target: <strong className="text-emerald-400">{ez.holdTarget1.toFixed(dec)}</strong></span>
-                      </div>
-                      <p className="font-sans text-[9.5px] text-slate-400 leading-snug">
-                        {ez.rationale}
-                      </p>
-                    </button>
-                  );
-                })}
+                {(summary.entryZonesByCategory?.[activeEntryZoneTab] || []).map((ez) => (
+                  <InteractiveEntryCard
+                    key={ez.id}
+                    symbol={summary.symbol}
+                    timeframe={timeframe || summary.timeframe}
+                    direction={ez.direction}
+                    grade={ez.grade}
+                    score={ez.confluenceScore}
+                    strategyLabel={ez.structuralAnchorLabel}
+                    entryPrice={ez.entryTrigger}
+                    stopLoss={ez.tightStopLoss}
+                    takeProfit={ez.holdTarget1}
+                    riskReward={ez.riskReward}
+                    priceDecimals={dec}
+                    candles={candles}
+                    liveBid={liveBid}
+                    liveAsk={liveAsk}
+                    factors={[ez.categoryLabel, ez.statusTag]}
+                    rationale={ez.rationale}
+                    theme={theme}
+                    isLocked={activeEntryZoneId === ez.id}
+                    compact={true}
+                    onLockSetup={() => {
+                      onToggleEntryZone(true);
+                      onSelectEntryZone?.(ez);
+                    }}
+                  />
+                ))}
               </div>
             </div>
           ) : (
@@ -590,64 +584,36 @@ export const VisionToolsDropdown: React.FC<VisionToolsDropdownProps> = ({
                 </div>
               </div>
 
-              {/* Qualified High-Probability Setup Readout */}
+              {/* Qualified High-Probability Interactive Entry Cards */}
               {summary.filteredSetups.length > 0 && (
-                <div className="space-y-1.5 pt-1 border-t border-slate-200/80 dark:border-terminal-border/80">
+                <div className="space-y-2 pt-1 border-t border-slate-200/80 dark:border-terminal-border/80">
                   {summary.filteredSetups.slice(0, 3).map((setup) => (
-                    <div
+                    <InteractiveEntryCard
                       key={setup.id}
-                      onClick={() => onSelectSetup?.(setup)}
-                      role="button"
-                      tabIndex={0}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' || e.key === ' ') {
-                          e.preventDefault();
-                          onSelectSetup?.(setup);
-                        }
-                      }}
-                      className={`w-full text-left p-2 rounded-xl border text-[10px] font-mono transition-colors cursor-pointer ${
-                        setup.isLocked
-                          ? isLight
-                            ? 'bg-cyan-50 border-cyan-400 text-slate-900'
-                            : 'bg-cyan-950/30 border-cyan-500/70 text-slate-100'
-                          : isLight
-                            ? 'bg-slate-50 border-slate-200 hover:border-cyan-400 text-slate-800'
-                            : 'bg-terminal-900 border-terminal-border hover:border-cyan-500/60 text-slate-200'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-1">
-                        <span className="font-bold truncate">
-                          {setup.strategyLabel} • {setup.direction}
-                          {setup.isLocked && (
-                            <span className="ml-1.5 px-1 py-0.2 rounded bg-cyan-500/20 text-cyan-400 border border-cyan-500/40 text-[8.5px]">
-                              LOCKED
-                            </span>
-                          )}
-                        </span>
-                        <div className="flex items-center gap-1 shrink-0">
-                          {setup.isLocked && onUnlockSetup && (
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                onUnlockSetup(setup.strategyId);
-                              }}
-                              className="px-1.5 py-0.2 rounded border border-rose-500/40 bg-rose-500/15 text-rose-400 hover:bg-rose-500/25 text-[8.5px] font-bold"
-                            >
-                              Unlock
-                            </button>
-                          )}
-                          <span className={`px-1.5 py-0.2 rounded border text-[9px] font-bold ${gradeBadgeClass(setup.grade)}`}>
-                            {setup.grade} • 1:{setup.riskReward}
-                          </span>
-                        </div>
-                      </div>
-                      <div className="flex flex-wrap gap-x-2.5 gap-y-0.5 mt-1 text-slate-400">
-                        <span>Entry <strong className="text-cyan-400">{setup.entryPrice.toFixed(dec)}</strong></span>
-                        <span>SL <strong className="text-rose-400">{setup.stopLoss.toFixed(dec)}</strong></span>
-                        <span>TP1 <strong className="text-emerald-400">{setup.target1.toFixed(dec)}</strong></span>
-                      </div>
-                    </div>
+                      symbol={summary.symbol}
+                      timeframe={timeframe || summary.timeframe}
+                      direction={setup.direction}
+                      grade={setup.grade}
+                      score={setup.score}
+                      strategyLabel={setup.strategyLabel}
+                      modeBadge={summary.executionMode}
+                      entryPrice={setup.entryPrice}
+                      stopLoss={setup.stopLoss}
+                      takeProfit={setup.target1}
+                      riskReward={setup.riskReward}
+                      priceDecimals={dec}
+                      candles={candles}
+                      liveBid={liveBid}
+                      liveAsk={liveAsk}
+                      factors={setup.factors}
+                      rationale={setup.rationale}
+                      geometry={setup.geometry}
+                      theme={theme}
+                      isLocked={setup.isLocked}
+                      compact={true}
+                      onLockSetup={onSelectSetup ? () => onSelectSetup(setup) : undefined}
+                      onUnlockSetup={onUnlockSetup ? () => onUnlockSetup(setup.strategyId) : undefined}
+                    />
                   ))}
                 </div>
               )}
@@ -656,14 +622,14 @@ export const VisionToolsDropdown: React.FC<VisionToolsDropdownProps> = ({
               <div className="pt-1 space-y-1">
                 {summary.knowledgeRepoDiagnostics && (
                   <div className="flex items-center justify-between text-[10px] px-2 py-1 rounded bg-emerald-500/10 border border-emerald-500/25 text-emerald-500 font-bold">
-                    <span>KB: {summary.knowledgeRepoDiagnostics.verifiedSetupsCount}/{summary.knowledgeRepoDiagnostics.totalCatalogEvaluated} Verified Setups ({summary.knowledgeRepoDiagnostics.yearsBacktested}Y)</span>
-                    <span>{summary.executionMode === 'ISOLATED_SINGLE' ? 'STRICT ISOLATED' : 'UNIFIED FUSION'}</span>
+                    <span>KB: {summary.knowledgeRepoDiagnostics.verifiedSetupsCount}/{summary.knowledgeRepoDiagnostics.totalCatalogEvaluated} A+ Setups ({summary.knowledgeRepoDiagnostics.yearsBacktested}Y)</span>
+                    <span>{summary.executionMode === 'ISOLATED_SINGLE' ? 'STRICT ISOLATED' : 'UNIFIED 1-ENTRY'}</span>
                   </div>
                 )}
                 <p className="text-[11px] leading-snug text-slate-400">
                   {unifiedMode
-                    ? 'Unified combination mode enabled: synthesizes overlapping confluences across all 8 stored methodologies into a single deduplicated signal.'
-                    : 'Strict isolation mode: evaluates strictly the selected methodology against its 18 stored institutional setups with zero cross-domain noise.'}
+                    ? 'Unified Combined Mode: synthesizes all 8 methodologies (208+ vetted A+ concepts) & outputs strictly 1 ultra-high-conviction entry.'
+                    : 'Single-Strategy Mode: isolates strictly the selected methodology against its 26+ stored A+ concepts.'}
                 </p>
               </div>
             </div>

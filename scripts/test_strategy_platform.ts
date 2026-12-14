@@ -257,15 +257,15 @@ async function main() {
     'macro_catalyst',
   ] as const) {
     assert(
-      aPlusStandalone.methodologies[mKey].allEvaluatedSetups.length >= 18,
-      `${mKey} indexes >=18 verified stored repository setups (got ${aPlusStandalone.methodologies[mKey].allEvaluatedSetups.length})`
+      aPlusStandalone.methodologies[mKey].allEvaluatedSetups.length >= 25,
+      `${mKey} indexes >=25 verified stored A+ setups (got ${aPlusStandalone.methodologies[mKey].allEvaluatedSetups.length})`
     );
   }
   const totalRepoCatalogSetups = Object.values(aPlusStandalone.methodologies).reduce(
     (s, m) => s + m.totalCatalogSetups,
     0
   );
-  assert(totalRepoCatalogSetups >= 144, `Expected >=144 total verified setups across 8 methodologies, got ${totalRepoCatalogSetups}`);
+  assert(totalRepoCatalogSetups >= 200, `Expected >=200 total verified A+ setups across 8 methodologies, got ${totalRepoCatalogSetups}`);
 
   // Verify strict execution mode isolation (ICT only -> zero cross-methodology leakage)
   const isolatedVision = evaluateVisionStrategies({
@@ -329,13 +329,23 @@ async function main() {
   clearLockedVisionSetups();
   assert(visionSummary.executionMode === 'UNIFIED_COMBINATION', 'Unified mode sets UNIFIED_COMBINATION executionMode');
   assert(
-    (visionSummary.knowledgeRepoDiagnostics?.verifiedSetupsCount ?? 0) >= 120,
-    `Expected >=120 verified repository setups, got ${visionSummary.knowledgeRepoDiagnostics?.verifiedSetupsCount}`
+    (visionSummary.knowledgeRepoDiagnostics?.verifiedSetupsCount ?? 0) >= 200,
+    `Expected >=200 verified repository A+ setups, got ${visionSummary.knowledgeRepoDiagnostics?.verifiedSetupsCount}`
   );
   assert(
-    (visionSummary.deduplicatedSetupsCount ?? 0) === visionSummary.filteredSetups.length &&
-      visionSummary.filteredSetups.length <= visionSummary.allQualifiedSetups.length,
-    'Unified combination deduplicates overlapping setups across active frameworks'
+    visionSummary.filteredSetups.length <= 1 &&
+      (visionSummary.deduplicatedSetupsCount ?? 0) === visionSummary.filteredSetups.length,
+    `Unified combination must output strictly <=1 unified entry, got ${visionSummary.filteredSetups.length}`
+  );
+  const isolatedResearch = await researchEngineOrchestrator.executeFullAnalysis('XAU/USD', undefined, '1h', {
+    executionMode: 'SINGLE_STRATEGY',
+    strategyId: 'smc',
+  });
+  assert(
+    isolatedResearch.brief.aPlusSetupIndex?.executionMode === 'ISOLATED_SINGLE' &&
+      isolatedResearch.brief.aPlusSetupIndex?.methodologies.smc.allEvaluatedSetups.length >= 25 &&
+      isolatedResearch.brief.aPlusSetupIndex?.methodologies.ict.allEvaluatedSetups.length === 0,
+    'Multi-Agent Research Engine SINGLE_STRATEGY enforces strict 25+ concept SMC isolation'
   );
   assert(aPlusStandalone.volumeProfile.poc > 0 && aPlusStandalone.volumeProfile.anchoredVwap > 0, 'AMT computes live POC & Anchored VWAP');
   assert(Boolean(aPlusStandalone.calibrationSummary), 'A+ Index exposes historical calibration summary');

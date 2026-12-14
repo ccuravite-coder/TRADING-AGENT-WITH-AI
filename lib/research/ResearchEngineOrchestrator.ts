@@ -68,11 +68,33 @@ export class ResearchEngineOrchestrator {
     // PHASE 1: DISCOVERY BRIEF COMPILATION (Live Telemetry + External Metrics + 8-Methodology A+ Index)
     // -------------------------------------------------------------
     const liveExtMetrics = externalSourceHub.getNormalizedMetrics(resolvedSym, 20);
+    const stratMap: Record<string, 'ict' | 'smc' | 'price_action' | 'elliott_wave' | 'amt' | 'order_flow' | 'quant_momentum' | 'macro_catalyst'> = {
+      ict: 'ict',
+      smc: 'smc',
+      price_action: 'price_action',
+      elliott_wave: 'elliott_wave',
+      vwap_cvd_absorption: 'amt',
+      amt: 'amt',
+      order_flow_footprint: 'order_flow',
+      order_flow: 'order_flow',
+      quant_momentum_zscore: 'quant_momentum',
+      quant_momentum: 'quant_momentum',
+      macro_catalyst_matrix: 'macro_catalyst',
+      macro_catalyst: 'macro_catalyst',
+    };
+    const rawStratId = String(options?.strategyId || '').toLowerCase();
+    const mappedIso = stratMap[rawStratId];
+    const strictIsolation =
+      options?.executionMode === 'SINGLE_STRATEGY' && Boolean(mappedIso);
+
     const brief = await discoveryBriefCompiler.compileBrief(
       resolvedSym,
       chartContext,
       chartContext?.timeframe || timeframe,
-      liveExtMetrics
+      liveExtMetrics,
+      strictIsolation
+        ? { strictIsolation: true, isolatedMethodologies: [mappedIso] }
+        : undefined
     );
 
     // -------------------------------------------------------------

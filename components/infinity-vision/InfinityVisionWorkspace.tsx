@@ -37,6 +37,7 @@ import {
   unlockVisionSetup,
   VisionStrategyId,
 } from '@/lib/research/VisionStrategiesEngine';
+import { InteractiveEntryCard } from '@/components/charts/InteractiveEntryCard';
 
 export interface InfinityVisionWorkspaceProps {
   pair: CurrencyPair;
@@ -715,6 +716,10 @@ export const InfinityVisionWorkspace: React.FC<InfinityVisionWorkspaceProps> = (
             setSelectedEntryZoneId(ez.id);
             setShowEntryZoneOverlay(true);
           },
+          candles: strategyCandlesSource,
+          timeframe: strategyDataScope === 'HISTORICAL_60D' ? '1d' : selectedTf,
+          liveBid,
+          liveAsk,
         }}
         theme={theme}
         onToggleTheme={handleToggleTheme}
@@ -769,6 +774,48 @@ export const InfinityVisionWorkspace: React.FC<InfinityVisionWorkspaceProps> = (
             <span>25 Sub-Scores Active ({syncedReport.all25SubScores.length}/25)</span>
             <span>Tech:{syncedReport.technical.totalScore} • Fund:{syncedReport.fundamental.totalScore} • Sent:{syncedReport.sentiment.totalScore} • Risk:{syncedReport.risk.totalScore} • Thesis:{syncedReport.thesis.totalScore}</span>
           </div>
+        </div>
+      )}
+
+      {/* Interactive Click-to-Expand Entry Card (Single-Strategy Isolation or Unified 1-Entry Output) */}
+      {strategySummary.primarySetup && (
+        <div
+          className={`px-3.5 py-2 border-b ${
+            theme === 'light' ? 'bg-slate-50 border-slate-200' : 'bg-terminal-950/90 border-terminal-border'
+          }`}
+        >
+          <InteractiveEntryCard
+            symbol={selectedPair}
+            timeframe={strategyDataScope === 'HISTORICAL_60D' ? '1d' : selectedTf}
+            direction={strategySummary.primarySetup.direction}
+            grade={strategySummary.primarySetup.grade}
+            score={strategySummary.primarySetup.score}
+            strategyLabel={strategySummary.primarySetup.strategyLabel}
+            modeBadge={strategySummary.executionMode}
+            entryPrice={strategySummary.primarySetup.entryPrice}
+            stopLoss={strategySummary.primarySetup.stopLoss}
+            takeProfit={strategySummary.primarySetup.target1}
+            riskReward={strategySummary.primarySetup.riskReward}
+            priceDecimals={workspacePriceDecimals}
+            candles={strategyCandlesSource}
+            liveBid={liveBid}
+            liveAsk={liveAsk}
+            factors={strategySummary.primarySetup.factors}
+            rationale={strategySummary.primarySetup.rationale}
+            geometry={strategySummary.primarySetup.geometry}
+            theme={theme}
+            isLocked={strategySummary.primarySetup.isLocked}
+            compact={true}
+            onLockSetup={() => {
+              lockVisionSetup(selectedPair, strategySummary.primarySetup!);
+              setShowEntryZoneOverlay(true);
+              setLiveCandles((prev) => [...prev]);
+            }}
+            onUnlockSetup={() => {
+              unlockVisionSetup(selectedPair, strategySummary.primarySetup!.strategyId);
+              setLiveCandles((prev) => [...prev]);
+            }}
+          />
         </div>
       )}
 
