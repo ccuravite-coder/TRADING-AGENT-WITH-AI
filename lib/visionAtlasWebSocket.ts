@@ -331,7 +331,7 @@ export class VisionAtlasWebSocketClient {
     const ask = Number((useLiveWsQuotes ? this.currentAsk : canonicalBa.ask).toFixed(decimalCount));
     const spreadValue = Math.max(0, ask - bid);
 
-    const latestRaw = this.currentCandles.length > 0
+    const latestCandle = this.currentCandles.length > 0 
       ? this.currentCandles[this.currentCandles.length - 1]
       : {
           open: price,
@@ -342,20 +342,8 @@ export class VisionAtlasWebSocketClient {
           timestamp: Date.now(),
           volume: 1000,
         };
-    const latestCandle: Candle = price > 0
-      ? {
-          ...latestRaw,
-          close: price,
-          high: Math.max(latestRaw.high, price),
-          low: Math.min(latestRaw.low, price),
-        }
-      : latestRaw;
-    const syncedCandles: Candle[] =
-      this.currentCandles.length > 0 && price > 0
-        ? [...this.currentCandles.slice(0, -1), latestCandle]
-        : this.currentCandles;
 
-    const firstCandle = syncedCandles[0];
+    const firstCandle = this.currentCandles[0];
     const change24h = firstCandle && firstCandle.open > 0
       ? Number((((price - firstCandle.open) / firstCandle.open) * 100).toFixed(2))
       : 0.12;
@@ -370,7 +358,7 @@ export class VisionAtlasWebSocketClient {
       change24h,
       timestamp: Date.now(),
       candle: latestCandle,
-      candles: syncedCandles,
+      candles: this.currentCandles,
       latencyMs: this.latencyMs,
       isClosedBar,
       provider: this.currentProvider,

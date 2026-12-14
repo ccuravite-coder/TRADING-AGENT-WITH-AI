@@ -48,16 +48,9 @@ export async function GET(req: NextRequest) {
     const hydrated = await hydrateServerSymbolFeed(symbol, fetchTf, candleCount);
     const activeCandles = hydrated.candles.length > 0 ? hydrated.candles : undefined;
 
-    const activeStrategyParam = searchParams.get('strategyId') || 'fusion';
-    const strategiesParam = searchParams.get('strategies');
-    const unifiedParam = searchParams.get('unifiedMode');
-    const unifiedMode =
-      unifiedParam === 'false'
-        ? false
-        : unifiedParam === 'true'
-          ? true
-          : activeStrategyParam === 'fusion';
-    const allVisionStrategies: VisionStrategyId[] = [
+    const payload = visionAtlasEngine.generateAnalysisPayload(symbol, timeframe, activeCandles);
+    const decimals = getSymbolDecimals(symbol);
+    const allDefaultStrategies: VisionStrategyId[] = [
       'ict',
       'smc',
       'price_action',
@@ -68,31 +61,32 @@ export async function GET(req: NextRequest) {
       'macro_catalyst',
       'fusion',
     ];
+    const strategyIdParam = searchParams.get('strategyId');
+    const strategiesParam = searchParams.get('strategies');
+    const unifiedParam = searchParams.get('unifiedMode');
+    const requestedUnified =
+      unifiedParam === 'false' || (Boolean(strategyIdParam) && strategyIdParam !== 'fusion')
+        ? false
+        : true;
     const requestedStrategies: VisionStrategyId[] = strategiesParam
       ? (strategiesParam
           .split(',')
           .map((s) => s.trim())
           .filter((s): s is VisionStrategyId =>
-            (allVisionStrategies as string[]).includes(s)
+            allDefaultStrategies.includes(s as VisionStrategyId)
           ) as VisionStrategyId[])
-      : unifiedMode
-        ? allVisionStrategies
-        : [
-            (allVisionStrategies as string[]).includes(activeStrategyParam)
-              ? (activeStrategyParam as VisionStrategyId)
-              : 'ict',
-          ];
+      : !requestedUnified && strategyIdParam && allDefaultStrategies.includes(strategyIdParam as VisionStrategyId)
+      ? [strategyIdParam as VisionStrategyId]
+      : allDefaultStrategies;
 
-    const payload = visionAtlasEngine.generateAnalysisPayload(symbol, timeframe, activeCandles);
-    const decimals = getSymbolDecimals(symbol);
     const strategyEvaluation = evaluateVisionStrategies({
-      candles: activeCandles || payload.telemetry ? activeCandles || [] : [],
+      candles: activeCandles || [],
       symbol,
       timeframe: fetchTf,
       priceDecimals: decimals,
-      activeStrategies: requestedStrategies,
+      activeStrategies: requestedStrategies.length > 0 ? requestedStrategies : allDefaultStrategies,
       qualityFilter,
-      unifiedMode,
+      unifiedMode: requestedUnified,
       rrTargetMode,
       dataScope: lookbackDays >= 30 ? 'HISTORICAL_60D' : 'LIVE',
     });
@@ -128,6 +122,7 @@ export async function GET(req: NextRequest) {
       fetchTf,
       activeCandles || []
     );
+    const activeStrategyParam = searchParams.get('strategyId') || 'fusion';
     const platformExec = await strategyPlatformService
       .executeStrategyPipeline({
         symbol,

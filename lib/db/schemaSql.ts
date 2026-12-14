@@ -146,4 +146,23 @@ CREATE INDEX IF NOT EXISTS idx_calibrated_sub_concepts_meth_status
 
 CREATE INDEX IF NOT EXISTS idx_calibrated_sub_concepts_seq_gin
   ON calibrated_sub_concepts USING GIN (confluence_sequence jsonb_path_ops);
+
+CREATE TABLE IF NOT EXISTS institutional_knowledge_repository (
+  setup_id TEXT PRIMARY KEY,
+  version TEXT NOT NULL,
+  methodology_id TEXT NOT NULL,
+  archetype_name TEXT NOT NULL,
+  category_tag TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('VERIFIED', 'PURGED')),
+  session_filter TEXT NOT NULL,
+  liquidity_condition TEXT NOT NULL,
+  structural_prerequisites JSONB NOT NULL,
+  parameters_jsonb JSONB NOT NULL,
+  invalidation_rule JSONB NOT NULL,
+  benchmarks_jsonb JSONB NOT NULL,
+  compiled_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_knowledge_repo_meth_status
+  ON institutional_knowledge_repository (methodology_id, status);
 `;

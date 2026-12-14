@@ -22,6 +22,10 @@ import {
   type APlusSetupIndexReport,
   type EightMethodologyId,
 } from '../strategy-platform/InstitutionalSetupIndex';
+import {
+  institutionalKnowledgeRepository,
+  type RepositoryDiagnostics,
+} from '../strategy-platform/InstitutionalKnowledgeRepository';
 import { postgresHybridStore } from '../db/postgresHybridStore';
 import type { CalibrationAuditSummary } from '../strategy-platform/types';
 
@@ -254,6 +258,15 @@ export interface VisionStrategyEvaluationSummary {
     ruleTreeBackedCount: number;
     rejectedByRiskGateCount: number;
   };
+  executionMode?: 'ISOLATED_SINGLE' | 'UNIFIED_COMBINATION';
+  knowledgeRepoDiagnostics?: RepositoryDiagnostics;
+  deduplicatedSetupsCount?: number;
+  invalidatedExits?: Array<{
+    strategyId: VisionStrategyId;
+    exitReason: string;
+    exitPrice: number;
+    pnlAtExit: number;
+  }>;
   aPlusIndex?: APlusSetupIndexReport;
   calibrationSummary?: CalibrationAuditSummary;
   evaluatedAt: number;
@@ -1055,11 +1068,10 @@ export function evaluateVisionStrategies(params: {
   };
 
   const liveDataVerified = evalCandles.length >= 16 && liveCloseRef > 0;
-  const isIsolatedSingleMode = !unifiedMode && !activeStrategies.includes('fusion');
-  const isolatedStrategies = isIsolatedSingleMode
-    ? (activeStrategies.filter((id): id is EightMethodologyId => id !== 'fusion'))
-    : undefined;
-
+  const isUnified = Boolean(unifiedMode);
+  const isolatedMethodologies = activeStrategies.filter(
+    (s): s is EightMethodologyId => s !== 'fusion'
+  );
   const aPlusIndex = evaluateEightMethodologiesAPlusIndex({
     symbol,
     timeframe,
@@ -1067,10 +1079,8 @@ export function evaluateVisionStrategies(params: {
     priceDecimals,
     spotPrice: liveCloseRef > 0 ? liveCloseRef : undefined,
     liveDataVerified,
-    isolatedStrategies:
-      isIsolatedSingleMode && (!isolatedStrategies || isolatedStrategies.length === 0)
-        ? []
-        : isolatedStrategies,
+    isolatedMethodologies: isUnified ? undefined : isolatedMethodologies,
+    strictIsolation: !isUnified,
   });
 
   const byStrategy: Record<VisionStrategyId, VisionStrategySetup[]> = {
@@ -1116,23 +1126,6 @@ export function evaluateVisionStrategies(params: {
     fusion: 'fusion',
   };
 
-  const allStrategyIds: VisionStrategyId[] = [
-    'ict',
-    'smc',
-    'price_action',
-    'elliott_wave',
-    'amt',
-    'order_flow',
-    'quant_momentum',
-    'macro_catalyst',
-    'fusion',
-  ];
-
-  // Strict Execution Mode Isolation: in single-strategy mode evaluate ONLY activeStrategies (zero cross-methodology leakage)
-  const strategiesToEvaluate: VisionStrategyId[] = unifiedMode
-    ? allStrategyIds
-    : activeStrategies.filter((id) => allStrategyIds.includes(id));
-
   let evaluatedAdaptersCount = 0;
   let rejectedByRiskGateCount = 0;
   const fusionDoc = catalogMap.get('fusion');
@@ -1149,12 +1142,26 @@ export function evaluateVisionStrategies(params: {
     ].includes(d.id)
   );
   const fusionEval =
-    fusionDoc && liveDataVerified && (unifiedMode || activeStrategies.includes('fusion'))
+    fusionDoc && liveDataVerified && (isUnified || activeStrategies.includes('fusion'))
       ? strategyAdapterRegistry.executeFusionMode(normalizedInput, activeAdapterDocs, fusionDoc)
       : { fusionCandidate: null, componentCandidates: [] };
 
-  for (const stratId of strategiesToEvaluate) {
+  const allStrategyIds: VisionStrategyId[] = [
+    'ict',
+    'smc',
+    'price_action',
+    'elliott_wave',
+    'amt',
+    'order_flow',
+    'quant_momentum',
+    'macro_catalyst',
+    'fusion',
+  ];
+
+  for (const stratId of allStrategyIds) {
     if (!liveDataVerified) continue;
+    // Strict Execution Mode Isolation: in Single Methodology Mode, evaluate strictly active domains only
+    if (!isUnified && !activeStrategies.includes(stratId)) continue;
     const doc = catalogMap.get(strategyToCatalogDocId[stratId]);
     const cand =
       stratId === 'fusion'
@@ -1297,39 +1304,46 @@ export function evaluateVisionStrategies(params: {
   const liveHigh = latestCandle?.high ?? 0;
   const liveLow = latestCandle?.low ?? 0;
   const liveClose = latestCandle?.close ?? 0;
-  const activeStrategySet = new Set<VisionStrategyId>(strategiesToEvaluate);
+  const liveOpen = latestCandle?.open ?? liveClose;
+  const activeStrategySet = new Set<VisionStrategyId>(
+    isUnified ? allStrategyIds : activeStrategies
+  );
+  const invalidatedExits: Array<{
+    strategyId: VisionStrategyId;
+    exitReason: string;
+    exitPrice: number;
+    pnlAtExit: number;
+  }> = [];
 
-  for (const stratId of strategiesToEvaluate) {
+  for (const stratId of allStrategyIds) {
+    if (!isUnified && !activeStrategySet.has(stratId)) continue;
     const lockKey = getVisionLockKey(symbol, stratId);
     const existingLocked = lockedVisionSetups.get(lockKey);
 
     if (existingLocked && latestCandle) {
       const canEvaluateExit =
         evalCandles.length - 1 > existingLocked.candleIndex ||
-        (existingLocked.lockedAt !== undefined && Date.now() - existingLocked.lockedAt > 1500);
-
-      // Immediate structural invalidation breach check (closes trade regardless of unrealized PnL)
-      const lockedSnap =
-        existingLocked.strategyId !== 'fusion'
-          ? aPlusIndex.methodologies[existingLocked.strategyId]
-          : undefined;
-      const opposingStructureFlip = Boolean(
-        lockedSnap &&
-          lockedSnap.score >= 70 &&
-          lockedSnap.direction !== 'NEUTRAL' &&
-          lockedSnap.direction !== existingLocked.direction
-      );
-      const structureCloseBreached =
-        liveClose > 0 &&
+        (existingLocked.lockedAt !== undefined && Date.now() - existingLocked.lockedAt > 1500) ||
         (existingLocked.direction === 'BUY'
-          ? liveClose <= existingLocked.stopLoss
-          : liveClose >= existingLocked.stopLoss);
+          ? liveLow <= existingLocked.stopLoss || liveClose <= existingLocked.stopLoss
+          : liveHigh >= existingLocked.stopLoss || liveClose >= existingLocked.stopLoss);
 
-      if (canEvaluateExit || opposingStructureFlip || structureCloseBreached) {
+      if (canEvaluateExit) {
         const slHit =
           existingLocked.direction === 'BUY'
             ? liveLow <= existingLocked.stopLoss || liveClose <= existingLocked.stopLoss
             : liveHigh >= existingLocked.stopLoss || liveClose >= existingLocked.stopLoss;
+        const barBody = Math.abs(liveClose - liveOpen);
+        const chochStructuralInvalidation =
+          atr > 0 &&
+          ((existingLocked.direction === 'BUY' &&
+            liveClose < liveOpen &&
+            barBody >= atr * 0.72 &&
+            liveClose < existingLocked.entryPrice - atr * 0.95) ||
+            (existingLocked.direction === 'SELL' &&
+              liveClose > liveOpen &&
+              barBody >= atr * 0.72 &&
+              liveClose > existingLocked.entryPrice + atr * 0.95));
         const tpHit =
           existingLocked.direction === 'BUY'
             ? liveHigh >= existingLocked.target2 || liveClose >= existingLocked.target2
@@ -1348,7 +1362,19 @@ export function evaluateVisionStrategies(params: {
               })
             : { expired: false };
 
-        if (slHit || tpHit || driftExpiry.expired || opposingStructureFlip || structureCloseBreached) {
+        if (slHit || chochStructuralInvalidation || tpHit || driftExpiry.expired) {
+          if (slHit || chochStructuralInvalidation) {
+            const rawPnl =
+              existingLocked.direction === 'BUY'
+                ? liveClose - existingLocked.entryPrice
+                : existingLocked.entryPrice - liveClose;
+            invalidatedExits.push({
+              strategyId: stratId,
+              exitReason: slHit ? 'STRUCTURAL_INVALIDATION_BREACH' : 'CHOCH_STRUCTURE_INVALIDATION',
+              exitPrice: roundPrice(liveClose, priceDecimals),
+              pnlAtExit: roundPrice(rawPnl, priceDecimals),
+            });
+          }
           lockedVisionSetups.delete(lockKey);
           continue;
         } else {
@@ -1401,56 +1427,38 @@ export function evaluateVisionStrategies(params: {
     fusion: byStrategy.fusion.filter((s) => s.score >= 60 && matchesQualityFilter(s.grade, qualityFilter)).length,
   };
 
-  const activeSetupsRaw: VisionStrategySetup[] = unifiedMode
-    ? strategiesToEvaluate.flatMap((id) => byStrategy[id] || [])
+  const activeSetupsRaw: VisionStrategySetup[] = isUnified
+    ? allStrategyIds.flatMap((id) => byStrategy[id] || [])
     : activeStrategies.flatMap((id) => byStrategy[id] || []);
 
-  const qualifiedSorted = activeSetupsRaw
+  const sortedSetups = activeSetupsRaw
     .filter((s) => s.score >= 60 && matchesQualityFilter(s.grade, qualityFilter))
     .sort((a, b) => {
       if (a.isLocked && !b.isLocked) return -1;
       if (!a.isLocked && b.isLocked) return 1;
+      if (isUnified && a.strategyId === 'fusion' && b.strategyId !== 'fusion') return -1;
+      if (isUnified && a.strategyId !== 'fusion' && b.strategyId === 'fusion') return 1;
       return b.score - a.score;
     });
 
-  // In Unified Combination Mode, synthesize overlapping directional confluences into ONE deduplicated institutional signal
-  let filteredSetups: VisionStrategySetup[] = qualifiedSorted;
-  if (unifiedMode && qualifiedSorted.length > 0) {
-    const dominantDir =
-      aPlusIndex.dominantDirection !== 'NEUTRAL'
-        ? aPlusIndex.dominantDirection
-        : qualifiedSorted[0].direction;
-    const alignedCluster = qualifiedSorted.filter((s) => s.direction === dominantDir);
-    const pool = alignedCluster.length > 0 ? alignedCluster : qualifiedSorted;
-    const anchor = pool.find((s) => s.strategyId === 'fusion') || pool[0];
-    const contributingLabels = Array.from(new Set(pool.map((s) => s.strategyLabel)));
-    const mergedFactors = Array.from(new Set(pool.flatMap((s) => s.factors))).slice(0, 6);
-    const mergedSeq = Array.from(
-      new Set(pool.flatMap((s) => s.verifiedConfluenceSequence || []))
-    ).slice(0, 5);
-    const bestAvgWr = Number(
-      (
-        pool.reduce((sum, s) => sum + (s.calibratedWinRatePct ?? 72), 0) /
-        Math.max(1, pool.length)
-      ).toFixed(2)
-    );
-    const synthesizedUnified: VisionStrategySetup = {
-      ...anchor,
-      id: `unified_dedup_${anchor.direction}_${anchor.candleIndex}`,
-      strategyId: 'fusion',
-      strategyLabel: `Unified Synthesis (${contributingLabels.length} Confluences)`,
-      title: `Unified 8-Methodology Signal (${contributingLabels.length} Aligned | ${bestAvgWr}% WR)`,
-      factors: mergedFactors,
-      verifiedConfluenceSequence: mergedSeq,
-      rationale: `Unified deduplicated institutional thesis synthesizing ${contributingLabels.join(' + ')} in ${anchor.direction} alignment.`,
-      target2: anchor.target1,
-    };
-    filteredSetups = [synthesizedUnified];
-  }
+  // In Unified Combination Mode, deduplicate overlapping same-direction entries inside 0.35 * ATR
+  // into a single institutional-grade confluence signal head without losing locked priorities.
+  const filteredSetups: VisionStrategySetup[] = isUnified
+    ? sortedSetups.filter((cand, idx, arr) => {
+        if (cand.isLocked || cand.strategyId === 'fusion') return true;
+        return !arr
+          .slice(0, idx)
+          .some(
+            (prev) =>
+              prev.direction === cand.direction &&
+              Math.abs(prev.entryPrice - cand.entryPrice) <= Math.max(atr * 0.35, 1e-6)
+          );
+      })
+    : sortedSetups;
 
-  const allQualifiedSetups = strategiesToEvaluate
-    .flatMap((id) => byStrategy[id] || [])
-    .sort((a, b) => b.score - a.score);
+  const allQualifiedSetups = allStrategyIds.flatMap((id) => byStrategy[id] || []).sort(
+    (a, b) => b.score - a.score
+  );
   const prioritySetups = allQualifiedSetups.filter((s) => Boolean(s.isPriorityHighGrade));
 
   // Retrospective hit-rate calculation on past setups inside candles window
@@ -1518,6 +1526,10 @@ export function evaluateVisionStrategies(params: {
       ruleTreeBackedCount: catalogDocs.length,
       rejectedByRiskGateCount,
     },
+    executionMode: isUnified ? 'UNIFIED_COMBINATION' : 'ISOLATED_SINGLE',
+    knowledgeRepoDiagnostics: institutionalKnowledgeRepository.getDiagnostics(),
+    deduplicatedSetupsCount: filteredSetups.length,
+    invalidatedExits,
     aPlusIndex,
     calibrationSummary: aPlusIndex.calibrationSummary,
     evaluatedAt: Date.now(),

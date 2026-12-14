@@ -9,6 +9,7 @@ import { strategyLifecycleManager } from './StrategyLifecycleManager';
 import { immutableReportHub } from './ImmutableReportHub';
 import { historicalCalibrationEngine } from './HistoricalCalibrationEngine';
 import { buildInstitutionalRuleTreeCatalog } from './RuleTreeCatalog';
+import { institutionalKnowledgeRepository } from './InstitutionalKnowledgeRepository';
 import type {
   AdapterEvaluationCandidate,
   ConfluenceRiskGateVerdict,
@@ -158,6 +159,7 @@ export class StrategyPlatformService {
     symbol?: string;
     frameworkFamily?: StrategyFrameworkFamily;
     includePruned?: boolean;
+    methodology?: string;
   }) {
     await postgresHybridStore.ensureReady();
     strategyLifecycleManager.syncVerifiedCorpusIntoStore(30);
@@ -169,6 +171,10 @@ export class StrategyPlatformService {
     const strategies = params?.includePruned === false
       ? allStrategies.filter((s) => s.status === 'ACTIVE' || s.status === 'CANDIDATE')
       : allStrategies;
+    const knowledgeRepositorySetups = postgresHybridStore.listKnowledgeSetupsSync({
+      methodologyId: params?.methodology,
+      status: params?.includePruned === false ? 'VERIFIED' : undefined,
+    });
 
     return {
       diagnostics: postgresHybridStore.getDiagnosticsSync(),
@@ -180,13 +186,21 @@ export class StrategyPlatformService {
       externalMetrics: externalSourceHub.getNormalizedMetrics(params?.symbol, 30),
       calibratedSubConcepts: postgresHybridStore.listCalibratedSubConceptsSync(),
       calibrationSummary: postgresHybridStore.getCalibrationAuditSummarySync(),
+      knowledgeRepositoryDiagnostics: institutionalKnowledgeRepository.getDiagnostics(),
+      knowledgeRepositorySetups,
     };
   }
 
   public async recalibrateSubConceptsWithLiveData(symbols?: CurrencyPair[]) {
     await postgresHybridStore.ensureReady();
-    const res = await historicalCalibrationEngine.recalibrateMultiYearWithLiveOhlcv(symbols);
+    const res = await historicalCalibrationEngine.recalibrateWithLiveOhlcv(symbols);
     postgresHybridStore.upsertCalibratedSubConceptsSync(res.records);
+    const knowledgeDiagnostics = institutionalKnowledgeRepository.compileMultiYearRepository(
+      res.liveDatasets
+    );
+    postgresHybridStore.upsertKnowledgeSetupsSync(
+      institutionalKnowledgeRepository.listAllIncludingPurged()
+    );
     const refreshedCatalog = buildInstitutionalRuleTreeCatalog();
     for (const doc of refreshedCatalog) {
       const existing = postgresHybridStore.getStrategyByIdSync(doc.id);
@@ -199,6 +213,7 @@ export class StrategyPlatformService {
       summary: res.summary,
       calibratedSubConcepts: res.records,
       liveDatasetsCount: res.liveDatasetsCount,
+      knowledgeRepositoryDiagnostics: knowledgeDiagnostics,
       diagnostics: postgresHybridStore.getDiagnosticsSync(),
     };
   }

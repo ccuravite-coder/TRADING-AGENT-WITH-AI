@@ -132,6 +132,7 @@ export const InfinityVisionWorkspace: React.FC<InfinityVisionWorkspaceProps> = (
   const [selectedEntryZoneId, setSelectedEntryZoneId] = useState<string | null>(null);
   const [activeScenarioCondition, setActiveScenarioCondition] = useState<ScenarioSimulatorCondition | null>(null);
   const mainBodyRef = useRef<HTMLDivElement>(null);
+  const lastServerStreamTickRef = useRef<number>(0);
   const [drawerMaxHeight, setDrawerMaxHeight] = useState<number>(480);
 
   useEffect(() => {
@@ -371,8 +372,12 @@ export const InfinityVisionWorkspace: React.FC<InfinityVisionWorkspaceProps> = (
     const wsClient = VisionAtlasWebSocketClient.getInstance(selectedPair, selectedTf);
 
     const unsubTicks = wsClient.subscribeTicks((packet) => {
+      if (packet.provider !== 'SSOT_CANONICAL_STREAM') {
+        lastServerStreamTickRef.current = Date.now();
+      }
       if (packet.candles && packet.candles.length > 0) {
         setLiveCandles(packet.candles);
+        LiveMarketFeedManager.setCanonicalFeed(selectedPair, selectedTf, packet.candles);
       }
       if (Number.isFinite(packet.price) && packet.price > 0) {
         setLivePrice(packet.price);
@@ -389,6 +394,14 @@ export const InfinityVisionWorkspace: React.FC<InfinityVisionWorkspaceProps> = (
 
     const workerBridge = StreamWorkerBridge.getInstance(selectedPair, selectedTf);
     const unsubWorker = workerBridge.subscribe((snap: WorkerStreamSnapshot) => {
+      if (snap.workerOffloaded && snap.mid > 0) {
+        lastServerStreamTickRef.current = Date.now();
+        setLivePrice(snap.mid);
+        if (snap.candles && snap.candles.length > 0) {
+          setLiveCandles(snap.candles);
+          LiveMarketFeedManager.setCanonicalFeed(selectedPair, selectedTf, snap.candles);
+        }
+      }
       if (snap.indicators?.ema20Series?.length > 0) {
         setWorkerEma20Series(snap.indicators.ema20Series);
       }
@@ -406,9 +419,12 @@ export const InfinityVisionWorkspace: React.FC<InfinityVisionWorkspaceProps> = (
       setIsInterrupted(status === 'OFFLINE' || status === 'RECONNECTING');
     });
 
-    // 2. Authoritative LiveMarketFeedManager subscription for instant SSOT Terminal parity
+    // 2. Authoritative LiveMarketFeedManager fallback subscription (never overrides fresh server ECN worker ticks)
     const unsubscribe = LiveMarketFeedManager.subscribe((event) => {
       if (event.pair === selectedPair) {
+        if (Date.now() - lastServerStreamTickRef.current < 4000) {
+          return;
+        }
         setLiveCandles(event.candles);
         setLivePrice(event.livePrice);
         const ba = LiveMarketFeedManager.getCanonicalBidAsk(selectedPair);
@@ -789,24 +805,13 @@ export const InfinityVisionWorkspace: React.FC<InfinityVisionWorkspaceProps> = (
           maxHeight={drawerMaxHeight}
         />
 
-        {/* 📈 Central High-Frequency TradingView Lightweight Charts Streaming Container (Native ISeriesPrimitive) */}
+        {/* 📈 Central High-Frequency Lightweight Charts Streaming Container (Native ISeriesPrimitive & IPriceLine) */}
         <div className="flex-1 p-2 sm:p-3 relative flex flex-col min-w-0 min-h-0 bg-slate-100 dark:bg-terminal-950/60 overflow-visible">
           <InfinityVisionChart
             candles={liveCandles}
             pair={selectedPair}
             timeframe={selectedTf}
             theme={theme}
-            livePrice={livePrice}
-            volumeProfile={
-              strategySummary.aPlusIndex?.volumeProfile
-                ? {
-                    poc: strategySummary.aPlusIndex.volumeProfile.poc,
-                    vah: strategySummary.aPlusIndex.volumeProfile.vah,
-                    val: strategySummary.aPlusIndex.volumeProfile.val,
-                    anchoredVwap: strategySummary.aPlusIndex.volumeProfile.anchoredVwap,
-                  }
-                : undefined
-            }
             showIndicatorsOverlay={chartViewMode === 'Advanced' || chartViewMode === 'Standard' || isIndicatorsOpen}
             showQuantumSimulation={isQuantumVisionOpen}
             showMarketDna={isMarketDnaOpen}
@@ -817,6 +822,8 @@ export const InfinityVisionWorkspace: React.FC<InfinityVisionWorkspaceProps> = (
             horizonCandles={horizonCandles}
             latencyMs={liveLatencyMs}
             isInterrupted={isInterrupted}
+            liveBid={liveBid}
+            liveAsk={liveAsk}
             indicatorSettings={indicatorSettings}
             workerEma20Series={workerEma20Series}
             workerEma50Series={workerEma50Series}

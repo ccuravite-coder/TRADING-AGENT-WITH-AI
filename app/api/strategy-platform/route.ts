@@ -17,11 +17,13 @@ export async function GET(req: NextRequest) {
     const { searchParams } = new URL(req.url);
     const symbol = searchParams.get('symbol') || undefined;
     const family = (searchParams.get('family') || undefined) as StrategyFrameworkFamily | undefined;
+    const methodology = searchParams.get('methodology') || undefined;
     const includePruned = searchParams.get('includePruned') !== 'false';
 
     const snapshot = await strategyPlatformService.getDashboardSnapshot({
       symbol,
       frameworkFamily: family,
+      methodology,
       includePruned,
     });
 

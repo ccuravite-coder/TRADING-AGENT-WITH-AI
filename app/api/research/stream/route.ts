@@ -45,21 +45,6 @@ export async function GET(req: NextRequest) {
         }
       };
 
-      const syncCandlesTail = (arr: any[], px: number) => {
-        if (!Array.isArray(arr) || arr.length === 0 || !Number.isFinite(px) || px <= 0) return arr || [];
-        const copy = [...arr];
-        const tail = copy[copy.length - 1];
-        copy[copy.length - 1] = {
-          ...tail,
-          close: px,
-          high: Math.max(tail.high, px),
-          low: Math.min(tail.low, px),
-        };
-        return copy;
-      };
-
-      const initialLivePrice = wsTick && wsTick.provider !== 'SSOT_ANCHOR' ? wsTick.mid : latestTelemetry.livePrice;
-
       // 1. Immediate verified SNAPSHOT frame anchored to Institutional WS SSOT Bid/Ask/Mid
       sendFrame({
         seq: seq++,
@@ -67,21 +52,21 @@ export async function GET(req: NextRequest) {
         symbol: latestTelemetry.symbol,
         tvSymbol: latestTelemetry.tvSymbol,
         timeframe: latestTelemetry.timeframe,
-        livePrice: initialLivePrice,
+        livePrice: wsTick && wsTick.provider !== 'SSOT_ANCHOR' ? wsTick.mid : latestTelemetry.livePrice,
         bid: wsTick?.bid ?? latestTelemetry.livePrice,
         ask: wsTick?.ask ?? latestTelemetry.livePrice,
         mid: wsTick?.mid ?? latestTelemetry.livePrice,
         spreadPips: wsTick?.spreadPips ?? 0,
         latencyMs: wsTick?.latencyMs ?? 8,
         open: latestTelemetry.open,
-        high: Math.max(latestTelemetry.high, initialLivePrice),
-        low: Math.min(latestTelemetry.low, initialLivePrice),
-        close: initialLivePrice,
+        high: latestTelemetry.high,
+        low: latestTelemetry.low,
+        close: wsTick && wsTick.provider !== 'SSOT_ANCHOR' ? wsTick.mid : latestTelemetry.close,
         prevClose: latestTelemetry.prevClose,
         volume: latestTelemetry.volume,
         changePercent: latestTelemetry.changePercent,
         currency: latestTelemetry.currency,
-        candles: syncCandlesTail(latestTelemetry.recentCandles || [], initialLivePrice),
+        candles: latestTelemetry.recentCandles || [],
         indicatorReadings: latestTelemetry.indicatorReadings,
         priceScale: latestTelemetry.priceScale,
         source: wsTick?.provider ?? latestTelemetry.source,
@@ -128,7 +113,7 @@ export async function GET(req: NextRequest) {
             volume: latestTelemetry.volume,
             changePercent: latestTelemetry.changePercent,
             currency: latestTelemetry.currency,
-            candles: syncCandlesTail(latestTelemetry.recentCandles || [], midPx),
+            candles: latestTelemetry.recentCandles || [],
             indicatorReadings: latestTelemetry.indicatorReadings,
             priceScale: latestTelemetry.priceScale,
             source: liveWs?.provider ?? latestTelemetry.source,

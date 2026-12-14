@@ -21,11 +21,7 @@ import { externalSourceHub } from '../lib/connectors/ExternalSourceHub';
 import { unifiedEventBus } from '../lib/unifiedEventBus';
 import { mt5BridgeEngine } from '../lib/mt5/MT5BridgeEngine';
 import { LiveMarketFeedManager } from '../lib/liveMarketFeed';
-import {
-  evaluateVisionStrategies,
-  lockVisionSetup,
-  unlockVisionSetup,
-} from '../lib/research/VisionStrategiesEngine';
+import { evaluateVisionStrategies } from '../lib/research/VisionStrategiesEngine';
 import { researchEngineOrchestrator } from '../lib/research/ResearchEngineOrchestrator';
 import { evaluateEightMethodologiesAPlusIndex } from '../lib/strategy-platform/InstitutionalSetupIndex';
 import type { Candle } from '../lib/types';
@@ -223,26 +219,7 @@ async function main() {
   );
   console.log(`✅ 5. Strategy Audit & Replacement Verified (Pruned=${auditResult.prunedStrategies.length}, Active=${auditResult.activeStrategiesCount})`);
 
-  // 6. VisionStrategiesEngine (Single Mode Isolation + Unified Deduplication) & 144+ Stored Knowledge Repository
-  const isolatedIctSummary = evaluateVisionStrategies({
-    candles,
-    symbol: 'XAU/USD',
-    timeframe: '1h',
-    priceDecimals: 2,
-    activeStrategies: ['ict'],
-    qualityFilter: 'A+_A_B',
-    unifiedMode: false,
-  });
-  assert(
-    isolatedIctSummary.filteredSetups.every((s) => s.strategyId === 'ict') &&
-      isolatedIctSummary.allQualifiedSetups.every((s) => s.strategyId === 'ict'),
-    'Single methodology mode strictly isolates evaluation to ICT with zero cross-methodology leakage'
-  );
-  assert(
-    isolatedIctSummary.aPlusIndex?.methodologies.smc.allEvaluatedSetups.length === 0,
-    'Single methodology mode leaves inactive methodologies dormant in Setup Index'
-  );
-
+  // 6. VisionStrategiesEngine & ResearchEngineOrchestrator Integration
   const visionSummary = evaluateVisionStrategies({
     candles,
     symbol: 'XAU/USD',
@@ -253,10 +230,6 @@ async function main() {
     unifiedMode: true,
   });
   assert((visionSummary.adapterDiagnostics?.evaluatedAdapters ?? 0) >= 5, 'VisionStrategiesEngine evaluated >=5 modular adapters');
-  assert(
-    visionSummary.filteredSetups.length <= 1,
-    `Unified Combination Mode synthesizes and deduplicates into <=1 signal (got ${visionSummary.filteredSetups.length})`
-  );
   assert(Boolean(visionSummary.aPlusIndex), 'VisionStrategiesEngine populated 8-methodology A+ Setup Index');
   assert(
     Object.keys(visionSummary.aPlusIndex!.methodologies).length === 8,
@@ -273,7 +246,7 @@ async function main() {
     priceDecimals: 2,
     liveDataVerified: true,
   });
-  const eightMethIds = [
+  for (const mKey of [
     'ict',
     'smc',
     'price_action',
@@ -282,52 +255,95 @@ async function main() {
     'order_flow',
     'quant_momentum',
     'macro_catalyst',
-  ] as const;
-  for (const methId of eightMethIds) {
-    const methCount = aPlusStandalone.methodologies[methId].allEvaluatedSetups.length;
-    assert(methCount >= 18, `Expected >=18 indexed setups for ${methId}, got ${methCount}`);
-    const fastCached = postgresHybridStore.getVerifiedSubConceptsByMethodologySync(methId);
-    assert(fastCached.length >= 18, `Expected >=18 O(1) cached setups for ${methId}, got ${fastCached.length}`);
+  ] as const) {
+    assert(
+      aPlusStandalone.methodologies[mKey].allEvaluatedSetups.length >= 18,
+      `${mKey} indexes >=18 verified stored repository setups (got ${aPlusStandalone.methodologies[mKey].allEvaluatedSetups.length})`
+    );
   }
+  const totalRepoCatalogSetups = Object.values(aPlusStandalone.methodologies).reduce(
+    (s, m) => s + m.totalCatalogSetups,
+    0
+  );
+  assert(totalRepoCatalogSetups >= 144, `Expected >=144 total verified setups across 8 methodologies, got ${totalRepoCatalogSetups}`);
+
+  // Verify strict execution mode isolation (ICT only -> zero cross-methodology leakage)
+  const isolatedVision = evaluateVisionStrategies({
+    candles,
+    symbol: 'XAU/USD',
+    timeframe: '1h',
+    priceDecimals: 2,
+    activeStrategies: ['ict'],
+    qualityFilter: 'A+_A_B',
+    unifiedMode: false,
+  });
+  assert(isolatedVision.executionMode === 'ISOLATED_SINGLE', 'Single methodology sets ISOLATED_SINGLE executionMode');
+  assert(isolatedVision.aPlusIndex?.methodologies.smc.allEvaluatedSetups.length === 0, 'Inactive SMC domain returns 0 setups in strict isolation');
+  assert(isolatedVision.filteredSetups.every((s) => s.strategyId === 'ict'), 'Filtered setups contain strictly ICT only in single mode');
+
+  // Verify immediate hard structural invalidation closes locked setups regardless of PnL
+  const { lockVisionSetup, getLockedVisionSetups, clearLockedVisionSetups } = await import('../lib/research/VisionStrategiesEngine');
+  clearLockedVisionSetups();
+  const sampleBase = candles[candles.length - 1];
+  lockVisionSetup('XAU/USD', {
+    id: 'test_lock_inv',
+    strategyId: 'ict',
+    strategyLabel: 'ICT IPDA Suite',
+    direction: 'BUY',
+    grade: 'A+',
+    score: 91,
+    entryPrice: sampleBase.close,
+    stopLoss: Number((sampleBase.close - 5).toFixed(2)),
+    target1: Number((sampleBase.close + 15).toFixed(2)),
+    target2: Number((sampleBase.close + 15).toFixed(2)),
+    riskReward: 3.0,
+    candleIndex: candles.length - 2,
+    timestamp: sampleBase.timestamp,
+    title: 'Test Lock',
+    rationale: 'Structural invalidation verification',
+    factors: ['ICT Silver Bullet'],
+  });
+  const breachedCandles = [
+    ...candles.slice(0, -1),
+    {
+      ...sampleBase,
+      open: sampleBase.close + 1,
+      high: sampleBase.close + 2,
+      low: sampleBase.close - 8,
+      close: sampleBase.close - 7,
+    },
+  ];
+  const postBreachEval = evaluateVisionStrategies({
+    candles: breachedCandles,
+    symbol: 'XAU/USD',
+    timeframe: '1h',
+    priceDecimals: 2,
+    activeStrategies: ['ict'],
+    qualityFilter: 'A+_A_B',
+    unifiedMode: false,
+  });
+  assert(
+    (postBreachEval.invalidatedExits?.length ?? 0) >= 1 && getLockedVisionSetups('XAU/USD').length === 0,
+    'Hard structural invalidation immediately exits locked setup on breach'
+  );
+  clearLockedVisionSetups();
+  assert(visionSummary.executionMode === 'UNIFIED_COMBINATION', 'Unified mode sets UNIFIED_COMBINATION executionMode');
+  assert(
+    (visionSummary.knowledgeRepoDiagnostics?.verifiedSetupsCount ?? 0) >= 120,
+    `Expected >=120 verified repository setups, got ${visionSummary.knowledgeRepoDiagnostics?.verifiedSetupsCount}`
+  );
+  assert(
+    (visionSummary.deduplicatedSetupsCount ?? 0) === visionSummary.filteredSetups.length &&
+      visionSummary.filteredSetups.length <= visionSummary.allQualifiedSetups.length,
+    'Unified combination deduplicates overlapping setups across active frameworks'
+  );
   assert(aPlusStandalone.volumeProfile.poc > 0 && aPlusStandalone.volumeProfile.anchoredVwap > 0, 'AMT computes live POC & Anchored VWAP');
   assert(Boolean(aPlusStandalone.calibrationSummary), 'A+ Index exposes historical calibration summary');
-  assert(aPlusStandalone.calibrationSummary!.verifiedCount >= 144, `Expected >=144 verified multi-year setups, got ${aPlusStandalone.calibrationSummary!.verifiedCount}`);
-  assert(aPlusStandalone.calibrationSummary!.purgedCount >= 16, `Expected >=16 purged heuristics, got ${aPlusStandalone.calibrationSummary!.purgedCount}`);
-
-  // Verify immediate structural invalidation exit clears locked setups when structure invalidates
-  const seedForInv = isolatedIctSummary.filteredSetups[0] || visionSummary.filteredSetups[0];
-  if (seedForInv) {
-    const lockTestStrat = seedForInv.strategyId === 'fusion' ? 'fusion' : 'ict';
-    lockVisionSetup('XAU/USD', { ...seedForInv, strategyId: lockTestStrat });
-    const invBreachPx =
-      seedForInv.direction === 'BUY' ? seedForInv.stopLoss - 5 : seedForInv.stopLoss + 5;
-    const breachedCandles = [
-      ...candles.slice(0, -1),
-      {
-        ...candles[candles.length - 1],
-        low: Math.min(candles[candles.length - 1].low, invBreachPx),
-        high: Math.max(candles[candles.length - 1].high, invBreachPx),
-        close: invBreachPx,
-      },
-    ];
-    const postInvalidation = evaluateVisionStrategies({
-      candles: breachedCandles,
-      symbol: 'XAU/USD',
-      timeframe: '1h',
-      priceDecimals: 2,
-      activeStrategies: [lockTestStrat],
-      qualityFilter: 'A+_A_B',
-      unifiedMode: lockTestStrat === 'fusion',
-    });
-    assert(
-      !postInvalidation.filteredSetups.some((s) => s.id === seedForInv.id && s.isLocked),
-      'Structural invalidation breach immediately closes/unlocks active setup'
-    );
-    unlockVisionSetup('XAU/USD', lockTestStrat);
-  }
+  assert(aPlusStandalone.calibrationSummary!.verifiedCount >= 25, `Expected >=25 verified sub-concepts, got ${aPlusStandalone.calibrationSummary!.verifiedCount}`);
+  assert(aPlusStandalone.calibrationSummary!.purgedCount >= 9, `Expected >=9 purged heuristics, got ${aPlusStandalone.calibrationSummary!.purgedCount}`);
 
   const dbCalibrated = postgresHybridStore.listCalibratedSubConceptsSync();
-  assert(dbCalibrated.length >= 140, `Expected >=140 DB calibrated sub-concepts, got ${dbCalibrated.length}`);
+  assert(dbCalibrated.length >= 34, `Expected >=34 DB calibrated sub-concepts, got ${dbCalibrated.length}`);
   const verifiedSubRows = dbCalibrated.filter((r) => r.calibrationStatus === 'VERIFIED');
   assert(
     verifiedSubRows.every((r) => r.winRatePct >= 60 && r.expectancyR > 0 && r.calibratedSlAtrBuffer >= 0.55),

@@ -652,12 +652,20 @@ export const VisionToolsDropdown: React.FC<VisionToolsDropdownProps> = ({
                 </div>
               )}
 
-              {/* Footer Helper Note matching Image 2 */}
-              <p className="text-[11px] leading-snug text-slate-400 pt-1">
-                {unifiedMode
-                  ? 'Unified mode enabled: multiple strategy frameworks evaluate together onto the live chart.'
-                  : 'The strategy panels open one at a time: turning one on switches from the other.'}
-              </p>
+              {/* Footer Helper Note + Knowledge Repository Telemetry */}
+              <div className="pt-1 space-y-1">
+                {summary.knowledgeRepoDiagnostics && (
+                  <div className="flex items-center justify-between text-[10px] px-2 py-1 rounded bg-emerald-500/10 border border-emerald-500/25 text-emerald-500 font-bold">
+                    <span>KB: {summary.knowledgeRepoDiagnostics.verifiedSetupsCount}/{summary.knowledgeRepoDiagnostics.totalCatalogEvaluated} Verified Setups ({summary.knowledgeRepoDiagnostics.yearsBacktested}Y)</span>
+                    <span>{summary.executionMode === 'ISOLATED_SINGLE' ? 'STRICT ISOLATED' : 'UNIFIED FUSION'}</span>
+                  </div>
+                )}
+                <p className="text-[11px] leading-snug text-slate-400">
+                  {unifiedMode
+                    ? 'Unified combination mode enabled: synthesizes overlapping confluences across all 8 stored methodologies into a single deduplicated signal.'
+                    : 'Strict isolation mode: evaluates strictly the selected methodology against its 18 stored institutional setups with zero cross-domain noise.'}
+                </p>
+              </div>
             </div>
           )}
         </div>

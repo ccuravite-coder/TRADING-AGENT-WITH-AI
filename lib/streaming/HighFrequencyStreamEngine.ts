@@ -305,12 +305,12 @@ export class HighFrequencyStreamClient {
         : 9;
     this.latencyMs = measuredLatency;
 
-    // Atomic ring-buffer merge with mandatory 1:1 tail-close parity against raw.livePrice
+    // Atomic ring-buffer merge of candle bars
     let mergedCandles: ChartOHLCVBar[] = Array.isArray(raw.candles) && raw.candles.length > 0
       ? raw.candles
       : this.latestPacket?.candles || [];
 
-    if (mergedCandles.length > 0) {
+    if (mergedCandles.length > 0 && (!raw.candles || raw.candles.length === 0)) {
       const copy = [...mergedCandles];
       const last = copy[copy.length - 1];
       copy[copy.length - 1] = {

@@ -12,10 +12,14 @@ import type {
 } from '../strategy-platform/types';
 import {
   CALIBRATION_GATES,
-  REPOSITORY_VERSION,
   historicalCalibrationEngine,
 } from '../strategy-platform/HistoricalCalibrationEngine';
 import { buildInstitutionalRuleTreeCatalog } from '../strategy-platform/RuleTreeCatalog';
+import {
+  institutionalKnowledgeRepository,
+  type FrozenKnowledgeSetup,
+  type RepositoryDiagnostics,
+} from '../strategy-platform/InstitutionalKnowledgeRepository';
 import { HYBRID_STRATEGY_SCHEMA_SQL } from './schemaSql';
 
 declare global {
@@ -49,6 +53,9 @@ export interface HybridStoreDiagnostics {
   calibratedSubConceptsCount: number;
   verifiedSubConceptsCount: number;
   purgedSubConceptsCount: number;
+  knowledgeRepoVersion: string;
+  knowledgeRepoTotalSetups: number;
+  knowledgeRepoVerifiedSetups: number;
   lastError?: string;
 }
 
@@ -59,6 +66,7 @@ interface PersistedFallbackSnapshot {
   connectors: ExternalConnectorConfig[];
   externalMetrics: NormalizedExternalMetric[];
   calibratedSubConcepts?: SubConceptCalibrationRecord[];
+  knowledgeRepository?: FrozenKnowledgeSetup[];
 }
 
 function getFallbackPaths(): { dir: string; file: string } | null {
@@ -93,8 +101,7 @@ export class PostgresHybridStore {
   private connectors = new Map<string, ExternalConnectorConfig>();
   private externalMetrics: NormalizedExternalMetric[] = [];
   private calibratedSubConcepts = new Map<string, SubConceptCalibrationRecord>();
-  private verifiedSubConceptFastMap = new Map<string, SubConceptCalibrationRecord>();
-  private verifiedByMethodologyMap = new Map<string, SubConceptCalibrationRecord[]>();
+  private knowledgeRepository = new Map<string, FrozenKnowledgeSetup>();
 
   private pgPool: PgPool | null = null;
   private pgInitialized = false;
@@ -165,6 +172,11 @@ export class PostgresHybridStore {
             this.calibratedSubConcepts.set(sub.subConceptId, sub);
           }
         }
+        if (Array.isArray(parsed.knowledgeRepository) && parsed.knowledgeRepository.length > 0) {
+          for (const k of parsed.knowledgeRepository) {
+            this.knowledgeRepository.set(k.setupId, Object.freeze(k));
+          }
+        }
       }
     } catch {
       // Ignore read issues on serverless/ephemeral storage
@@ -176,28 +188,17 @@ export class PostgresHybridStore {
       }
     }
 
-    const { records } = historicalCalibrationEngine.runDeterministicCalibrationSuite();
-    for (const rec of records) {
-      if (!this.calibratedSubConcepts.has(rec.subConceptId)) {
+    if (this.calibratedSubConcepts.size === 0) {
+      const { records } = historicalCalibrationEngine.runDeterministicCalibrationSuite();
+      for (const rec of records) {
         this.calibratedSubConcepts.set(rec.subConceptId, rec);
       }
     }
-    this.rebuildKnowledgeIndex();
-  }
 
-  private rebuildKnowledgeIndex(): void {
-    this.verifiedSubConceptFastMap.clear();
-    this.verifiedByMethodologyMap.clear();
-    for (const rec of this.calibratedSubConcepts.values()) {
-      if (rec.calibrationStatus !== 'VERIFIED') continue;
-      this.verifiedSubConceptFastMap.set(rec.subConceptId, rec);
-      const bucket = this.verifiedByMethodologyMap.get(rec.methodologyId) ?? [];
-      bucket.push(rec);
-      this.verifiedByMethodologyMap.set(rec.methodologyId, bucket);
-    }
-    for (const [key, list] of this.verifiedByMethodologyMap.entries()) {
-      list.sort((a, b) => b.expectancyR - a.expectancyR);
-      this.verifiedByMethodologyMap.set(key, list);
+    if (this.knowledgeRepository.size === 0) {
+      for (const setup of institutionalKnowledgeRepository.listAllIncludingPurged()) {
+        this.knowledgeRepository.set(setup.setupId, setup);
+      }
     }
   }
 
@@ -217,6 +218,7 @@ export class PostgresHybridStore {
         connectors: Array.from(this.connectors.values()),
         externalMetrics: this.externalMetrics.slice(0, 400),
         calibratedSubConcepts: Array.from(this.calibratedSubConcepts.values()),
+        knowledgeRepository: Array.from(this.knowledgeRepository.values()),
       };
       fsMod.writeFileSync(paths.file, JSON.stringify(snapshot, null, 2), 'utf8');
     } catch {
@@ -288,6 +290,9 @@ export class PostgresHybridStore {
         }
         for (const sub of this.calibratedSubConcepts.values()) {
           await this.seedSubConceptIfMissingInPostgres(sub);
+        }
+        for (const kSetup of this.knowledgeRepository.values()) {
+          await this.seedKnowledgeSetupIfMissingInPostgres(kSetup);
         }
         await this.syncFromPostgres();
       } catch (err: any) {
@@ -512,9 +517,84 @@ export class PostgresHybridStore {
     );
   }
 
+  private async seedKnowledgeSetupIfMissingInPostgres(setup: FrozenKnowledgeSetup): Promise<void> {
+    if (!this.pgPool) return;
+    await this.pgPool.query(
+      `INSERT INTO institutional_knowledge_repository (
+        setup_id, version, methodology_id, archetype_name, category_tag, status,
+        session_filter, liquidity_condition, structural_prerequisites, parameters_jsonb,
+        invalidation_rule, benchmarks_jsonb, compiled_at
+      ) VALUES (
+        $1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10::jsonb,$11::jsonb,$12::jsonb,$13::timestamptz
+      )
+      ON CONFLICT (setup_id) DO NOTHING`,
+      [
+        setup.setupId,
+        setup.version,
+        setup.methodologyId,
+        setup.archetypeName,
+        setup.categoryTag,
+        setup.status,
+        setup.sessionFilter,
+        setup.liquidityCondition,
+        JSON.stringify(setup.structuralPrerequisites),
+        JSON.stringify({
+          detectorKind: setup.detectorKind,
+          params: setup.params,
+          purgeReason: setup.purgeReason,
+        }),
+        JSON.stringify(setup.invalidationRule),
+        JSON.stringify(setup.benchmarks),
+        setup.compiledAt,
+      ]
+    );
+  }
+
+  private async upsertKnowledgeSetupToPostgres(setup: FrozenKnowledgeSetup): Promise<void> {
+    if (!this.pgPool) return;
+    await this.pgPool.query(
+      `INSERT INTO institutional_knowledge_repository (
+        setup_id, version, methodology_id, archetype_name, category_tag, status,
+        session_filter, liquidity_condition, structural_prerequisites, parameters_jsonb,
+        invalidation_rule, benchmarks_jsonb, compiled_at
+      ) VALUES (
+        $1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10::jsonb,$11::jsonb,$12::jsonb,$13::timestamptz
+      )
+      ON CONFLICT (setup_id) DO UPDATE SET
+        version = EXCLUDED.version,
+        status = EXCLUDED.status,
+        session_filter = EXCLUDED.session_filter,
+        liquidity_condition = EXCLUDED.liquidity_condition,
+        structural_prerequisites = EXCLUDED.structural_prerequisites,
+        parameters_jsonb = EXCLUDED.parameters_jsonb,
+        invalidation_rule = EXCLUDED.invalidation_rule,
+        benchmarks_jsonb = EXCLUDED.benchmarks_jsonb,
+        compiled_at = NOW()`,
+      [
+        setup.setupId,
+        setup.version,
+        setup.methodologyId,
+        setup.archetypeName,
+        setup.categoryTag,
+        setup.status,
+        setup.sessionFilter,
+        setup.liquidityCondition,
+        JSON.stringify(setup.structuralPrerequisites),
+        JSON.stringify({
+          detectorKind: setup.detectorKind,
+          params: setup.params,
+          purgeReason: setup.purgeReason,
+        }),
+        JSON.stringify(setup.invalidationRule),
+        JSON.stringify(setup.benchmarks),
+        setup.compiledAt,
+      ]
+    );
+  }
+
   private async syncFromPostgres(): Promise<void> {
     if (!this.pgPool) return;
-    const [stratRes, auditRes, reportRes, connRes, metricRes, subRes] = await Promise.all([
+    const [stratRes, auditRes, reportRes, connRes, metricRes, subRes, knowledgeRes] = await Promise.all([
       this.pgPool.query('SELECT * FROM strategy_methodologies ORDER BY profit_factor DESC'),
       this.pgPool.query('SELECT * FROM strategy_audit_ledger ORDER BY audited_at DESC LIMIT 300'),
       this.pgPool.query('SELECT * FROM immutable_execution_reports ORDER BY created_at DESC LIMIT 200'),
@@ -527,6 +607,7 @@ export class PostgresHybridStore {
          LIMIT 300`
       ),
       this.pgPool.query('SELECT * FROM calibrated_sub_concepts ORDER BY expectancy_r DESC'),
+      this.pgPool.query('SELECT * FROM institutional_knowledge_repository ORDER BY methodology_id ASC, setup_id ASC'),
     ]);
 
     for (const row of stratRes.rows) {
@@ -690,7 +771,35 @@ export class PostgresHybridStore {
         calibratedAt: new Date(row.calibrated_at).toISOString(),
       });
     }
-    this.rebuildKnowledgeIndex();
+
+    for (const row of knowledgeRes.rows) {
+      const pJson = row.parameters_jsonb || {};
+      const existingMem = institutionalKnowledgeRepository.getSetupById(row.setup_id);
+      const frozenSetup: FrozenKnowledgeSetup = Object.freeze({
+        setupId: row.setup_id,
+        version: row.version,
+        methodologyId: row.methodology_id,
+        archetypeName: row.archetype_name,
+        categoryTag: row.category_tag,
+        detectorKind: pJson.detectorKind || existingMem?.detectorKind || 'BOS_SHIFT',
+        sessionFilter: row.session_filter,
+        liquidityCondition: row.liquidity_condition,
+        structuralPrerequisites: Array.isArray(row.structural_prerequisites) ? row.structural_prerequisites : [],
+        params: pJson.params || existingMem?.params || {
+          minBodyAtr: 0.45,
+          minVolMult: 1.15,
+          slAtrBuffer: 1.25,
+          targetRr: 2.8,
+          maxEmaExtensionAtr: 2.2,
+        },
+        invalidationRule: row.invalidation_rule,
+        status: row.status,
+        purgeReason: pJson.purgeReason ?? undefined,
+        benchmarks: row.benchmarks_jsonb,
+        compiledAt: new Date(row.compiled_at).toISOString(),
+      });
+      this.knowledgeRepository.set(row.setup_id, frozenSetup);
+    }
   }
 
   // -------------------------------------------------------------------------
@@ -1084,7 +1193,6 @@ export class PostgresHybridStore {
         this.trackPgWrite(this.upsertSubConceptToPostgres(rec));
       }
     }
-    this.rebuildKnowledgeIndex();
     this.persistLocalFallbackBestEffort();
   }
 
@@ -1104,22 +1212,8 @@ export class PostgresHybridStore {
   }
 
   public getVerifiedSubConceptMapSync(): Map<string, SubConceptCalibrationRecord> {
-    this.hydrateLocalFallbackSync();
-    return this.verifiedSubConceptFastMap;
-  }
-
-  public getVerifiedSubConceptsByMethodologySync(methodologyId: string): SubConceptCalibrationRecord[] {
-    this.hydrateLocalFallbackSync();
-    return this.verifiedByMethodologyMap.get(methodologyId) ?? [];
-  }
-
-  public getAllVerifiedKnowledgeRepositorySync(): Record<string, SubConceptCalibrationRecord[]> {
-    this.hydrateLocalFallbackSync();
-    const out: Record<string, SubConceptCalibrationRecord[]> = {};
-    for (const [k, v] of this.verifiedByMethodologyMap.entries()) {
-      out[k] = v;
-    }
-    return out;
+    const verified = this.listCalibratedSubConceptsSync({ status: 'VERIFIED' });
+    return new Map(verified.map((r) => [r.subConceptId, r]));
   }
 
   public getCalibrationAuditSummarySync(): CalibrationAuditSummary {
@@ -1127,7 +1221,6 @@ export class PostgresHybridStore {
     const verified = all.filter((r) => r.calibrationStatus === 'VERIFIED');
     const purged = all.filter((r) => r.calibrationStatus === 'PURGED');
     return {
-      repositoryVersion: REPOSITORY_VERSION,
       totalBenchmarked: all.length,
       verifiedCount: verified.length,
       purgedCount: purged.length,
@@ -1160,6 +1253,36 @@ export class PostgresHybridStore {
     };
   }
 
+  public upsertKnowledgeSetupsSync(setups: FrozenKnowledgeSetup[]): void {
+    this.hydrateLocalFallbackSync();
+    for (const setup of setups) {
+      this.knowledgeRepository.set(setup.setupId, Object.freeze(setup));
+      if (this.pgPool) {
+        this.trackPgWrite(this.upsertKnowledgeSetupToPostgres(setup));
+      }
+    }
+    this.persistLocalFallbackBestEffort();
+  }
+
+  public listKnowledgeSetupsSync(filters?: {
+    methodologyId?: string;
+    status?: 'VERIFIED' | 'PURGED';
+  }): FrozenKnowledgeSetup[] {
+    this.hydrateLocalFallbackSync();
+    let list = Array.from(this.knowledgeRepository.values());
+    if (filters?.methodologyId) {
+      list = list.filter((s) => s.methodologyId === filters.methodologyId);
+    }
+    if (filters?.status) {
+      list = list.filter((s) => s.status === filters.status);
+    }
+    return list;
+  }
+
+  public getKnowledgeRepoDiagnosticsSync(): RepositoryDiagnostics {
+    return institutionalKnowledgeRepository.getDiagnostics();
+  }
+
   public getDiagnosticsSync(): HybridStoreDiagnostics {
     this.hydrateLocalFallbackSync();
     const all = Array.from(this.strategies.values());
@@ -1168,6 +1291,7 @@ export class PostgresHybridStore {
     const subConcepts = Array.from(this.calibratedSubConcepts.values());
     const verifiedSubs = subConcepts.filter((s) => s.calibrationStatus === 'VERIFIED');
     const purgedSubs = subConcepts.filter((s) => s.calibrationStatus === 'PURGED');
+    const repoDiag = institutionalKnowledgeRepository.getDiagnostics();
     return {
       storageBackend: this.pgInitialized && this.pgPool ? 'POSTGRES_JSONB' : 'HYBRID_JSONB_FALLBACK',
       postgresConnected: Boolean(this.pgInitialized && this.pgPool),
@@ -1182,6 +1306,9 @@ export class PostgresHybridStore {
       calibratedSubConceptsCount: subConcepts.length,
       verifiedSubConceptsCount: verifiedSubs.length,
       purgedSubConceptsCount: purgedSubs.length,
+      knowledgeRepoVersion: repoDiag.version,
+      knowledgeRepoTotalSetups: this.knowledgeRepository.size || repoDiag.totalCatalogEvaluated,
+      knowledgeRepoVerifiedSetups: repoDiag.verifiedSetupsCount,
       lastError: this.lastPgError,
     };
   }

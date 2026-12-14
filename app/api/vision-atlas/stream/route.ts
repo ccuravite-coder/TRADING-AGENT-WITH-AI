@@ -43,38 +43,21 @@ export async function GET(req: NextRequest) {
       // 1. Immediate live Institutional WebSocket + OHLCV snapshot
       try {
         institutionalWsFeedRouter.ensureStarted();
-        await institutionalWsFeedRouter.reconcileMultiAssetQuotes([symbol]).catch(() => {});
-        const { candles, livePrice } = await RealMarketDataService.fetchRealLiveCandles(symbol, timeframe, 60);
         const wsSnap = institutionalWsFeedRouter.getLiveTickSnapshot(symbol);
-        const liveMid = wsSnap.provider !== 'SSOT_ANCHOR' && wsSnap.mid > 0 ? wsSnap.mid : livePrice;
-        const syncedInitialCandles =
-          candles.length > 0 && liveMid > 0
-            ? [
-                ...candles.slice(0, -1),
-                {
-                  ...candles[candles.length - 1],
-                  close: liveMid,
-                  high: Math.max(candles[candles.length - 1].high, liveMid),
-                  low: Math.min(candles[candles.length - 1].low, liveMid),
-                },
-              ]
-            : candles;
+        const { candles } = await RealMarketDataService.fetchRealLiveCandles(symbol, timeframe, 60);
         if (!closed) {
-          LiveMarketFeedManager.setCanonicalFeed(symbol, timeframe, syncedInitialCandles);
-          const initialPayload = visionAtlasEngine.generateAnalysisPayload(symbol, timeframe, syncedInitialCandles);
+          LiveMarketFeedManager.setCanonicalFeed(symbol, timeframe, candles);
+          const initialPayload = visionAtlasEngine.generateAnalysisPayload(symbol, timeframe, candles);
           controller.enqueue(
             encoder.encode(`data: ${JSON.stringify({
               type: 'SNAPSHOT',
               isFrozen: frozen,
-              bid: wsSnap.bid || liveMid,
-              ask: wsSnap.ask || liveMid,
-              mid: liveMid,
-              livePrice: liveMid,
+              bid: wsSnap.bid,
+              ask: wsSnap.ask,
+              mid: wsSnap.mid,
               spreadPips: wsSnap.spreadPips,
               latencyMs: wsSnap.latencyMs,
-              telemetry: initialPayload.telemetry,
-              candles: syncedInitialCandles,
-              payload: { ...initialPayload, candles: syncedInitialCandles },
+              payload: initialPayload,
               timestamp: Date.now(),
             })}\n\n`)
           );
@@ -97,22 +80,20 @@ export async function GET(req: NextRequest) {
         loopTimer = setTimeout(async () => {
           if (closed || MarketSessionManager.isMarketFrozen(symbol)) return;
           try {
-            const liveFetch = await RealMarketDataService.fetchRealLiveCandles(symbol, timeframe, 60);
             const wsSnap = institutionalWsFeedRouter.getLiveTickSnapshot(symbol);
-            const candles = liveFetch.candles;
+            const cachedCandles = RealMarketDataService.getCachedRealCandles(symbol, timeframe);
+            const candles = cachedCandles && cachedCandles.length >= 15
+              ? cachedCandles
+              : (await RealMarketDataService.fetchRealLiveCandles(symbol, timeframe, 60)).candles;
             if (closed) return;
-            const liveMid =
-              wsSnap && wsSnap.provider !== 'SSOT_ANCHOR' && wsSnap.mid > 0
-                ? wsSnap.mid
-                : liveFetch.livePrice;
-            const syncedCandles = candles.length > 0 && liveMid > 0
+            const syncedCandles = candles.length > 0 && wsSnap && wsSnap.provider !== 'SSOT_ANCHOR' && wsSnap.mid > 0
               ? [
                   ...candles.slice(0, -1),
                   {
                     ...candles[candles.length - 1],
-                    close: liveMid,
-                    high: Math.max(candles[candles.length - 1].high, liveMid),
-                    low: Math.min(candles[candles.length - 1].low, liveMid),
+                    close: wsSnap.mid,
+                    high: Math.max(candles[candles.length - 1].high, wsSnap.mid),
+                    low: Math.min(candles[candles.length - 1].low, wsSnap.mid),
                   },
                 ]
               : candles;

@@ -36,6 +36,7 @@ export interface InstitutionalTickSnapshot {
   latencyMs: number;
   provider:
     | 'BINANCE_SPOT_WSS'
+    | 'SWISSQUOTE_ECN_SPOT'
     | 'MT5_ECN_WSS'
     | 'TWELVEDATA_WSS'
     | 'FINNHUB_WSS'
@@ -397,7 +398,7 @@ class InstitutionalWsFeedRouter {
         high24h: snap.high24h,
         low24h: snap.low24h,
         volume: snap.volume,
-        source: snap.provider as any,
+        source: (snap.provider === 'SWISSQUOTE_ECN_SPOT' ? 'SWISSQUOTE_ECN_SPOT' : snap.provider) as any,
         timestamp: snap.timestamp,
       });
     }
@@ -437,6 +438,59 @@ class InstitutionalWsFeedRouter {
                   ask,
                   mid: (bid + ask) / 2,
                   provider: 'BINANCE_SPOT_WSS',
+                  eventTimestampMs: t0,
+                });
+                return;
+              }
+            }
+          } catch {}
+        }
+
+        // Primary ECN Spot Quote Feed (Swissquote BBO) for Spot Metals & Spot FX — eliminates COMEX GC=F futures basis lag
+        if (
+          pair === 'XAU/USD' ||
+          pair === 'XAG/USD' ||
+          pair === 'EUR/USD' ||
+          pair === 'GBP/USD' ||
+          pair === 'USD/JPY' ||
+          pair === 'AUD/USD' ||
+          pair === 'USD/CAD' ||
+          pair === 'USD/CHF' ||
+          pair === 'NZD/USD' ||
+          pair === 'EUR/GBP' ||
+          pair === 'USD/INR' ||
+          pair === 'EUR/INR' ||
+          pair === 'GBP/INR'
+        ) {
+          const [base, quote] = pair.split('/');
+          try {
+            const t0 = Date.now();
+            const res = await fetch(
+              `https://forex-data-feed.swissquote.com/public-quotes/bboquotes/instrument/${encodeURIComponent(base)}/${encodeURIComponent(quote)}`,
+              {
+                headers: { 'User-Agent': 'Mozilla/5.0' },
+                cache: 'no-store',
+                signal: AbortSignal.timeout(2200),
+              }
+            );
+            if (res.ok) {
+              const payload = await res.json();
+              const profiles = Array.isArray(payload) && Array.isArray(payload[0]?.spreadProfilePrices)
+                ? payload[0].spreadProfilePrices
+                : [];
+              const preferred =
+                profiles.find((p: any) => String(p.spreadProfile).toLowerCase() === 'prime') ||
+                profiles.find((p: any) => String(p.spreadProfile).toLowerCase() === 'premium') ||
+                profiles[0];
+              const bid = Number(preferred?.bid);
+              const ask = Number(preferred?.ask);
+              if (Number.isFinite(bid) && Number.isFinite(ask) && bid > 0 && ask >= bid) {
+                this.ingestNormalizedTick({
+                  pair,
+                  bid,
+                  ask,
+                  mid: (bid + ask) / 2,
+                  provider: 'SWISSQUOTE_ECN_SPOT',
                   eventTimestampMs: t0,
                 });
                 return;

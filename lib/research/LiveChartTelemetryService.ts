@@ -496,12 +496,43 @@ export class LiveChartTelemetryService {
     }
     const lastUpstreamCandle = candles.length > 0 ? candles[candles.length - 1] : undefined;
 
+    // Rebase COMEX/NYMEX futures historical bars (GC=F/SI=F/PL=F) to real-time Swissquote ECN Spot when Spot quote is live
+    let spotRebasedPrevClose = yfData.prevClose;
+    if (
+      candles.length > 0 &&
+      tvData?.close &&
+      tvData.close > 0 &&
+      (resolved.yahooSymbol === 'GC=F' ||
+        resolved.yahooSymbol === 'SI=F' ||
+        resolved.yahooSymbol === 'PL=F')
+    ) {
+      const futuresLastClose = candles[candles.length - 1].close;
+      const basisDiff = futuresLastClose - tvData.close;
+      if (Math.abs(basisDiff) > 0 && Math.abs(basisDiff) <= tvData.close * 0.08) {
+        candles = candles.map((c) => ({
+          ...c,
+          open: roundAssetPrice(c.open - basisDiff, resolved.assetClass, resolved.symbol),
+          high: roundAssetPrice(c.high - basisDiff, resolved.assetClass, resolved.symbol),
+          low: roundAssetPrice(c.low - basisDiff, resolved.assetClass, resolved.symbol),
+          close: roundAssetPrice(c.close - basisDiff, resolved.assetClass, resolved.symbol),
+        }));
+        if (typeof spotRebasedPrevClose === 'number' && spotRebasedPrevClose > 0) {
+          spotRebasedPrevClose = roundAssetPrice(
+            spotRebasedPrevClose - basisDiff,
+            resolved.assetClass,
+            resolved.symbol
+          );
+        }
+      }
+    }
+
     const canonicalPrice =
       resolved.symbol in BASE_PRICES
         ? LiveMarketFeedManager.getCanonicalPrice(resolved.symbol as CurrencyPair)
         : 0;
     const livePrice =
       tvData?.close ||
+      candles[candles.length - 1]?.close ||
       lastUpstreamCandle?.close ||
       yfData.livePrice ||
       (canonicalPrice > 0 ? canonicalPrice : resolved.fallbackPrice);
@@ -524,7 +555,7 @@ export class LiveChartTelemetryService {
     }
 
     const lastCandle = candles[candles.length - 1];
-    const prevClose = tvData?.prevClose || yfData.prevClose || livePrice;
+    const prevClose = tvData?.prevClose || spotRebasedPrevClose || livePrice;
     const changePercent =
       tvData?.changePercent !== undefined
         ? Number(tvData.changePercent.toFixed(2))
@@ -577,30 +608,7 @@ export class LiveChartTelemetryService {
       indicatorReadings.atr14 = roundAssetPrice(livePrice * 0.014, resolved.assetClass, resolved.symbol);
     }
 
-    let finalCandles = candles.slice(-180);
-    if (finalCandles.length > 0 && Number.isFinite(livePrice) && livePrice > 0) {
-      const pRounded = roundAssetPrice(livePrice, resolved.assetClass, resolved.symbol);
-      const tail = finalCandles[finalCandles.length - 1];
-      const driftPct = tail.close > 0 ? Math.abs(pRounded - tail.close) / tail.close : 0;
-      if (driftPct > 0.0035 && tail.close > 0) {
-        // Rebase futures/proxy historical candle curve onto authoritative spot livePrice (1:1 parity)
-        const scaleRatio = pRounded / tail.close;
-        finalCandles = finalCandles.map((bar) => ({
-          ...bar,
-          open: roundAssetPrice(bar.open * scaleRatio, resolved.assetClass, resolved.symbol),
-          high: roundAssetPrice(bar.high * scaleRatio, resolved.assetClass, resolved.symbol),
-          low: roundAssetPrice(bar.low * scaleRatio, resolved.assetClass, resolved.symbol),
-          close: roundAssetPrice(bar.close * scaleRatio, resolved.assetClass, resolved.symbol),
-        }));
-      }
-      const patchedTail = finalCandles[finalCandles.length - 1];
-      finalCandles[finalCandles.length - 1] = {
-        ...patchedTail,
-        close: pRounded,
-        high: roundAssetPrice(Math.max(patchedTail.high, pRounded), resolved.assetClass, resolved.symbol),
-        low: roundAssetPrice(Math.min(patchedTail.low, pRounded), resolved.assetClass, resolved.symbol),
-      };
-    }
+    const finalCandles = candles.slice(-180);
     const windowLow = finalCandles.length > 0 ? Math.min(...finalCandles.map((c) => c.low)) : livePrice * 0.985;
     const windowHigh = finalCandles.length > 0 ? Math.max(...finalCandles.map((c) => c.high)) : livePrice * 1.015;
     const span = Math.max(indicatorReadings.atr14 || livePrice * 0.01, windowHigh - windowLow);

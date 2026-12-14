@@ -843,7 +843,7 @@ export const TradingResearchEngineDashboard: React.FC<TradingResearchEngineDashb
                 </span>
               </h1>
               <p className="text-xs text-slate-400 font-mono">
-                Unrestricted Chart.js + High-Frequency Stream • Synchronized Vision Atlas Tools • Single Source of Truth Pipeline
+                TradingView Lightweight Charts v4.2 + High-Frequency ECN Stream • Synchronized Vision Atlas Primitives • Single Source of Truth Pipeline
               </p>
             </div>
           </div>
@@ -1234,7 +1234,7 @@ export const TradingResearchEngineDashboard: React.FC<TradingResearchEngineDashb
                   {report.assetClass}
                 </span>
                 <span className="text-xs px-2 py-0.5 rounded bg-emerald-950/80 border border-emerald-500/40 text-emerald-300 font-bold">
-                  CHART.JS LIVE GROUNDED
+                  ECN SPOT · LW CHARTS GROUNDED
                 </span>
                 <span className="text-xs text-slate-400">
                   {report.brief.chartContext?.timeframe?.toUpperCase() || activeTimeframe.toUpperCase()} Stream + Community Chat
@@ -2043,7 +2043,7 @@ export const TradingResearchEngineDashboard: React.FC<TradingResearchEngineDashb
       <div className="p-3.5 rounded-lg bg-terminal-950 border border-terminal-border text-[11px] font-mono text-slate-400 flex items-start gap-2.5">
         <AlertCircle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
         <div>
-          <strong className="text-slate-300">LEGAL & RESEARCH COMPLIANCE DISCLAIMER:</strong> This platform is an automated multi-agent algorithmic research engine designed solely for institutional research, backtesting, and market observation. All analytical outputs, scores, grades, entries, and synthetic theses are strictly grounded in the real-time Chart.js WebSocket/SSE stream and community chat transcripts, strictly prohibiting hallucinated pricing. No output constitutes financial advice, recommendation, or solicitation.
+          <strong className="text-slate-300">LEGAL & RESEARCH COMPLIANCE DISCLAIMER:</strong> This platform is an automated multi-agent algorithmic research engine designed solely for institutional research, backtesting, and market observation. All analytical outputs, scores, grades, entries, and synthetic theses are strictly grounded in the real-time Lightweight Charts ECN WebSocket/SSE stream and community chat transcripts, strictly prohibiting hallucinated pricing. No output constitutes financial advice, recommendation, or solicitation.
         </div>
       </div>
 
