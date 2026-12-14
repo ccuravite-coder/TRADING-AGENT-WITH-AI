@@ -48,6 +48,41 @@ export async function GET(req: NextRequest) {
     const hydrated = await hydrateServerSymbolFeed(symbol, fetchTf, candleCount);
     const activeCandles = hydrated.candles.length > 0 ? hydrated.candles : undefined;
 
+    const activeStrategyParam = searchParams.get('strategyId') || 'fusion';
+    const strategiesParam = searchParams.get('strategies');
+    const unifiedParam = searchParams.get('unifiedMode');
+    const unifiedMode =
+      unifiedParam === 'false'
+        ? false
+        : unifiedParam === 'true'
+          ? true
+          : activeStrategyParam === 'fusion';
+    const allVisionStrategies: VisionStrategyId[] = [
+      'ict',
+      'smc',
+      'price_action',
+      'elliott_wave',
+      'amt',
+      'order_flow',
+      'quant_momentum',
+      'macro_catalyst',
+      'fusion',
+    ];
+    const requestedStrategies: VisionStrategyId[] = strategiesParam
+      ? (strategiesParam
+          .split(',')
+          .map((s) => s.trim())
+          .filter((s): s is VisionStrategyId =>
+            (allVisionStrategies as string[]).includes(s)
+          ) as VisionStrategyId[])
+      : unifiedMode
+        ? allVisionStrategies
+        : [
+            (allVisionStrategies as string[]).includes(activeStrategyParam)
+              ? (activeStrategyParam as VisionStrategyId)
+              : 'ict',
+          ];
+
     const payload = visionAtlasEngine.generateAnalysisPayload(symbol, timeframe, activeCandles);
     const decimals = getSymbolDecimals(symbol);
     const strategyEvaluation = evaluateVisionStrategies({
@@ -55,19 +90,9 @@ export async function GET(req: NextRequest) {
       symbol,
       timeframe: fetchTf,
       priceDecimals: decimals,
-      activeStrategies: [
-        'ict',
-        'smc',
-        'price_action',
-        'elliott_wave',
-        'amt',
-        'order_flow',
-        'quant_momentum',
-        'macro_catalyst',
-        'fusion',
-      ],
+      activeStrategies: requestedStrategies,
       qualityFilter,
-      unifiedMode: true,
+      unifiedMode,
       rrTargetMode,
       dataScope: lookbackDays >= 30 ? 'HISTORICAL_60D' : 'LIVE',
     });
@@ -103,7 +128,6 @@ export async function GET(req: NextRequest) {
       fetchTf,
       activeCandles || []
     );
-    const activeStrategyParam = searchParams.get('strategyId') || 'fusion';
     const platformExec = await strategyPlatformService
       .executeStrategyPipeline({
         symbol,

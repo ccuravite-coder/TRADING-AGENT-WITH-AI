@@ -12,6 +12,7 @@ import type {
 } from '../strategy-platform/types';
 import {
   CALIBRATION_GATES,
+  REPOSITORY_VERSION,
   historicalCalibrationEngine,
 } from '../strategy-platform/HistoricalCalibrationEngine';
 import { buildInstitutionalRuleTreeCatalog } from '../strategy-platform/RuleTreeCatalog';
@@ -92,6 +93,8 @@ export class PostgresHybridStore {
   private connectors = new Map<string, ExternalConnectorConfig>();
   private externalMetrics: NormalizedExternalMetric[] = [];
   private calibratedSubConcepts = new Map<string, SubConceptCalibrationRecord>();
+  private verifiedSubConceptFastMap = new Map<string, SubConceptCalibrationRecord>();
+  private verifiedByMethodologyMap = new Map<string, SubConceptCalibrationRecord[]>();
 
   private pgPool: PgPool | null = null;
   private pgInitialized = false;
@@ -173,11 +176,28 @@ export class PostgresHybridStore {
       }
     }
 
-    if (this.calibratedSubConcepts.size === 0) {
-      const { records } = historicalCalibrationEngine.runDeterministicCalibrationSuite();
-      for (const rec of records) {
+    const { records } = historicalCalibrationEngine.runDeterministicCalibrationSuite();
+    for (const rec of records) {
+      if (!this.calibratedSubConcepts.has(rec.subConceptId)) {
         this.calibratedSubConcepts.set(rec.subConceptId, rec);
       }
+    }
+    this.rebuildKnowledgeIndex();
+  }
+
+  private rebuildKnowledgeIndex(): void {
+    this.verifiedSubConceptFastMap.clear();
+    this.verifiedByMethodologyMap.clear();
+    for (const rec of this.calibratedSubConcepts.values()) {
+      if (rec.calibrationStatus !== 'VERIFIED') continue;
+      this.verifiedSubConceptFastMap.set(rec.subConceptId, rec);
+      const bucket = this.verifiedByMethodologyMap.get(rec.methodologyId) ?? [];
+      bucket.push(rec);
+      this.verifiedByMethodologyMap.set(rec.methodologyId, bucket);
+    }
+    for (const [key, list] of this.verifiedByMethodologyMap.entries()) {
+      list.sort((a, b) => b.expectancyR - a.expectancyR);
+      this.verifiedByMethodologyMap.set(key, list);
     }
   }
 
@@ -670,6 +690,7 @@ export class PostgresHybridStore {
         calibratedAt: new Date(row.calibrated_at).toISOString(),
       });
     }
+    this.rebuildKnowledgeIndex();
   }
 
   // -------------------------------------------------------------------------
@@ -1063,6 +1084,7 @@ export class PostgresHybridStore {
         this.trackPgWrite(this.upsertSubConceptToPostgres(rec));
       }
     }
+    this.rebuildKnowledgeIndex();
     this.persistLocalFallbackBestEffort();
   }
 
@@ -1082,8 +1104,22 @@ export class PostgresHybridStore {
   }
 
   public getVerifiedSubConceptMapSync(): Map<string, SubConceptCalibrationRecord> {
-    const verified = this.listCalibratedSubConceptsSync({ status: 'VERIFIED' });
-    return new Map(verified.map((r) => [r.subConceptId, r]));
+    this.hydrateLocalFallbackSync();
+    return this.verifiedSubConceptFastMap;
+  }
+
+  public getVerifiedSubConceptsByMethodologySync(methodologyId: string): SubConceptCalibrationRecord[] {
+    this.hydrateLocalFallbackSync();
+    return this.verifiedByMethodologyMap.get(methodologyId) ?? [];
+  }
+
+  public getAllVerifiedKnowledgeRepositorySync(): Record<string, SubConceptCalibrationRecord[]> {
+    this.hydrateLocalFallbackSync();
+    const out: Record<string, SubConceptCalibrationRecord[]> = {};
+    for (const [k, v] of this.verifiedByMethodologyMap.entries()) {
+      out[k] = v;
+    }
+    return out;
   }
 
   public getCalibrationAuditSummarySync(): CalibrationAuditSummary {
@@ -1091,6 +1127,7 @@ export class PostgresHybridStore {
     const verified = all.filter((r) => r.calibrationStatus === 'VERIFIED');
     const purged = all.filter((r) => r.calibrationStatus === 'PURGED');
     return {
+      repositoryVersion: REPOSITORY_VERSION,
       totalBenchmarked: all.length,
       verifiedCount: verified.length,
       purgedCount: purged.length,

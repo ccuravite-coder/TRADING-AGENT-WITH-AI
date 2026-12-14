@@ -410,6 +410,7 @@ export interface SubConceptCalibrationRecord {
 }
 
 export interface CalibrationAuditSummary {
+  repositoryVersion?: string;
   totalBenchmarked: number;
   verifiedCount: number;
   purgedCount: number;

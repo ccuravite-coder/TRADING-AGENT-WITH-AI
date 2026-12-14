@@ -201,8 +201,20 @@ export class VisionAtlasLabEngine {
       fundamentalPipeline
     );
 
-    // 11. Mathematical Execution Blueprint (anchored to live executable Bid/Ask trigger)
-    const canonicalBidAsk = LiveMarketFeedManager.getCanonicalBidAsk(symbol);
+    // 11. Mathematical Execution Blueprint (anchored strictly to live chart close / synchronized Bid-Ask)
+    const rawBa = LiveMarketFeedManager.getCanonicalBidAsk(symbol);
+    const halfSpread = Math.max(rawBa.spread / 2, livePrice * 0.00005);
+    const decBa = symbol.includes('JPY') || symbol.includes('XAG') || symbol.includes('/INR') ? 3 : symbol.includes('XAU') || symbol.includes('NIFTY') ? 2 : 5;
+    const isBaSynced = rawBa.mid > 0 && Math.abs(rawBa.mid - livePrice) <= Math.max(0.01, livePrice * 0.0025);
+    const canonicalBidAsk = isBaSynced
+      ? rawBa
+      : {
+          bid: Number((livePrice - halfSpread).toFixed(decBa)),
+          ask: Number((livePrice + halfSpread).toFixed(decBa)),
+          mid: Number(livePrice.toFixed(decBa)),
+          spread: rawBa.spread,
+          spreadPips: rawBa.spreadPips,
+        };
     const executableBasePrice =
       directionalBias === 'BEARISH' && canonicalBidAsk.bid > 0
         ? canonicalBidAsk.bid
@@ -1677,11 +1689,20 @@ export class VisionAtlasLabEngine {
     candles: Candle[] = []
   ) {
     const payload = this.generateAnalysisPayload(symbol, timeframe, candles);
+    const lastCandle = candles.length > 0 ? candles[candles.length - 1] : undefined;
     return {
       type: 'TICK',
       timestamp: Date.now(),
       symbol: payload.symbol,
       timeframe: payload.timeframe,
+      livePrice: payload.telemetry.currentPrice,
+      tick: {
+        price: payload.telemetry.currentPrice,
+        bid: payload.telemetry.bid,
+        ask: payload.telemetry.ask,
+        spreadPips: payload.telemetry.spreadPips,
+      },
+      candle: lastCandle,
       telemetry: payload.telemetry,
       multiFactorConfluence: payload.multiFactorConfluence,
       patternRecognition: payload.patternRecognition,

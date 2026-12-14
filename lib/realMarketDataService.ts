@@ -61,15 +61,17 @@ export class RealMarketDataService {
    * without generating synthetic candles.
    */
   public static getCachedRealCandles(pair: CurrencyPair, timeframe: TimeFrame = '1h'): Candle[] | null {
+    const now = Date.now();
+    const maxStaleMs = 15_000;
     const exactPrefix = `${pair}_${timeframe}_`;
     for (const [k, entry] of Array.from(this.candleCache.entries())) {
-      if (k.startsWith(exactPrefix) && entry.candles.length >= 15) {
+      if (k.startsWith(exactPrefix) && entry.candles.length >= 15 && now - entry.fetchedAt <= maxStaleMs) {
         return entry.candles;
       }
     }
     const pairPrefix = `${pair}_`;
     for (const [k, entry] of Array.from(this.candleCache.entries())) {
-      if (k.startsWith(pairPrefix) && entry.candles.length >= 15) {
+      if (k.startsWith(pairPrefix) && entry.candles.length >= 15 && now - entry.fetchedAt <= maxStaleMs) {
         return entry.candles;
       }
     }
@@ -169,7 +171,7 @@ export class RealMarketDataService {
       '1d': '1d',
     };
     const interval = tfMap[timeframe] || '1h';
-    const limit = Math.min(500, Math.max(20, count));
+    const limit = Math.min(1000, Math.max(20, count));
     const params = new URLSearchParams({
       symbol: binanceSym,
       interval,
@@ -244,7 +246,7 @@ export class RealMarketDataService {
         params.set('range', cfg.range);
       }
     } else {
-      params.set('range', count > 120 && cfg.interval === '1h' ? '3mo' : cfg.range);
+      params.set('range', count > 500 && cfg.interval === '1d' ? '5y' : count > 180 && cfg.interval === '1h' ? '730d' : count > 120 && cfg.interval === '1h' ? '3mo' : cfg.interval === '15m' && count > 120 ? '60d' : cfg.range);
     }
 
     try {
@@ -338,9 +340,13 @@ export class RealMarketDataService {
     let liveQuote = this.quoteCache.get(pair)?.quote;
     if (!isHistoricalWindow && (!liveQuote || now - (this.quoteCache.get(pair)?.fetchedAt || 0) > this.CACHE_TTL_MS)) {
       const tvQuotes = await this.fetchTradingViewQuotes([pair]);
-      if (tvQuotes.has(pair)) {
-        liveQuote = tvQuotes.get(pair);
+      const fetchedQ = tvQuotes.get(pair);
+      if (fetchedQ && (fetchedQ.source as string) !== 'SSOT_ANCHOR') {
+        liveQuote = fetchedQ;
       }
+    }
+    if (liveQuote && (liveQuote.source as string) === 'SSOT_ANCHOR') {
+      liveQuote = undefined;
     }
 
     if (!isHistoricalWindow && cached && now - cached.fetchedAt < this.CANDLE_CACHE_TTL_MS && cached.candles.length > 0) {
@@ -394,14 +400,51 @@ export class RealMarketDataService {
       : liveQuote?.price || (upstreamCandles.length > 0 ? upstreamCandles[upstreamCandles.length - 1].close : BASE_PRICES[pair] || 100.0);
 
     if (upstreamCandles.length > 0) {
-      if (!isHistoricalWindow && liveQuote?.price && liveQuote.price > 0) {
+      if (!isHistoricalWindow) {
         const lastIdx = upstreamCandles.length - 1;
-        upstreamCandles[lastIdx] = {
-          ...upstreamCandles[lastIdx],
-          close: liveQuote.price,
-          high: Math.max(upstreamCandles[lastIdx].high, liveQuote.price),
-          low: Math.min(upstreamCandles[lastIdx].low, liveQuote.price),
-        };
+        const rawClose = upstreamCandles[lastIdx].close;
+        // Rebase Futures vs Spot spread (e.g. COMEX GC=F vs Broker Spot XAU/USD) when live WSS/Broker spot differs cleanly
+        const isBrokerWsSpot =
+          liveQuote?.source &&
+          ['MT5_ECN_WSS', 'TWELVEDATA_WSS', 'FINNHUB_WSS', 'TRADERMADE_WSS', 'BINANCE_SPOT'].includes(
+            String(liveQuote.source)
+          );
+        const basisDiff = liveQuote?.price && liveQuote.price > 0 ? liveQuote.price - rawClose : 0;
+        const basisPct = rawClose > 0 ? Math.abs(basisDiff) / rawClose : 0;
+        if (isBrokerWsSpot && basisPct > 0.0015 && basisPct < 0.04) {
+          const dec = getSymbolDecimals(pair);
+          upstreamCandles = upstreamCandles.map((b) => ({
+            ...b,
+            open: Number((b.open + basisDiff).toFixed(dec)),
+            high: Number((b.high + basisDiff).toFixed(dec)),
+            low: Number((b.low + basisDiff).toFixed(dec)),
+            close: Number((b.close + basisDiff).toFixed(dec)),
+          }));
+        }
+        if (liveQuote?.price && liveQuote.price > 0) {
+          upstreamCandles[lastIdx] = {
+            ...upstreamCandles[lastIdx],
+            close: liveQuote.price,
+            high: Math.max(upstreamCandles[lastIdx].high, liveQuote.price),
+            low: Math.min(upstreamCandles[lastIdx].low, liveQuote.price),
+          };
+        }
+        // Synchronize InstitutionalWsFeedRouter SSOT immediately so Bid/Ask match chart candle close 1:1
+        if (livePrice > 0) {
+          const tickProvider =
+            pair === 'BTC/USD' || pair === 'ETH/USD'
+              ? 'BINANCE_SPOT_WSS'
+              : (liveQuote?.source as any) || 'YAHOO_INSTITUTIONAL_FEED';
+          institutionalWsFeedRouter.ingestNormalizedTick({
+            pair,
+            mid: livePrice,
+            bid: liveQuote?.bid,
+            ask: liveQuote?.ask,
+            prevClose: upstreamCandles[Math.max(0, lastIdx - 1)]?.close || livePrice,
+            provider: tickProvider === 'SSOT_ANCHOR' ? 'YAHOO_INSTITUTIONAL_FEED' : tickProvider,
+            eventTimestampMs: now,
+          });
+        }
       }
       this.candleCache.set(cacheKey, { candles: upstreamCandles, fetchedAt: now, source: dataSource, ssotVerified });
       return { candles: upstreamCandles, livePrice, ssotVerified, dataSource };
@@ -564,6 +607,32 @@ export class RealMarketDataService {
    * Offline flat anchor fallback (used only when both Binance/Yahoo OHLCV and cached bars are unreachable).
    * Never fabricates sinusoidal wave trends or synthetic volatility.
    */
+  /**
+   * Multi-Year Historical Data Ingestion for Exhaustive Sub-Strategy Backtesting
+   * Pulls up to 5y daily / 2y hourly / 60d 15m OHLCV bars from upstream exchanges when available.
+   */
+  public static async fetchMultiYearHistoricalCandles(
+    pair: CurrencyPair,
+    timeframe: TimeFrame = '1d'
+  ): Promise<{ candles: Candle[]; dataSource: string }> {
+    const count = timeframe === '1d' ? 1500 : timeframe === '4h' || timeframe === '1h' ? 1000 : 800;
+    try {
+      if (pair === 'BTC/USD' || pair === 'ETH/USD') {
+        const binanceBars = await this.fetchBinanceKlines(pair, timeframe, Math.min(1000, count));
+        if (binanceBars.length >= 60) {
+          return { candles: binanceBars, dataSource: 'BINANCE_MULTI_YEAR_KLINES' };
+        }
+      }
+      const yf = await this.fetchYahooOhlcv(pair, timeframe, count);
+      if (yf.candles.length >= 60) {
+        return { candles: yf.candles, dataSource: 'YAHOO_MULTI_YEAR_OHLCV' };
+      }
+    } catch {
+      // fallback cleanly to deterministic calibration history when offline
+    }
+    return { candles: [], dataSource: 'OFFLINE_HISTORICAL_UNAVAILABLE' };
+  }
+
   private static buildFlatAnchorCandles(
     pair: CurrencyPair,
     timeframe: TimeFrame,

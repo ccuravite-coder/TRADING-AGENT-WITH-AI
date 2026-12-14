@@ -185,7 +185,7 @@ export class StrategyPlatformService {
 
   public async recalibrateSubConceptsWithLiveData(symbols?: CurrencyPair[]) {
     await postgresHybridStore.ensureReady();
-    const res = await historicalCalibrationEngine.recalibrateWithLiveOhlcv(symbols);
+    const res = await historicalCalibrationEngine.recalibrateMultiYearWithLiveOhlcv(symbols);
     postgresHybridStore.upsertCalibratedSubConceptsSync(res.records);
     const refreshedCatalog = buildInstitutionalRuleTreeCatalog();
     for (const doc of refreshedCatalog) {

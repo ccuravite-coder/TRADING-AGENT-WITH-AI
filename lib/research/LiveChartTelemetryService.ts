@@ -577,7 +577,30 @@ export class LiveChartTelemetryService {
       indicatorReadings.atr14 = roundAssetPrice(livePrice * 0.014, resolved.assetClass, resolved.symbol);
     }
 
-    const finalCandles = candles.slice(-180);
+    let finalCandles = candles.slice(-180);
+    if (finalCandles.length > 0 && Number.isFinite(livePrice) && livePrice > 0) {
+      const pRounded = roundAssetPrice(livePrice, resolved.assetClass, resolved.symbol);
+      const tail = finalCandles[finalCandles.length - 1];
+      const driftPct = tail.close > 0 ? Math.abs(pRounded - tail.close) / tail.close : 0;
+      if (driftPct > 0.0035 && tail.close > 0) {
+        // Rebase futures/proxy historical candle curve onto authoritative spot livePrice (1:1 parity)
+        const scaleRatio = pRounded / tail.close;
+        finalCandles = finalCandles.map((bar) => ({
+          ...bar,
+          open: roundAssetPrice(bar.open * scaleRatio, resolved.assetClass, resolved.symbol),
+          high: roundAssetPrice(bar.high * scaleRatio, resolved.assetClass, resolved.symbol),
+          low: roundAssetPrice(bar.low * scaleRatio, resolved.assetClass, resolved.symbol),
+          close: roundAssetPrice(bar.close * scaleRatio, resolved.assetClass, resolved.symbol),
+        }));
+      }
+      const patchedTail = finalCandles[finalCandles.length - 1];
+      finalCandles[finalCandles.length - 1] = {
+        ...patchedTail,
+        close: pRounded,
+        high: roundAssetPrice(Math.max(patchedTail.high, pRounded), resolved.assetClass, resolved.symbol),
+        low: roundAssetPrice(Math.min(patchedTail.low, pRounded), resolved.assetClass, resolved.symbol),
+      };
+    }
     const windowLow = finalCandles.length > 0 ? Math.min(...finalCandles.map((c) => c.low)) : livePrice * 0.985;
     const windowHigh = finalCandles.length > 0 ? Math.max(...finalCandles.map((c) => c.high)) : livePrice * 1.015;
     const span = Math.max(indicatorReadings.atr14 || livePrice * 0.01, windowHigh - windowLow);

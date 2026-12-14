@@ -29,6 +29,7 @@ export interface APlusSetupDefinition {
   telemetryEvidence: string;
   anchorPrice?: number;
   invalidationPrice?: number;
+  structuralInvalidationTriggered?: boolean;
   calibrationStatus?: 'VERIFIED' | 'PURGED';
   calibratedWinRatePct?: number;
   calibratedExpectancyR?: number;
@@ -288,6 +289,7 @@ export function evaluateEightMethodologiesAPlusIndex(params: {
   externalMetrics?: NormalizedExternalMetric[];
   normalizedInput?: NormalizedStrategyMarketInput;
   liveDataVerified?: boolean;
+  isolatedStrategies?: EightMethodologyId[];
 }): APlusSetupIndexReport {
   const {
     symbol,
@@ -296,7 +298,10 @@ export function evaluateEightMethodologiesAPlusIndex(params: {
     priceDecimals = 2,
     externalMetrics = [],
     liveDataVerified = candles.length >= 16,
+    isolatedStrategies,
   } = params;
+  const isolatedSet =
+    isolatedStrategies && isolatedStrategies.length > 0 ? new Set<EightMethodologyId>(isolatedStrategies) : null;
 
   const last = candles[candles.length - 1];
   const spotPrice = roundP(params.spotPrice && params.spotPrice > 0 ? params.spotPrice : (last?.close ?? 0), priceDecimals);
@@ -939,15 +944,99 @@ export function evaluateEightMethodologiesAPlusIndex(params: {
   const verifiedSubConcepts = postgresHybridStore.getVerifiedSubConceptMapSync();
   const calibrationSummary = postgresHybridStore.getCalibrationAuditSummarySync();
 
-  // Compile all 8 Methodology Snapshots strictly gated by verified historical calibration
+  const ewDir: 'BUY' | 'SELL' =
+    alt.length >= 4 ? (alt[alt.length - 1].type === 'LOW' ? 'BUY' : 'SELL') : macroTrendDir;
+  const ownDirectionMap: Record<EightMethodologyId, 'BUY' | 'SELL'> = {
+    ict: ictDir,
+    smc: smcDir,
+    price_action: paDir,
+    elliott_wave: ewDir,
+    amt: amtDir,
+    order_flow: ofDir,
+    quant_momentum: qDir,
+    macro_catalyst: macroDir,
+  };
+
+  // Compile all 8 Methodology Snapshots strictly gated by verified historical calibration & mode isolation
   const buildSnapshot = (
     methodologyId: EightMethodologyId,
     label: string,
     shortTag: string,
     rawSetups: APlusSetupDefinition[]
   ): EightMethodologySnapshot => {
+    const repoEntries = postgresHybridStore.getVerifiedSubConceptsByMethodologySync(methodologyId);
+
+    if (isolatedSet && !isolatedSet.has(methodologyId)) {
+      return {
+        methodologyId,
+        label,
+        shortTag,
+        direction: 'NEUTRAL',
+        score: 0,
+        grade: 'REJECTED',
+        matchedAPlusCount: 0,
+        totalCatalogSetups: repoEntries.length,
+        matchedSetups: [],
+        allEvaluatedSetups: [],
+        calibratedAvgWinRatePct: 0,
+        calibratedAvgExpectancyR: 0,
+        calibratedSlAtrBuffer: 0.85,
+        summary: 'Isolated Mode: Excluded to prevent cross-methodology leakage.',
+      };
+    }
+
     const volConfirmation = lastVol >= avgVol * 1.02 || absorptionDetected || domSweepDetected;
-    const setups: APlusSetupDefinition[] = rawSetups.map((s) => {
+    const ownDir = ownDirectionMap[methodologyId];
+    const existingIds = new Set(rawSetups.map((r) => r.setupId));
+
+    // Hydrate any remaining sub-strategies from the Stored Knowledge Repository (18+ per methodology)
+    const expandedRaw: APlusSetupDefinition[] = [...rawSetups];
+    for (const calRec of repoEntries) {
+      if (existingIds.has(calRec.subConceptId)) continue;
+      const bodyAtr = lastBar ? Math.abs(lastBar.close - lastBar.open) / Math.max(atr, 1e-9) : 0;
+      const barMatchesDir = lastBar
+        ? (ownDir === 'BUY' && lastBar.close >= lastBar.open) || (ownDir === 'SELL' && lastBar.close <= lastBar.open)
+        : false;
+      const isTrigger =
+        hasEnoughBars &&
+        (lastVol >= avgVol * 1.05 ||
+          bodyAtr >= 0.42 ||
+          barMatchesDir ||
+          recentSweepLow ||
+          recentSweepHigh ||
+          bosBull ||
+          bosBear ||
+          Boolean(bullFvgZone) ||
+          Boolean(bearFvgZone) ||
+          isVolatilitySqueeze ||
+          Math.abs(zScore20) >= 0.55);
+      const isAPlusTagMatch =
+        hasEnoughBars &&
+        isTrigger &&
+        (bosBull ||
+          bosBear ||
+          recentSweepLow ||
+          recentSweepHigh ||
+          absorptionDetected ||
+          domSweepDetected ||
+          Math.abs(zScore20) >= 0.65 ||
+          Math.abs(spotPrice - vp.anchoredVwap) <= atr * 1.6);
+      expandedRaw.push({
+        setupId: calRec.subConceptId,
+        methodologyId,
+        methodologyLabel: label,
+        name: calRec.name,
+        categoryTag: calRec.categoryTag,
+        detected: isTrigger,
+        direction: isTrigger ? ownDir : 'NEUTRAL',
+        confidenceScore: isAPlusTagMatch ? 85 : isTrigger ? 74 : 48,
+        isAPlusQualified: isAPlusTagMatch,
+        telemetryEvidence: `Indexed DB Archetype [${calRec.categoryTag}] | WR ${calRec.winRatePct}% | +${calRec.expectancyR}R | ${ownDir} telemetry synced`,
+        anchorPrice: spotPrice,
+      });
+    }
+
+    const setups: APlusSetupDefinition[] = expandedRaw.map((s) => {
       const cal = verifiedSubConcepts.get(s.setupId);
       if (!cal || cal.calibrationStatus !== 'VERIFIED' || cal.winRatePct < 60 || cal.expectancyR <= 0) {
         return {
@@ -959,9 +1048,10 @@ export function evaluateEightMethodologiesAPlusIndex(params: {
         };
       }
 
-      const confluenceOk =
-        s.direction !== 'NEUTRAL' &&
-        (s.direction === macroTrendDir || s.direction === ofDir || volConfirmation);
+      const confluenceOk = isolatedSet
+        ? s.direction !== 'NEUTRAL' && s.direction === ownDir
+        : s.direction !== 'NEUTRAL' &&
+          (s.direction === macroTrendDir || s.direction === ofDir || volConfirmation);
       const isDetected = s.detected && confluenceOk;
       const isAPlus = s.isAPlusQualified && isDetected;
       const calConfidence = hasEnoughBars
@@ -980,13 +1070,20 @@ export function evaluateEightMethodologiesAPlusIndex(params: {
           : s.direction === 'SELL'
             ? roundP(anchor + slBuf, priceDecimals)
             : undefined);
+      const structuralInvalidationTriggered = Boolean(
+        invPrice &&
+          hasEnoughBars &&
+          ((s.direction === 'BUY' && (last?.close ?? spotPrice) < invPrice) ||
+            (s.direction === 'SELL' && (last?.close ?? spotPrice) > invPrice))
+      );
 
       return {
         ...s,
-        detected: isDetected,
-        isAPlusQualified: isAPlus,
-        confidenceScore: calConfidence,
+        detected: isDetected && !structuralInvalidationTriggered,
+        isAPlusQualified: isAPlus && !structuralInvalidationTriggered,
+        confidenceScore: structuralInvalidationTriggered ? 0 : calConfidence,
         invalidationPrice: invPrice,
+        structuralInvalidationTriggered,
         calibrationStatus: cal.calibrationStatus,
         calibratedWinRatePct: cal.winRatePct,
         calibratedExpectancyR: cal.expectancyR,

@@ -21,7 +21,11 @@ import { externalSourceHub } from '../lib/connectors/ExternalSourceHub';
 import { unifiedEventBus } from '../lib/unifiedEventBus';
 import { mt5BridgeEngine } from '../lib/mt5/MT5BridgeEngine';
 import { LiveMarketFeedManager } from '../lib/liveMarketFeed';
-import { evaluateVisionStrategies } from '../lib/research/VisionStrategiesEngine';
+import {
+  evaluateVisionStrategies,
+  lockVisionSetup,
+  unlockVisionSetup,
+} from '../lib/research/VisionStrategiesEngine';
 import { researchEngineOrchestrator } from '../lib/research/ResearchEngineOrchestrator';
 import { evaluateEightMethodologiesAPlusIndex } from '../lib/strategy-platform/InstitutionalSetupIndex';
 import type { Candle } from '../lib/types';
@@ -219,7 +223,26 @@ async function main() {
   );
   console.log(`✅ 5. Strategy Audit & Replacement Verified (Pruned=${auditResult.prunedStrategies.length}, Active=${auditResult.activeStrategiesCount})`);
 
-  // 6. VisionStrategiesEngine & ResearchEngineOrchestrator Integration
+  // 6. VisionStrategiesEngine (Single Mode Isolation + Unified Deduplication) & 144+ Stored Knowledge Repository
+  const isolatedIctSummary = evaluateVisionStrategies({
+    candles,
+    symbol: 'XAU/USD',
+    timeframe: '1h',
+    priceDecimals: 2,
+    activeStrategies: ['ict'],
+    qualityFilter: 'A+_A_B',
+    unifiedMode: false,
+  });
+  assert(
+    isolatedIctSummary.filteredSetups.every((s) => s.strategyId === 'ict') &&
+      isolatedIctSummary.allQualifiedSetups.every((s) => s.strategyId === 'ict'),
+    'Single methodology mode strictly isolates evaluation to ICT with zero cross-methodology leakage'
+  );
+  assert(
+    isolatedIctSummary.aPlusIndex?.methodologies.smc.allEvaluatedSetups.length === 0,
+    'Single methodology mode leaves inactive methodologies dormant in Setup Index'
+  );
+
   const visionSummary = evaluateVisionStrategies({
     candles,
     symbol: 'XAU/USD',
@@ -230,6 +253,10 @@ async function main() {
     unifiedMode: true,
   });
   assert((visionSummary.adapterDiagnostics?.evaluatedAdapters ?? 0) >= 5, 'VisionStrategiesEngine evaluated >=5 modular adapters');
+  assert(
+    visionSummary.filteredSetups.length <= 1,
+    `Unified Combination Mode synthesizes and deduplicates into <=1 signal (got ${visionSummary.filteredSetups.length})`
+  );
   assert(Boolean(visionSummary.aPlusIndex), 'VisionStrategiesEngine populated 8-methodology A+ Setup Index');
   assert(
     Object.keys(visionSummary.aPlusIndex!.methodologies).length === 8,
@@ -246,17 +273,61 @@ async function main() {
     priceDecimals: 2,
     liveDataVerified: true,
   });
-  assert(aPlusStandalone.methodologies.ict.allEvaluatedSetups.length === 6, 'ICT indexes Silver Bullet, AMD, SMT, OTE, Unicorn, IFVG');
-  assert(aPlusStandalone.methodologies.smc.allEvaluatedSetups.length === 5, 'SMC indexes ERL/IRL, CHoCH/MSS, Mitigation, Refined OB, Liquidity Void');
-  assert(aPlusStandalone.methodologies.price_action.allEvaluatedSetups.length === 4, 'Price Action indexes Wyckoff, QML, Stop Hunt, EQH/EQL');
-  assert(aPlusStandalone.methodologies.elliott_wave.allEvaluatedSetups.length === 2, 'Elliott Wave indexes Wave Fibs & Gartley/Crab PRZ');
+  const eightMethIds = [
+    'ict',
+    'smc',
+    'price_action',
+    'elliott_wave',
+    'amt',
+    'order_flow',
+    'quant_momentum',
+    'macro_catalyst',
+  ] as const;
+  for (const methId of eightMethIds) {
+    const methCount = aPlusStandalone.methodologies[methId].allEvaluatedSetups.length;
+    assert(methCount >= 18, `Expected >=18 indexed setups for ${methId}, got ${methCount}`);
+    const fastCached = postgresHybridStore.getVerifiedSubConceptsByMethodologySync(methId);
+    assert(fastCached.length >= 18, `Expected >=18 O(1) cached setups for ${methId}, got ${fastCached.length}`);
+  }
   assert(aPlusStandalone.volumeProfile.poc > 0 && aPlusStandalone.volumeProfile.anchoredVwap > 0, 'AMT computes live POC & Anchored VWAP');
   assert(Boolean(aPlusStandalone.calibrationSummary), 'A+ Index exposes historical calibration summary');
-  assert(aPlusStandalone.calibrationSummary!.verifiedCount >= 25, `Expected >=25 verified sub-concepts, got ${aPlusStandalone.calibrationSummary!.verifiedCount}`);
-  assert(aPlusStandalone.calibrationSummary!.purgedCount >= 9, `Expected >=9 purged heuristics, got ${aPlusStandalone.calibrationSummary!.purgedCount}`);
+  assert(aPlusStandalone.calibrationSummary!.verifiedCount >= 144, `Expected >=144 verified multi-year setups, got ${aPlusStandalone.calibrationSummary!.verifiedCount}`);
+  assert(aPlusStandalone.calibrationSummary!.purgedCount >= 16, `Expected >=16 purged heuristics, got ${aPlusStandalone.calibrationSummary!.purgedCount}`);
+
+  // Verify immediate structural invalidation exit clears locked setups when structure invalidates
+  const seedForInv = isolatedIctSummary.filteredSetups[0] || visionSummary.filteredSetups[0];
+  if (seedForInv) {
+    const lockTestStrat = seedForInv.strategyId === 'fusion' ? 'fusion' : 'ict';
+    lockVisionSetup('XAU/USD', { ...seedForInv, strategyId: lockTestStrat });
+    const invBreachPx =
+      seedForInv.direction === 'BUY' ? seedForInv.stopLoss - 5 : seedForInv.stopLoss + 5;
+    const breachedCandles = [
+      ...candles.slice(0, -1),
+      {
+        ...candles[candles.length - 1],
+        low: Math.min(candles[candles.length - 1].low, invBreachPx),
+        high: Math.max(candles[candles.length - 1].high, invBreachPx),
+        close: invBreachPx,
+      },
+    ];
+    const postInvalidation = evaluateVisionStrategies({
+      candles: breachedCandles,
+      symbol: 'XAU/USD',
+      timeframe: '1h',
+      priceDecimals: 2,
+      activeStrategies: [lockTestStrat],
+      qualityFilter: 'A+_A_B',
+      unifiedMode: lockTestStrat === 'fusion',
+    });
+    assert(
+      !postInvalidation.filteredSetups.some((s) => s.id === seedForInv.id && s.isLocked),
+      'Structural invalidation breach immediately closes/unlocks active setup'
+    );
+    unlockVisionSetup('XAU/USD', lockTestStrat);
+  }
 
   const dbCalibrated = postgresHybridStore.listCalibratedSubConceptsSync();
-  assert(dbCalibrated.length >= 34, `Expected >=34 DB calibrated sub-concepts, got ${dbCalibrated.length}`);
+  assert(dbCalibrated.length >= 140, `Expected >=140 DB calibrated sub-concepts, got ${dbCalibrated.length}`);
   const verifiedSubRows = dbCalibrated.filter((r) => r.calibrationStatus === 'VERIFIED');
   assert(
     verifiedSubRows.every((r) => r.winRatePct >= 60 && r.expectancyR > 0 && r.calibratedSlAtrBuffer >= 0.55),

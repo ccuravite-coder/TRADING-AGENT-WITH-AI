@@ -1,9 +1,10 @@
 /**
- * components/infinity-vision/InfinityVisionChart.tsx (Chart.js Migration)
- * Unrestricted Open-Source Chart.js v4 Rendering Pipeline for Vision Atlas.
+ * components/infinity-vision/InfinityVisionChart.tsx
+ * TradingView Lightweight Charts (v4.2+) High-Frequency Streaming Pipeline for Vision Atlas.
  *
- * Uses modular Chart.js canvas plugins (`qriCandlestick`, `qriVisionAtlasOverlay`)
- * with zero third-party chart iframe restrictions and synchronized high-frequency WSS ticks.
+ * Uses native ISeriesPrimitive (`QriOverlaysPrimitive`) and native IPriceLine handles
+ * (`syncTradePriceLines`) bound directly to the sub-second WebSocket/Worker stream so
+ * live spot price and candlesticks maintain 1:1 parity without coordinate drift.
  */
 
 'use client';
@@ -11,15 +12,16 @@
 import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  Chart,
-  LineController,
-  LineElement,
-  PointElement,
-  LinearScale,
-  CategoryScale,
-  Tooltip,
-  Filler,
-} from 'chart.js';
+  ColorType,
+  CrosshairMode,
+  IChartApi,
+  IPriceLine,
+  ISeriesApi,
+  LineData,
+  Time,
+  UTCTimestamp,
+  createChart,
+} from 'lightweight-charts';
 import {
   Crosshair,
   Minus,
@@ -39,30 +41,21 @@ import {
 import { Candle, CurrencyPair } from '@/lib/types';
 import { calculateEMA } from '@/lib/indicators';
 import { liveMarketAnchorConstraintEngine } from '@/lib/liveMarketAnchorConstraintEngine';
-import { ensureDefaultChartPluginsRegistered } from '@/lib/chartjs/registerDefaultPlugins';
-import { chartPluginRegistry } from '@/lib/chartjs/ChartPluginRegistry';
+import { ChartUserDrawing, VisionStrategyChartOverlayState } from '@/lib/chartjs/types';
 import {
-  ChartUserDrawing,
-  QriChartJsPluginData,
-  VisionStrategyChartOverlayState,
-} from '@/lib/chartjs/types';
-
-Chart.register(
-  LineController,
-  LineElement,
-  PointElement,
-  LinearScale,
-  CategoryScale,
-  Tooltip,
-  Filler
-);
-ensureDefaultChartPluginsRegistered();
+  QriLwcOverlayData,
+  QriOverlaysPrimitive,
+  normalizeCandlesForLightweightCharts,
+  syncTradePriceLines,
+} from '@/lib/lightweight-charts/QriOverlaysPrimitive';
 
 export interface InfinityVisionChartProps {
   candles: Candle[];
   pair: CurrencyPair;
   timeframe: string;
   theme?: 'light' | 'dark';
+  livePrice?: number;
+  volumeProfile?: { poc: number; vah: number; val: number; anchoredVwap?: number };
   showQuantumSimulation?: boolean;
   showMarketDna?: boolean;
   showIndicatorsOverlay?: boolean;
@@ -90,6 +83,8 @@ export const InfinityVisionChart: React.FC<InfinityVisionChartProps> = ({
   pair,
   timeframe,
   theme = 'light',
+  livePrice,
+  volumeProfile,
   showQuantumSimulation = true,
   showMarketDna = true,
   showIndicatorsOverlay = true,
@@ -110,41 +105,29 @@ export const InfinityVisionChart: React.FC<InfinityVisionChartProps> = ({
   const isLight = theme === 'light';
   const containerRef = useRef<HTMLDivElement>(null);
   const chartWrapperRef = useRef<HTMLDivElement>(null);
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-  const chartRef = useRef<Chart | null>(null);
-
   const viewportDivRef = useRef<HTMLDivElement>(null);
+
+  const chartRef = useRef<IChartApi | null>(null);
+  const mainSeriesRef = useRef<ISeriesApi<'Candlestick'> | ISeriesApi<'Line'> | null>(null);
+  const ema20SeriesRef = useRef<ISeriesApi<'Line'> | null>(null);
+  const ema50SeriesRef = useRef<ISeriesApi<'Line'> | null>(null);
+  const overlayPrimitiveRef = useRef<QriOverlaysPrimitive | null>(null);
+  const priceLinesRef = useRef<IPriceLine[]>([]);
+  const lastDatasetSigRef = useRef<string>('');
+  const lastAppliedRangeSigRef = useRef<string>('');
+
   const [yAxisMode, setYAxisMode] = useState<'AUTO' | 'MANUAL'>('AUTO');
   const [manualYBounds, setManualYBounds] = useState<{ min: number; max: number } | null>(null);
   const manualYBoundsRef = useRef<{ min: number; max: number } | null>(null);
   const lastAutoYBoundsRef = useRef<{ min: number; max: number }>({ min: 0, max: 100 });
-  const [isHoveringYAxis, setIsHoveringYAxis] = useState<boolean>(false);
-  const [interactionKind, setInteractionKind] = useState<'NONE' | 'PAN_2D' | 'SCALE_Y'>('NONE');
-  const interactionRef = useRef<{
-    kind: 'PAN_2D' | 'SCALE_Y';
-    startX: number;
-    startY: number;
-    initialPanOffset: number;
-    initialYMin: number;
-    initialYMax: number;
-  } | null>(null);
 
   const [activeTool, setActiveTool] = useState<DrawingTool>('crosshair');
   const [hoveredCandle, setHoveredCandle] = useState<Candle | null>(null);
   const [drawnElements, setDrawnElements] = useState<ChartUserDrawing[]>([]);
   const [isDrawing, setIsDrawing] = useState(false);
-  const [drawStart, setDrawStart] = useState<{ idx: number; price: number } | null>(null);
+  const [drawStart, setDrawStart] = useState<{ idx: number; timeSec: number; price: number } | null>(null);
   const [inProgressDrawing, setInProgressDrawing] = useState<ChartUserDrawing | null>(null);
-  const [visibleCount, setVisibleCount] = useState<number>(60);
-  const [panOffset, setPanOffset] = useState<number>(0);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
-
-  useEffect(() => {
-    setPanOffset(0);
-    manualYBoundsRef.current = null;
-    setManualYBounds(null);
-    setYAxisMode('AUTO');
-  }, [pair, timeframe]);
 
   const isInternalStructureActive = indicatorSettings.ms_internal !== false && showIndicatorsOverlay;
   const isBosActive = indicatorSettings.ms_bos !== false && showIndicatorsOverlay;
@@ -157,8 +140,9 @@ export const InfinityVisionChart: React.FC<InfinityVisionChartProps> = ({
   const isIndian = pair === 'NIFTY 50' || pair === 'BANK NIFTY' || pair.includes('/INR');
   const priceDecimals = isJpy ? 3 : isXau || isIndian ? 2 : 5;
 
-  // Deduplicated, sorted canonical candle stream
+  // Deduplicated, sorted canonical candle stream with 1:1 livePrice tail parity
   const safeCandles = useMemo(() => {
+    let baseList: Candle[];
     if (candles && candles.length >= 8) {
       const sorted = [...candles].sort((a, b) => {
         const tA = typeof a.timestamp === 'number' ? a.timestamp : new Date(a.time).getTime();
@@ -174,40 +158,61 @@ export const InfinityVisionChart: React.FC<InfinityVisionChartProps> = ({
           dedup.push(c);
         }
       }
-      return dedup.slice(-120);
+      baseList = dedup.slice(-160);
+    } else {
+      const base =
+        livePrice && livePrice > 0
+          ? livePrice
+          : liveMarketAnchorConstraintEngine.getAuthoritativeSpotPrice(pair as CurrencyPair);
+      const list: Candle[] = [];
+      const now = Math.floor(Date.now() / 60000) * 60000;
+      const flatWick = base * 0.0001;
+      for (let i = 45; i >= 0; i--) {
+        const candleTs = now - i * 15 * 60000;
+        list.push({
+          time: new Date(candleTs).toISOString(),
+          timestamp: candleTs,
+          open: base,
+          high: base + flatWick,
+          low: base - flatWick,
+          close: base,
+          volume: 1000,
+        });
+      }
+      baseList = list;
     }
 
-    const base = liveMarketAnchorConstraintEngine.getAuthoritativeSpotPrice(pair as CurrencyPair);
-    const list: Candle[] = [];
-    const now = Math.floor(Date.now() / 60000) * 60000;
-    const flatWick = base * 0.0001;
-    for (let i = 45; i >= 0; i--) {
-      const open = base;
-      const close = base;
-      const high = base + flatWick;
-      const low = base - flatWick;
-      const candleTs = now - i * 15 * 60000;
-      list.push({
-        time: new Date(candleTs).toISOString(),
-        timestamp: candleTs,
-        open,
-        high,
-        low,
-        close,
-        volume: 1000,
-      });
+    if (livePrice && Number.isFinite(livePrice) && livePrice > 0 && baseList.length > 0) {
+      const updated = [...baseList];
+      const tail = updated[updated.length - 1];
+      updated[updated.length - 1] = {
+        ...tail,
+        close: livePrice,
+        high: Math.max(tail.high, livePrice),
+        low: Math.min(tail.low, livePrice),
+      };
+      return updated;
     }
-    return list;
-  }, [candles, pair]);
+    return baseList;
+  }, [candles, livePrice, pair]);
 
-  const maxPanOffset = Math.max(0, safeCandles.length - 16);
-  const clampedPanOffset = Math.min(panOffset, maxPanOffset);
-  const visibleCandles = useMemo(() => {
-    const endIdx = Math.max(16, safeCandles.length - clampedPanOffset);
-    const startIdx = Math.max(0, endIdx - visibleCount);
-    return safeCandles.slice(startIdx, endIdx);
-  }, [safeCandles, visibleCount, clampedPanOffset]);
-  const lastCandle = visibleCandles[visibleCandles.length - 1] || safeCandles[safeCandles.length - 1];
+  const normalized = useMemo(
+    () => normalizeCandlesForLightweightCharts(safeCandles),
+    [safeCandles]
+  );
+
+  const normalizedRef = useRef(normalized);
+  normalizedRef.current = normalized;
+
+  const lastCandle = normalized.sourceCandles[normalized.sourceCandles.length - 1] ?? null;
+
+  useEffect(() => {
+    manualYBoundsRef.current = null;
+    setManualYBounds(null);
+    setYAxisMode('AUTO');
+    lastDatasetSigRef.current = '';
+    lastAppliedRangeSigRef.current = '';
+  }, [pair, timeframe]);
 
   useEffect(() => {
     if (!isFullscreen) return;
@@ -226,300 +231,470 @@ export const InfinityVisionChart: React.FC<InfinityVisionChartProps> = ({
     };
   }, [isFullscreen]);
 
-  useEffect(() => {
-    const el = viewportDivRef.current;
-    if (!el || typeof ResizeObserver === 'undefined') return;
-    const ro = new ResizeObserver(() => {
-      try {
-        chartRef.current?.resize();
-      } catch {}
-    });
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [isFullscreen, isWorkspaceFullscreen]);
-
-  useEffect(() => {
-    const id = requestAnimationFrame(() => {
-      try {
-        chartRef.current?.resize();
-      } catch {}
-    });
-    return () => cancelAnimationFrame(id);
-  }, [isWorkspaceFullscreen]);
-
-  const syncChartToInstance = useCallback(
-    (chart: Chart) => {
-      if (visibleCandles.length === 0) return;
-
-      const closes = visibleCandles.map((c) => c.close);
-      const timeLabels = visibleCandles.map((c) => {
-        const ts = typeof c.timestamp === 'number' ? c.timestamp : new Date(c.time).getTime();
-        return new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-      });
-      const futurePadding = clampedPanOffset === 0 ? Math.min(8, Math.max(4, horizonCandles || 5)) : 0;
-      const labels = [...timeLabels, ...Array(futurePadding).fill('')];
-
-      chart.data.labels = labels;
-      chart.data.datasets[0].data = closes;
-      (chart.data.datasets[0] as any).borderColor = chartType === 'Line' ? '#06b6d4' : 'transparent';
-
-      if (isEmaActive) {
-        const endIdx = Math.max(16, safeCandles.length - clampedPanOffset);
-        const startIdx = Math.max(0, endIdx - visibleCount);
-        const tail20Offset = workerEma20Series ? Math.max(0, workerEma20Series.length - safeCandles.length) : 0;
-        const tail50Offset = workerEma50Series ? Math.max(0, workerEma50Series.length - safeCandles.length) : 0;
-        const workerSlice20 = workerEma20Series
-          ? workerEma20Series.slice(tail20Offset + startIdx, tail20Offset + endIdx)
-          : [];
-        const workerSlice50 = workerEma50Series
-          ? workerEma50Series.slice(tail50Offset + startIdx, tail50Offset + endIdx)
-          : [];
-
-        chart.data.datasets[1].data =
-          workerSlice20.length === visibleCandles.length ? workerSlice20 : calculateEMA(closes, 20);
-        chart.data.datasets[2].data =
-          workerSlice50.length === visibleCandles.length ? workerSlice50 : calculateEMA(closes, Math.min(50, closes.length));
-      } else {
-        chart.data.datasets[1].data = [];
-        chart.data.datasets[2].data = [];
-      }
-
-      const minY = Math.min(...visibleCandles.map((c) => c.low));
-      const maxY = Math.max(...visibleCandles.map((c) => c.high));
-      const pad = Math.max((maxY - minY) * 0.15, minY * 0.0018);
-      const autoMinY = minY - pad;
-      const autoMaxY = maxY + pad;
-      lastAutoYBoundsRef.current = { min: autoMinY, max: autoMaxY };
-
-      const activeBounds = manualYBoundsRef.current;
-      if (chart.options.scales?.y) {
-        chart.options.scales.y.min = activeBounds ? activeBounds.min : autoMinY;
-        chart.options.scales.y.max = activeBounds ? activeBounds.max : autoMaxY;
-      }
-
-      const qriContext: QriChartJsPluginData = {
-        candles: visibleCandles,
-        symbol: pair,
-        timeframe,
-        priceDecimals,
-        chartType,
-        theme,
-        livePrice: visibleCandles[visibleCandles.length - 1]?.close ?? 0,
-        indicators: {
-          ema20: isEmaActive,
-          ema50: isEmaActive,
-        },
-        visionAtlas: {
-          enabled: true,
-          showLabZones: showVisionAtlasLab,
-          showOrderBlocks: isOrderBlocksActive,
-          showBos: isBosActive,
-          showChoch: isChochActive,
-          showInternalStructure: isInternalStructureActive,
-          showQuantumFan: showQuantumSimulation,
-          showMarketDna: showMarketDna,
-          showLiquidityHeatmap: showLiquidityHeatmap,
-          horizonCandles,
-        },
-        strategyOverlay,
-        drawings: drawnElements,
-        inProgressDrawing,
-      };
-
-      (chart.options.plugins as any).qriContext = qriContext;
-
-      chart.options.onHover = (_evt, elements) => {
-        if (elements && elements.length > 0) {
-          const bar = visibleCandles[elements[0].index];
-          if (bar) setHoveredCandle(bar);
-        } else {
-          setHoveredCandle(null);
-        }
-      };
-
-      chart.update('none');
-    },
-    [
-      visibleCandles,
-      safeCandles.length,
-      visibleCount,
-      clampedPanOffset,
-      chartType,
-      isEmaActive,
-      workerEma20Series,
-      workerEma50Series,
-      pair,
-      timeframe,
+  const buildOverlayData = useCallback((): QriLwcOverlayData => {
+    const norm = normalizedRef.current;
+    const tailClose =
+      livePrice && livePrice > 0
+        ? livePrice
+        : norm.sourceCandles[norm.sourceCandles.length - 1]?.close || 0;
+    return {
+      candles: norm.sourceCandles,
+      candleTimes: norm.times,
       priceDecimals,
-      theme,
-      showVisionAtlasLab,
-      isOrderBlocksActive,
-      isBosActive,
-      isChochActive,
-      isInternalStructureActive,
-      showQuantumSimulation,
-      showMarketDna,
-      showLiquidityHeatmap,
-      horizonCandles,
+      livePrice: tailClose,
+      theme: isLight ? 'light' : 'dark',
+      visionAtlas: {
+        enabled: true,
+        showLabZones: showVisionAtlasLab,
+        showOrderBlocks: isOrderBlocksActive,
+        showBos: isBosActive,
+        showChoch: isChochActive,
+        showInternalStructure: isInternalStructureActive,
+        showQuantumFan: showQuantumSimulation,
+        showMarketDna,
+        showLiquidityHeatmap,
+        horizonCandles,
+        volumeProfile,
+      },
       strategyOverlay,
-      drawnElements,
+      drawings: drawnElements,
       inProgressDrawing,
-    ]
-  );
+    };
+  }, [
+    livePrice,
+    priceDecimals,
+    isLight,
+    showVisionAtlasLab,
+    isOrderBlocksActive,
+    isBosActive,
+    isChochActive,
+    isInternalStructureActive,
+    showQuantumSimulation,
+    showMarketDna,
+    showLiquidityHeatmap,
+    horizonCandles,
+    volumeProfile,
+    strategyOverlay,
+    drawnElements,
+    inProgressDrawing,
+  ]);
 
-  const syncChartRef = useRef(syncChartToInstance);
-  syncChartRef.current = syncChartToInstance;
+  const buildOverlayDataRef = useRef(buildOverlayData);
+  buildOverlayDataRef.current = buildOverlayData;
 
-  // 1. Mount / Re-mount Chart.js v4 Instance across theme, decimals, & fullscreen transitions without blank canvas
+  const syncDataToChart = useCallback(() => {
+    const chart = chartRef.current;
+    const mainSeries = mainSeriesRef.current;
+    const ema20Series = ema20SeriesRef.current;
+    const ema50Series = ema50SeriesRef.current;
+    const primitive = overlayPrimitiveRef.current;
+    if (!chart || !mainSeries) return;
+
+    const norm = normalizedRef.current;
+    const { bars, linePoints, times, sourceCandles } = norm;
+    if (bars.length === 0) return;
+
+    const closes = sourceCandles.map((c) => c.close);
+    const tailLen = bars.length;
+
+    const ema20Arr = isEmaActive
+      ? workerEma20Series && workerEma20Series.length === sourceCandles.length
+        ? workerEma20Series
+        : calculateEMA(closes, 20)
+      : [];
+    const ema50Arr = isEmaActive
+      ? workerEma50Series && workerEma50Series.length === sourceCandles.length
+        ? workerEma50Series
+        : calculateEMA(closes, Math.min(50, closes.length))
+      : [];
+
+    const firstTime = times[0] ?? 0;
+    const prevTailTime = times.length >= 2 ? times[times.length - 2] : times[0] ?? 0;
+    const sig = `${pair}|${timeframe}|${chartType}|${tailLen}|${firstTime}|${prevTailTime}`;
+    const lastIdx = tailLen - 1;
+    const lastTime = times[lastIdx];
+
+    if (lastDatasetSigRef.current === sig && lastTime) {
+      if (chartType === 'Candles') {
+        (mainSeries as ISeriesApi<'Candlestick'>).update(bars[lastIdx]);
+      } else {
+        (mainSeries as ISeriesApi<'Line'>).update(linePoints[lastIdx]);
+      }
+      if (isEmaActive && ema20Series && Number.isFinite(ema20Arr[lastIdx])) {
+        ema20Series.update({ time: lastTime, value: ema20Arr[lastIdx] });
+      }
+      if (isEmaActive && ema50Series && Number.isFinite(ema50Arr[lastIdx])) {
+        ema50Series.update({ time: lastTime, value: ema50Arr[lastIdx] });
+      }
+    } else {
+      lastDatasetSigRef.current = sig;
+      if (chartType === 'Candles') {
+        (mainSeries as ISeriesApi<'Candlestick'>).setData(bars);
+      } else {
+        (mainSeries as ISeriesApi<'Line'>).setData(linePoints);
+      }
+
+      if (ema20Series) {
+        const ema20Pts: LineData<Time>[] = [];
+        if (isEmaActive) {
+          for (let i = 0; i < times.length; i++) {
+            const v = ema20Arr[i];
+            if (Number.isFinite(v) && v > 0) ema20Pts.push({ time: times[i], value: v });
+          }
+        }
+        ema20Series.setData(ema20Pts);
+      }
+      if (ema50Series) {
+        const ema50Pts: LineData<Time>[] = [];
+        if (isEmaActive) {
+          for (let i = 0; i < times.length; i++) {
+            const v = ema50Arr[i];
+            if (Number.isFinite(v) && v > 0) ema50Pts.push({ time: times[i], value: v });
+          }
+        }
+        ema50Series.setData(ema50Pts);
+      }
+
+      const rangeSig = `${pair}|${timeframe}|${chartType}`;
+      if (lastAppliedRangeSigRef.current !== rangeSig) {
+        lastAppliedRangeSigRef.current = rangeSig;
+        const fromIdx = Math.max(0, tailLen - 64);
+        const toIdx = tailLen + Math.max(8, horizonCandles + 2);
+        try {
+          chart.timeScale().setVisibleLogicalRange({ from: fromIdx, to: toIdx });
+        } catch {}
+      }
+    }
+
+    const overlayData = buildOverlayDataRef.current();
+    if (primitive) {
+      primitive.setData(overlayData);
+    }
+
+    priceLinesRef.current = syncTradePriceLines(mainSeries, priceLinesRef.current, {
+      priceDecimals,
+      livePrice: overlayData.livePrice,
+      strategyOverlay,
+      volumeProfile: volumeProfile
+        ? { poc: volumeProfile.poc, vah: volumeProfile.vah, val: volumeProfile.val }
+        : undefined,
+    });
+  }, [
+    pair,
+    timeframe,
+    chartType,
+    isEmaActive,
+    workerEma20Series,
+    workerEma50Series,
+    horizonCandles,
+    priceDecimals,
+    strategyOverlay,
+    volumeProfile,
+  ]);
+
+  const syncDataRef = useRef(syncDataToChart);
+  syncDataRef.current = syncDataToChart;
+
+  // 1. Mount / Re-mount TradingView Lightweight Charts v4.2 instance
   useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
+    const container = viewportDivRef.current;
+    if (!container) return;
 
     if (chartRef.current) {
       try {
-        chartRef.current.destroy();
+        chartRef.current.remove();
       } catch {}
       chartRef.current = null;
     }
+    mainSeriesRef.current = null;
+    ema20SeriesRef.current = null;
+    ema50SeriesRef.current = null;
+    overlayPrimitiveRef.current = null;
+    priceLinesRef.current = [];
+    lastDatasetSigRef.current = '';
+    lastAppliedRangeSigRef.current = '';
 
-    const plugins = chartPluginRegistry.buildChartJsPlugins([
-      'qriCandlestick',
-      'qriVisionAtlasOverlay',
-    ]);
+    const initW = Math.max(container.clientWidth, 320);
+    const initH = Math.max(container.clientHeight, 300);
 
-    const chart = new Chart(canvas, {
-      type: 'line',
-      data: {
-        labels: [],
-        datasets: [
-          {
-            label: 'Price',
-            data: [],
-            borderColor: 'transparent',
-            borderWidth: 1.5,
-            pointRadius: 0,
-            tension: 0.15,
-          },
-          {
-            label: 'EMA 20',
-            data: [],
-            borderColor: '#3b82f6',
-            borderWidth: 1.2,
-            pointRadius: 0,
-            tension: 0.2,
-          },
-          {
-            label: 'EMA 50',
-            data: [],
-            borderColor: '#f59e0b',
-            borderWidth: 1.2,
-            pointRadius: 0,
-            tension: 0.2,
-          },
-        ],
+    const chart = createChart(container, {
+      width: initW,
+      height: initH,
+      layout: {
+        background: {
+          type: ColorType.Solid,
+          color: isLight ? '#ffffff' : '#090d16',
+        },
+        textColor: isLight ? '#475569' : '#94a3b8',
+        fontFamily: 'JetBrains Mono, monospace',
+        fontSize: 10,
       },
-      options: {
-        responsive: true,
-        maintainAspectRatio: false,
-        animation: false,
-        layout: {
-          padding: {
-            top: 20,
-            right: 8,
-            bottom: 14,
-            left: 10,
-          },
+      grid: {
+        vertLines: {
+          color: isLight ? 'rgba(226, 232, 240, 0.75)' : 'rgba(30, 41, 59, 0.45)',
         },
-        interaction: {
-          mode: 'index',
-          intersect: false,
-        },
-        plugins: {
-          legend: { display: false },
-          tooltip: {
-            enabled: true,
-            backgroundColor: isLight ? 'rgba(15, 23, 42, 0.92)' : 'rgba(8, 13, 26, 0.94)',
-            borderColor: 'rgba(6, 182, 212, 0.4)',
-            borderWidth: 1,
-            titleFont: { family: 'JetBrains Mono, monospace', size: 10 },
-            bodyFont: { family: 'JetBrains Mono, monospace', size: 10 },
-          },
-        } as any,
-        scales: {
-          x: {
-            grid: {
-              color: isLight ? 'rgba(226, 232, 240, 0.7)' : 'rgba(30, 41, 59, 0.45)',
-            },
-            ticks: {
-              color: isLight ? '#475569' : '#64748b',
-              font: { family: 'JetBrains Mono, monospace', size: 10 },
-              maxTicksLimit: 10,
-            },
-          },
-          y: {
-            position: 'right',
-            afterFit: (axis) => {
-              axis.width = Math.max(axis.width, 68);
-            },
-            grid: {
-              color: isLight ? 'rgba(226, 232, 240, 0.7)' : 'rgba(30, 41, 59, 0.45)',
-            },
-            ticks: {
-              color: isLight ? '#475569' : '#94a3b8',
-              font: { family: 'JetBrains Mono, monospace', size: 10 },
-              callback: (v) => Number(v).toFixed(priceDecimals),
-            },
-          },
+        horzLines: {
+          color: isLight ? 'rgba(226, 232, 240, 0.75)' : 'rgba(30, 41, 59, 0.45)',
         },
       },
-      plugins,
+      crosshair: {
+        mode: CrosshairMode.Normal,
+        vertLine: {
+          color: isLight ? 'rgba(15, 23, 42, 0.35)' : 'rgba(6, 182, 212, 0.45)',
+          labelBackgroundColor: isLight ? '#0f172a' : '#083344',
+        },
+        horzLine: {
+          color: isLight ? 'rgba(15, 23, 42, 0.35)' : 'rgba(6, 182, 212, 0.45)',
+          labelBackgroundColor: isLight ? '#0f172a' : '#083344',
+        },
+      },
+      rightPriceScale: {
+        borderColor: isLight ? '#cbd5e1' : '#1e293b',
+        minimumWidth: 72,
+        scaleMargins: { top: 0.12, bottom: 0.12 },
+      },
+      timeScale: {
+        borderColor: isLight ? '#cbd5e1' : '#1e293b',
+        timeVisible: true,
+        secondsVisible: timeframe === '1m',
+        rightOffset: 10,
+        barSpacing: 9,
+      },
+      localization: {
+        priceFormatter: (price: number) => price.toFixed(priceDecimals),
+      },
+      handleScroll: {
+        mouseWheel: true,
+        pressedMouseMove: true,
+        horzTouchDrag: true,
+        vertTouchDrag: true,
+      },
+      handleScale: {
+        axisPressedMouseMove: { time: true, price: true },
+        mouseWheel: true,
+        pinch: true,
+      },
+    });
+
+    const minMove = Number(Math.pow(10, -priceDecimals).toFixed(priceDecimals));
+    const autoscaleProvider = (original: () => { priceRange: { minValue: number; maxValue: number } } | null) => {
+      const res = original();
+      if (manualYBoundsRef.current) {
+        return {
+          priceRange: {
+            minValue: manualYBoundsRef.current.min,
+            maxValue: manualYBoundsRef.current.max,
+          },
+        };
+      }
+      if (res !== null) {
+        lastAutoYBoundsRef.current = {
+          min: res.priceRange.minValue,
+          max: res.priceRange.maxValue,
+        };
+      }
+      return res;
+    };
+
+    const mainSeries =
+      chartType === 'Candles'
+        ? chart.addCandlestickSeries({
+            upColor: '#10b981',
+            downColor: '#f43f5e',
+            borderUpColor: '#10b981',
+            borderDownColor: '#f43f5e',
+            wickUpColor: '#10b981',
+            wickDownColor: '#f43f5e',
+            priceFormat: { type: 'price', precision: priceDecimals, minMove },
+            autoscaleInfoProvider: autoscaleProvider,
+          })
+        : chart.addLineSeries({
+            color: '#06b6d4',
+            lineWidth: 2,
+            priceFormat: { type: 'price', precision: priceDecimals, minMove },
+            autoscaleInfoProvider: autoscaleProvider,
+          });
+
+    const ema20Series = chart.addLineSeries({
+      color: '#3b82f6',
+      lineWidth: 1,
+      priceLineVisible: false,
+      lastValueVisible: false,
+      crosshairMarkerVisible: false,
+      priceFormat: { type: 'price', precision: priceDecimals, minMove },
+    });
+
+    const ema50Series = chart.addLineSeries({
+      color: '#f59e0b',
+      lineWidth: 1,
+      priceLineVisible: false,
+      lastValueVisible: false,
+      crosshairMarkerVisible: false,
+      priceFormat: { type: 'price', precision: priceDecimals, minMove },
+    });
+
+    const primitive = new QriOverlaysPrimitive(buildOverlayDataRef.current());
+    mainSeries.attachPrimitive(primitive);
+
+    chart.subscribeCrosshairMove((param) => {
+      if (!param.time) {
+        setHoveredCandle(null);
+        return;
+      }
+      const norm = normalizedRef.current;
+      const tNum = Number(param.time);
+      const idx = norm.times.findIndex((t) => Number(t) === tNum);
+      if (idx >= 0 && norm.sourceCandles[idx]) {
+        setHoveredCandle(norm.sourceCandles[idx]);
+      } else {
+        setHoveredCandle(null);
+      }
     });
 
     chartRef.current = chart;
-    syncChartRef.current(chart);
-    const rafId = requestAnimationFrame(() => {
-      try {
-        chart.resize();
-        syncChartRef.current(chart);
-      } catch {}
-    });
+    mainSeriesRef.current = mainSeries;
+    ema20SeriesRef.current = ema20Series;
+    ema50SeriesRef.current = ema50Series;
+    overlayPrimitiveRef.current = primitive;
+
+    syncDataRef.current();
+
+    const ro =
+      typeof ResizeObserver !== 'undefined'
+        ? new ResizeObserver((entries) => {
+            const entry = entries[0];
+            if (!entry || !chartRef.current) return;
+            const w = Math.max(Math.floor(entry.contentRect.width), 200);
+            const h = Math.max(Math.floor(entry.contentRect.height), 200);
+            chartRef.current.resize(w, h);
+          })
+        : null;
+    ro?.observe(container);
 
     return () => {
-      cancelAnimationFrame(rafId);
+      ro?.disconnect();
+      priceLinesRef.current = [];
       try {
-        chart.destroy();
+        chart.remove();
       } catch {}
       chartRef.current = null;
+      mainSeriesRef.current = null;
+      ema20SeriesRef.current = null;
+      ema50SeriesRef.current = null;
+      overlayPrimitiveRef.current = null;
     };
-  }, [theme, priceDecimals, isFullscreen]);
+  }, [isLight, priceDecimals, chartType, isFullscreen, timeframe]);
 
-  // 2. High-Frequency Synchronized Update of Candles, Indicators, MT5 Bounds & Overlays
+  // 2. High-Frequency Synchronized Update of Candles, Indicators, Native PriceLines & Primitive Overlays
+  useEffect(() => {
+    syncDataToChart();
+  }, [syncDataToChart, normalized, drawnElements, inProgressDrawing, manualYBounds, buildOverlayData]);
+
+  // Disable chart pan/scale while actively drawing user annotations
   useEffect(() => {
     const chart = chartRef.current;
     if (!chart) return;
-    syncChartToInstance(chart);
-  }, [syncChartToInstance, manualYBounds]);
+    const isPanningTool = activeTool === 'crosshair';
+    chart.applyOptions({
+      handleScroll: isPanningTool
+        ? { mouseWheel: true, pressedMouseMove: true, horzTouchDrag: true, vertTouchDrag: true }
+        : false,
+      handleScale: isPanningTool
+        ? { axisPressedMouseMove: { time: true, price: true }, mouseWheel: true, pinch: true }
+        : false,
+    });
+  }, [activeTool]);
 
-  // Interactive Canvas Drawing Coordinate Conversion (Bound directly to Chart.js Scales)
+  // Interactive Canvas Drawing Coordinate Conversion bound to Lightweight Charts APIs
   const pixelToChartCoords = (clientX: number, clientY: number) => {
     const chart = chartRef.current;
-    const canvas = canvasRef.current;
-    if (!chart || !canvas || !chart.scales.x || !chart.scales.y) return null;
-    const rect = canvas.getBoundingClientRect();
+    const series = mainSeriesRef.current;
+    const container = viewportDivRef.current;
+    const norm = normalizedRef.current;
+    if (!chart || !series || !container || norm.sourceCandles.length === 0) return null;
+
+    const rect = container.getBoundingClientRect();
     const px = clientX - rect.left;
     const py = clientY - rect.top;
-    const idx = Math.round(chart.scales.x.getValueForPixel(px) ?? 0);
-    const price = chart.scales.y.getValueForPixel(py) ?? lastCandle?.close ?? 0;
-    return {
-      idx: Math.max(0, Math.min(visibleCandles.length - 1, idx)),
-      price,
-    };
+
+    const price = series.coordinateToPrice(py);
+    const resolvedPrice =
+      price !== null && Number.isFinite(Number(price))
+        ? Number(price)
+        : lastCandle?.close ?? 0;
+
+    const rawTime = chart.timeScale().coordinateToTime(px);
+    let idx = norm.sourceCandles.length - 1;
+    let timeSec = Number(norm.times[idx] || Math.floor(Date.now() / 1000));
+    if (rawTime !== null) {
+      const tVal = Number(rawTime);
+      let bestDist = Infinity;
+      for (let i = 0; i < norm.times.length; i++) {
+        const d = Math.abs(Number(norm.times[i]) - tVal);
+        if (d < bestDist) {
+          bestDist = d;
+          idx = i;
+          timeSec = Number(norm.times[i]);
+        }
+      }
+    } else {
+      const logical = chart.timeScale().coordinateToLogical(px);
+      if (logical !== null) {
+        idx = Math.max(0, Math.min(norm.sourceCandles.length - 1, Math.round(Number(logical))));
+        timeSec = Number(norm.times[idx] || timeSec);
+      }
+    }
+
+    return { idx, timeSec, price: resolvedPrice };
   };
 
-  const handleZoomIn = () => setVisibleCount((prev) => Math.max(16, prev - 10));
-  const handleZoomOut = () => setVisibleCount((prev) => Math.min(Math.max(safeCandles.length, 180), prev + 10));
-  const handlePanLeft = () => setPanOffset((prev) => Math.min(maxPanOffset, prev + 8));
-  const handlePanRight = () => setPanOffset((prev) => Math.max(0, prev - 8));
+  const handleZoomIn = () => {
+    const chart = chartRef.current;
+    if (!chart) return;
+    const range = chart.timeScale().getVisibleLogicalRange();
+    if (!range) return;
+    const span = Math.max(12, range.to - range.from);
+    const nextSpan = Math.max(14, span * 0.78);
+    chart.timeScale().setVisibleLogicalRange({
+      from: range.to - nextSpan,
+      to: range.to,
+    });
+  };
+
+  const handleZoomOut = () => {
+    const chart = chartRef.current;
+    if (!chart) return;
+    const range = chart.timeScale().getVisibleLogicalRange();
+    if (!range) return;
+    const span = Math.max(12, range.to - range.from);
+    const nextSpan = Math.min(normalizedRef.current.bars.length + 25, span * 1.28);
+    chart.timeScale().setVisibleLogicalRange({
+      from: range.to - nextSpan,
+      to: range.to,
+    });
+  };
+
+  const handlePanLeft = () => {
+    const chart = chartRef.current;
+    if (!chart) return;
+    const range = chart.timeScale().getVisibleLogicalRange();
+    if (!range) return;
+    chart.timeScale().setVisibleLogicalRange({
+      from: range.from - 8,
+      to: range.to - 8,
+    });
+  };
+
+  const handlePanRight = () => {
+    const chart = chartRef.current;
+    if (!chart) return;
+    const range = chart.timeScale().getVisibleLogicalRange();
+    if (!range) return;
+    chart.timeScale().setVisibleLogicalRange({
+      from: range.from + 8,
+      to: range.to + 8,
+    });
+  };
 
   const scaleVerticalSpan = useCallback((factor: number) => {
     const base = manualYBoundsRef.current || lastAutoYBoundsRef.current;
@@ -530,160 +705,36 @@ export const InfinityVisionChart: React.FC<InfinityVisionChartProps> = ({
     manualYBoundsRef.current = nextBounds;
     setManualYBounds(nextBounds);
     setYAxisMode('MANUAL');
-    if (chartRef.current) {
-      syncChartRef.current(chartRef.current);
-    }
+    chartRef.current?.priceScale('right').applyOptions({ autoScale: true });
+    chartRef.current?.timeScale().applyOptions({});
   }, []);
 
   const handleResetYAxis = useCallback(() => {
     manualYBoundsRef.current = null;
     setManualYBounds(null);
     setYAxisMode('AUTO');
-    if (chartRef.current) {
-      syncChartRef.current(chartRef.current);
-    }
+    chartRef.current?.priceScale('right').applyOptions({ autoScale: true });
   }, []);
 
   const handleFitContent = () => {
-    setVisibleCount(60);
-    setPanOffset(0);
     handleResetYAxis();
+    const chart = chartRef.current;
+    if (!chart) return;
+    const len = normalizedRef.current.bars.length;
+    if (len > 0) {
+      try {
+        chart.timeScale().setVisibleLogicalRange({
+          from: Math.max(0, len - 64),
+          to: len + Math.max(8, horizonCandles + 2),
+        });
+      } catch {
+        chart.timeScale().fitContent();
+      }
+    }
   };
 
   const clearAllDrawings = () => {
     setDrawnElements([]);
-  };
-
-  useEffect(() => {
-    const el = viewportDivRef.current;
-    if (!el) return;
-    const onWheel = (e: WheelEvent) => {
-      e.preventDefault();
-      const canvas = canvasRef.current;
-      const chart = chartRef.current;
-      const rect = canvas?.getBoundingClientRect();
-      const px = rect ? e.clientX - rect.left : 0;
-      const isOverYAxis = Boolean(chart?.chartArea && px >= chart.chartArea.right);
-
-      if (isOverYAxis || e.shiftKey) {
-        scaleVerticalSpan(e.deltaY > 0 ? 1.15 : 0.87);
-      } else {
-        setVisibleCount((prev) =>
-          Math.min(Math.max(safeCandles.length, 180), Math.max(16, prev + (e.deltaY > 0 ? 10 : -10)))
-        );
-      }
-    };
-    el.addEventListener('wheel', onWheel, { passive: false });
-    return () => el.removeEventListener('wheel', onWheel);
-  }, [isFullscreen, safeCandles.length, scaleVerticalSpan]);
-
-  useEffect(() => {
-    if (interactionKind === 'NONE') return;
-
-    const handleWindowPointerMove = (e: PointerEvent) => {
-      const drag = interactionRef.current;
-      const chart = chartRef.current;
-      if (!drag || !chart) return;
-
-      const dx = e.clientX - drag.startX;
-      const dy = e.clientY - drag.startY;
-      const baseSpan = Math.max(drag.initialYMax - drag.initialYMin, Math.abs(drag.initialYMax) * 0.0002);
-
-      if (drag.kind === 'SCALE_Y') {
-        const factor = Math.max(0.15, Math.min(8.0, Math.exp(dy * 0.007)));
-        const mid = (drag.initialYMin + drag.initialYMax) / 2;
-        const nextHalf = (baseSpan * factor) / 2;
-        const nextBounds = { min: mid - nextHalf, max: mid + nextHalf };
-        manualYBoundsRef.current = nextBounds;
-        setManualYBounds(nextBounds);
-        setYAxisMode('MANUAL');
-        if (chart.options.scales?.y) {
-          chart.options.scales.y.min = nextBounds.min;
-          chart.options.scales.y.max = nextBounds.max;
-          chart.update('none');
-        }
-        return;
-      }
-
-      const plotW = Math.max(80, (chart.chartArea?.right ?? 400) - (chart.chartArea?.left ?? 0));
-      const stepPx = Math.max(4, plotW / Math.max(10, visibleCount));
-      const barShift = Math.round(dx / stepPx);
-      setPanOffset(Math.max(0, Math.min(maxPanOffset, drag.initialPanOffset + barShift)));
-
-      if (Math.abs(dy) >= 2 || manualYBoundsRef.current !== null) {
-        const plotH = Math.max(40, (chart.chartArea?.bottom ?? 300) - (chart.chartArea?.top ?? 0));
-        const deltaPrice = (dy / plotH) * baseSpan;
-        const nextBounds = {
-          min: drag.initialYMin + deltaPrice,
-          max: drag.initialYMax + deltaPrice,
-        };
-        manualYBoundsRef.current = nextBounds;
-        setManualYBounds(nextBounds);
-        setYAxisMode('MANUAL');
-        if (chart.options.scales?.y) {
-          chart.options.scales.y.min = nextBounds.min;
-          chart.options.scales.y.max = nextBounds.max;
-          chart.update('none');
-        }
-      }
-    };
-
-    const handleWindowPointerUp = () => {
-      interactionRef.current = null;
-      setInteractionKind('NONE');
-    };
-
-    window.addEventListener('pointermove', handleWindowPointerMove);
-    window.addEventListener('pointerup', handleWindowPointerUp);
-    window.addEventListener('pointercancel', handleWindowPointerUp);
-    return () => {
-      window.removeEventListener('pointermove', handleWindowPointerMove);
-      window.removeEventListener('pointerup', handleWindowPointerUp);
-      window.removeEventListener('pointercancel', handleWindowPointerUp);
-    };
-  }, [interactionKind, visibleCount, maxPanOffset]);
-
-  const handleViewportPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    const canvas = canvasRef.current;
-    const chart = chartRef.current;
-    if (!canvas || !chart) return;
-    const rect = canvas.getBoundingClientRect();
-    const px = e.clientX - rect.left;
-    const isOnYAxis = Boolean(chart.chartArea && px >= chart.chartArea.right);
-
-    if (isOnYAxis || activeTool === 'crosshair') {
-      const activeBounds = manualYBoundsRef.current || lastAutoYBoundsRef.current;
-      const kind: 'SCALE_Y' | 'PAN_2D' = isOnYAxis ? 'SCALE_Y' : 'PAN_2D';
-      interactionRef.current = {
-        kind,
-        startX: e.clientX,
-        startY: e.clientY,
-        initialPanOffset: clampedPanOffset,
-        initialYMin: activeBounds.min,
-        initialYMax: activeBounds.max,
-      };
-      setInteractionKind(kind);
-    }
-  };
-
-  const handleViewportHoverMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    const canvas = canvasRef.current;
-    const chart = chartRef.current;
-    if (!canvas || !chart?.chartArea) return;
-    const rect = canvas.getBoundingClientRect();
-    setIsHoveringYAxis(e.clientX - rect.left >= chart.chartArea.right);
-  };
-
-  const handleViewportDoubleClick = (e: React.MouseEvent<HTMLDivElement>) => {
-    const canvas = canvasRef.current;
-    const chart = chartRef.current;
-    if (!canvas || !chart?.chartArea) return;
-    const rect = canvas.getBoundingClientRect();
-    if (e.clientX - rect.left >= chart.chartArea.right) {
-      handleResetYAxis();
-    } else {
-      handleFitContent();
-    }
   };
 
   const handleMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
@@ -696,8 +747,10 @@ export const InfinityVisionChart: React.FC<InfinityVisionChartProps> = ({
       id: 'preview',
       type: activeTool === 'rectangle' ? 'rectangle' : activeTool === 'horizontal' ? 'horizontal' : 'trendline',
       startIndex: coords.idx,
+      startTimeSec: coords.timeSec,
       startPrice: coords.price,
       endIndex: coords.idx,
+      endTimeSec: coords.timeSec,
       endPrice: coords.price,
     });
   };
@@ -710,8 +763,10 @@ export const InfinityVisionChart: React.FC<InfinityVisionChartProps> = ({
       id: 'preview',
       type: activeTool === 'rectangle' ? 'rectangle' : activeTool === 'horizontal' ? 'horizontal' : 'trendline',
       startIndex: drawStart.idx,
+      startTimeSec: drawStart.timeSec,
       startPrice: drawStart.price,
       endIndex: coords.idx,
+      endTimeSec: coords.timeSec,
       endPrice: coords.price,
     });
   };
@@ -748,261 +803,251 @@ export const InfinityVisionChart: React.FC<InfinityVisionChartProps> = ({
           isLight ? 'bg-white border-slate-200' : 'bg-terminal-950 border-terminal-border/80'
         }`}
       >
-      {/* Header Bar: Chart.js Unrestricted Engine & WSS Stream Telemetry */}
-      <div
-        className={`flex flex-wrap items-center justify-between px-3.5 py-2.5 border-b font-mono text-xs gap-2 shrink-0 ${
-          isLight ? 'bg-slate-50 border-slate-200' : 'bg-terminal-900 border-terminal-border'
-        }`}
-      >
-        <div className="flex flex-wrap items-center gap-2 sm:gap-3">
-          <div className="flex items-center gap-2">
-            <span className="text-sm sm:text-base font-bold text-slate-900 dark:text-white tracking-wide">{pair}</span>
-            <span className="px-2 py-0.5 rounded bg-slate-200 dark:bg-terminal-800 text-slate-700 dark:text-cyan-300 text-[10px] sm:text-[11px] font-bold border border-slate-300 dark:border-terminal-border">
-              {timeframe.toUpperCase()}
-            </span>
-          </div>
-
-          <div className="flex items-center gap-1.5 px-2 py-0.5 rounded bg-cyan-500/10 border border-cyan-500/30 text-cyan-600 dark:text-cyan-400 font-bold text-[10px]">
-            <Sparkles className="w-3 h-3 text-cyan-500" />
-            <span>CHART.JS · MODULAR VISION ATLAS PLUGINS</span>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-2">
-          {isInterrupted ? (
-            <div className="flex items-center gap-1.5 px-2.5 py-1 rounded bg-amber-500/10 border border-amber-500/30 text-amber-500 font-bold text-[10px] animate-pulse">
-              <AlertTriangle className="w-3.5 h-3.5" />
-              <span>STREAM INTERRUPTED</span>
-            </div>
-          ) : (
-            <div className="flex items-center gap-1.5 px-2.5 py-1 rounded bg-emerald-500/10 border border-emerald-500/30 text-emerald-600 dark:text-emerald-400 font-bold text-[10px]">
-              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-              <span>{latencyMs > 0 ? `LIVE STREAMING · WSS ${Math.round(latencyMs)}ms` : 'LIVE STREAMING · SSOT SYNC'}</span>
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* Interruption & Latency Degradation Banner */}
-      {isInterrupted && (
-        <div className="mx-3 mt-2 p-2.5 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-700 dark:text-amber-300 font-mono text-xs flex items-center justify-between shrink-0">
-          <div className="flex items-center gap-2">
-            <AlertTriangle className="w-4 h-4 text-amber-500 animate-pulse" />
-            <span>DATA STREAM INTERRUPTED: Market stream connection dropped. Stale data halted to protect execution integrity.</span>
-          </div>
-          {onReconnect && (
-            <button
-              onClick={onReconnect}
-              className="px-2.5 py-1 rounded bg-amber-500/20 hover:bg-amber-500/30 text-amber-800 dark:text-amber-200 font-bold border border-amber-500/40 flex items-center gap-1"
-            >
-              <RefreshCw className="w-3 h-3" />
-              <span>Reconnect Stream</span>
-            </button>
-          )}
-        </div>
-      )}
-
-      {/* Main Chart Wrapper */}
-      <div
-        ref={chartWrapperRef}
-        className={`flex-1 min-h-0 relative w-full ${isWorkspaceFullscreen ? 'h-full' : 'h-[460px] sm:h-[540px]'} flex flex-col overflow-hidden`}
-        onMouseDown={handleMouseDown}
-        onMouseMove={handleMouseMove}
-        onMouseUp={handleMouseUp}
-      >
-        {/* Docked Sub-Toolbar with Drawing Tools & OHLC */}
+        {/* Header Bar: TradingView Lightweight Charts v4.2 Engine & WSS Stream Telemetry */}
         <div
-          className={`flex flex-wrap items-center justify-between px-3 py-1.5 border-b text-xs font-mono gap-2 shrink-0 ${
-            isLight ? 'bg-slate-100 border-slate-200' : 'bg-terminal-900/80 border-terminal-border'
+          className={`flex flex-wrap items-center justify-between px-3.5 py-2.5 border-b font-mono text-xs gap-2 shrink-0 ${
+            isLight ? 'bg-slate-50 border-slate-200' : 'bg-terminal-900 border-terminal-border'
           }`}
         >
-          <div className="flex items-center gap-1">
-            <button
-              onClick={() => setActiveTool('crosshair')}
-              className={`p-1.5 rounded transition-all ${
-                activeTool === 'crosshair'
-                  ? 'bg-slate-200 dark:bg-terminal-800 text-slate-900 dark:text-cyan-400 font-bold'
-                  : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100 dark:hover:bg-terminal-800'
-              }`}
-              title="Crosshair & 2D Panning Tool"
-            >
-              <Crosshair className="w-3.5 h-3.5" />
-            </button>
-            <button
-              onClick={() => setActiveTool('trendline')}
-              className={`p-1.5 rounded transition-all ${
-                activeTool === 'trendline'
-                  ? 'bg-slate-200 dark:bg-terminal-800 text-slate-900 dark:text-cyan-400 font-bold'
-                  : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100 dark:hover:bg-terminal-800'
-              }`}
-              title="Draw Trendline"
-            >
-              <Minus className="w-3.5 h-3.5 rotate-45" />
-            </button>
-            <button
-              onClick={() => setActiveTool('horizontal')}
-              className={`p-1.5 rounded transition-all ${
-                activeTool === 'horizontal'
-                  ? 'bg-slate-200 dark:bg-terminal-800 text-slate-900 dark:text-cyan-400 font-bold'
-                  : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100 dark:hover:bg-terminal-800'
-              }`}
-              title="Draw Horizontal Key Level"
-            >
-              <Minus className="w-3.5 h-3.5" />
-            </button>
-            <button
-              onClick={() => setActiveTool('rectangle')}
-              className={`p-1.5 rounded transition-all ${
-                activeTool === 'rectangle'
-                  ? 'bg-slate-200 dark:bg-terminal-800 text-slate-900 dark:text-cyan-400 font-bold'
-                  : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100 dark:hover:bg-terminal-800'
-              }`}
-              title="Draw Confluence Box"
-            >
-              <Square className="w-3.5 h-3.5" />
-            </button>
-            {drawnElements.length > 0 && (
-              <button
-                onClick={clearAllDrawings}
-                className="p-1.5 rounded text-rose-500 hover:bg-rose-500/10 transition-all ml-1"
-                title="Clear User Drawings"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-              </button>
-            )}
+          <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+            <div className="flex items-center gap-2">
+              <span className="text-sm sm:text-base font-bold text-slate-900 dark:text-white tracking-wide">{pair}</span>
+              <span className="px-2 py-0.5 rounded bg-slate-200 dark:bg-terminal-800 text-slate-700 dark:text-cyan-300 text-[10px] sm:text-[11px] font-bold border border-slate-300 dark:border-terminal-border">
+                {timeframe.toUpperCase()}
+              </span>
+            </div>
+
+            <div className="flex items-center gap-1.5 px-2 py-0.5 rounded bg-cyan-500/10 border border-cyan-500/30 text-cyan-600 dark:text-cyan-400 font-bold text-[10px]">
+              <Sparkles className="w-3 h-3 text-cyan-500" />
+              <span>TRADINGVIEW LWC v4.2 · NATIVE ISeriesPrimitive</span>
+            </div>
           </div>
 
-          <div className="flex items-center gap-2 text-[11px] flex-wrap">
-            {lastCandle && (
-              <div className="hidden md:flex items-center gap-2 text-slate-500 dark:text-slate-400">
-                <span>O: <strong className="text-slate-800 dark:text-slate-200">{(hoveredCandle?.open || lastCandle.open).toFixed(priceDecimals)}</strong></span>
-                <span>H: <strong className="text-slate-800 dark:text-slate-200">{(hoveredCandle?.high || lastCandle.high).toFixed(priceDecimals)}</strong></span>
-                <span>L: <strong className="text-slate-800 dark:text-slate-200">{(hoveredCandle?.low || lastCandle.low).toFixed(priceDecimals)}</strong></span>
-                <span>C: <strong className="text-slate-800 dark:text-slate-200">{(hoveredCandle?.close || lastCandle.close).toFixed(priceDecimals)}</strong></span>
+          <div className="flex items-center gap-2">
+            {isInterrupted ? (
+              <div className="flex items-center gap-1.5 px-2.5 py-1 rounded bg-amber-500/10 border border-amber-500/30 text-amber-500 font-bold text-[10px] animate-pulse">
+                <AlertTriangle className="w-3.5 h-3.5" />
+                <span>STREAM INTERRUPTED</span>
+              </div>
+            ) : (
+              <div className="flex items-center gap-1.5 px-2.5 py-1 rounded bg-emerald-500/10 border border-emerald-500/30 text-emerald-600 dark:text-emerald-400 font-bold text-[10px]">
+                <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+                <span>{latencyMs > 0 ? `LIVE STREAMING · WSS ${Math.round(latencyMs)}ms` : 'LIVE STREAMING · SSOT SYNC'}</span>
               </div>
             )}
-
-            <div className="flex items-center gap-1 flex-wrap">
-              <button
-                type="button"
-                onClick={handlePanLeft}
-                className="p-1 rounded bg-slate-200 dark:bg-terminal-800 hover:bg-slate-300 dark:hover:bg-terminal-700 text-slate-700 dark:text-slate-300"
-                title="Pan Left"
-              >
-                <ChevronLeft className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={handlePanRight}
-                disabled={clampedPanOffset === 0}
-                className="p-1 rounded bg-slate-200 dark:bg-terminal-800 hover:bg-slate-300 dark:hover:bg-terminal-700 text-slate-700 dark:text-slate-300 disabled:opacity-40"
-                title="Pan Right"
-              >
-                <ChevronRight className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={handleZoomIn}
-                className="p-1 rounded bg-slate-200 dark:bg-terminal-800 hover:bg-slate-300 dark:hover:bg-terminal-700 text-slate-700 dark:text-slate-300"
-                title="Zoom In"
-              >
-                <ZoomIn className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={handleZoomOut}
-                className="p-1 rounded bg-slate-200 dark:bg-terminal-800 hover:bg-slate-300 dark:hover:bg-terminal-700 text-slate-700 dark:text-slate-300"
-                title="Zoom Out"
-              >
-                <ZoomOut className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => scaleVerticalSpan(0.8)}
-                className="px-1.5 py-0.5 rounded bg-slate-200 dark:bg-terminal-800 hover:bg-slate-300 dark:hover:bg-terminal-700 text-cyan-600 dark:text-cyan-300 text-[10px] font-bold"
-                title="Expand Price Scale (Y+)"
-              >
-                Y+
-              </button>
-              <button
-                type="button"
-                onClick={() => scaleVerticalSpan(1.25)}
-                className="px-1.5 py-0.5 rounded bg-slate-200 dark:bg-terminal-800 hover:bg-slate-300 dark:hover:bg-terminal-700 text-cyan-600 dark:text-cyan-300 text-[10px] font-bold"
-                title="Compress Price Scale (Y-)"
-              >
-                Y-
-              </button>
-              <button
-                type="button"
-                onClick={handleResetYAxis}
-                className={`px-1.5 py-0.5 rounded text-[10px] font-bold border ${
-                  yAxisMode === 'MANUAL'
-                    ? 'bg-amber-500/20 border-amber-500/40 text-amber-500'
-                    : 'bg-slate-200 dark:bg-terminal-800 border-transparent text-slate-600 dark:text-slate-400'
-                }`}
-                title="Reset Auto Vertical Y-Scale"
-              >
-                {yAxisMode === 'MANUAL' ? 'Y:FREE ↺' : 'Y:AUTO'}
-              </button>
-              <button
-                type="button"
-                onClick={handleFitContent}
-                className="px-2 py-0.5 rounded bg-slate-200 dark:bg-terminal-800 hover:bg-slate-300 dark:hover:bg-terminal-700 text-slate-700 dark:text-slate-300 font-bold flex items-center gap-1 transition-all"
-                title="Reset Zoom & Auto-Fit Scale"
-              >
-                <RotateCcw className="w-3 h-3" />
-                <span>Auto-Fit</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  if (onToggleWorkspaceFullscreen) {
-                    onToggleWorkspaceFullscreen();
-                  } else {
-                    setIsFullscreen((prev) => !prev);
-                  }
-                }}
-                className={`px-2 py-0.5 rounded border font-bold flex items-center gap-1 text-[10px] ${
-                  isWorkspaceFullscreen || isFullscreen
-                    ? 'bg-rose-600/20 border-rose-500/50 text-rose-500'
-                    : 'bg-slate-200 dark:bg-terminal-800 border-transparent text-slate-700 dark:text-slate-300'
-                }`}
-                title={(isWorkspaceFullscreen || isFullscreen) ? 'Exit Fullscreen (Esc)' : 'Fullscreen Vision Suite'}
-              >
-                {(isWorkspaceFullscreen || isFullscreen) ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
-                <span>{(isWorkspaceFullscreen || isFullscreen) ? 'Exit' : 'Full'}</span>
-              </button>
-            </div>
           </div>
         </div>
 
-        {/* Chart.js Canvas Viewport with comfortable margins & MT5 Price Scale Drag */}
+        {/* Interruption & Latency Degradation Banner */}
+        {isInterrupted && (
+          <div className="mx-3 mt-2 p-2.5 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-700 dark:text-amber-300 font-mono text-xs flex items-center justify-between shrink-0">
+            <div className="flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 text-amber-500 animate-pulse" />
+              <span>DATA STREAM INTERRUPTED: Market stream connection dropped. Stale data halted to protect execution integrity.</span>
+            </div>
+            {onReconnect && (
+              <button
+                onClick={onReconnect}
+                className="px-2.5 py-1 rounded bg-amber-500/20 hover:bg-amber-500/30 text-amber-800 dark:text-amber-200 font-bold border border-amber-500/40 flex items-center gap-1"
+              >
+                <RefreshCw className="w-3 h-3" />
+                <span>Reconnect Stream</span>
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* Main Chart Wrapper */}
         <div
-          ref={viewportDivRef}
-          onPointerDown={handleViewportPointerDown}
-          onPointerMove={handleViewportHoverMove}
-          onPointerLeave={() => setIsHoveringYAxis(false)}
-          onDoubleClick={handleViewportDoubleClick}
-          className={`w-full flex-1 min-h-0 relative px-2 sm:px-3 py-2 touch-none ${
-            interactionKind === 'SCALE_Y' || isHoveringYAxis
-              ? 'cursor-ns-resize'
-              : activeTool === 'crosshair'
-              ? interactionKind === 'PAN_2D'
-                ? 'cursor-grabbing'
-                : 'cursor-grab'
-              : 'cursor-crosshair'
-          }`}
+          ref={chartWrapperRef}
+          className={`flex-1 min-h-0 relative w-full ${isWorkspaceFullscreen ? 'h-full' : 'h-[460px] sm:h-[540px]'} flex flex-col overflow-hidden`}
         >
+          {/* Docked Sub-Toolbar with Drawing Tools & OHLC */}
           <div
-            className={`pointer-events-none absolute top-2 bottom-2 right-2 w-[64px] rounded-r border-l transition-colors ${
-              interactionKind === 'SCALE_Y' || isHoveringYAxis
-                ? 'border-cyan-400/60 bg-cyan-500/10'
-                : 'border-transparent bg-transparent'
+            className={`flex flex-wrap items-center justify-between px-3 py-1.5 border-b text-xs font-mono gap-2 shrink-0 ${
+              isLight ? 'bg-slate-100 border-slate-200' : 'bg-terminal-900/80 border-terminal-border'
+            }`}
+          >
+            <div className="flex items-center gap-1">
+              <button
+                onClick={() => setActiveTool('crosshair')}
+                className={`p-1.5 rounded transition-all ${
+                  activeTool === 'crosshair'
+                    ? 'bg-slate-200 dark:bg-terminal-800 text-slate-900 dark:text-cyan-400 font-bold'
+                    : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100 dark:hover:bg-terminal-800'
+                }`}
+                title="Crosshair & 2D Panning Tool"
+              >
+                <Crosshair className="w-3.5 h-3.5" />
+              </button>
+              <button
+                onClick={() => setActiveTool('trendline')}
+                className={`p-1.5 rounded transition-all ${
+                  activeTool === 'trendline'
+                    ? 'bg-slate-200 dark:bg-terminal-800 text-slate-900 dark:text-cyan-400 font-bold'
+                    : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100 dark:hover:bg-terminal-800'
+                }`}
+                title="Draw Trendline"
+              >
+                <Minus className="w-3.5 h-3.5 rotate-45" />
+              </button>
+              <button
+                onClick={() => setActiveTool('horizontal')}
+                className={`p-1.5 rounded transition-all ${
+                  activeTool === 'horizontal'
+                    ? 'bg-slate-200 dark:bg-terminal-800 text-slate-900 dark:text-cyan-400 font-bold'
+                    : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100 dark:hover:bg-terminal-800'
+                }`}
+                title="Draw Horizontal Key Level"
+              >
+                <Minus className="w-3.5 h-3.5" />
+              </button>
+              <button
+                onClick={() => setActiveTool('rectangle')}
+                className={`p-1.5 rounded transition-all ${
+                  activeTool === 'rectangle'
+                    ? 'bg-slate-200 dark:bg-terminal-800 text-slate-900 dark:text-cyan-400 font-bold'
+                    : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100 dark:hover:bg-terminal-800'
+                }`}
+                title="Draw Confluence Box"
+              >
+                <Square className="w-3.5 h-3.5" />
+              </button>
+              {drawnElements.length > 0 && (
+                <button
+                  onClick={clearAllDrawings}
+                  className="p-1.5 rounded text-rose-500 hover:bg-rose-500/10 transition-all ml-1"
+                  title="Clear User Drawings"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+
+            <div className="flex items-center gap-2 text-[11px] flex-wrap">
+              {lastCandle && (
+                <div className="hidden md:flex items-center gap-2 text-slate-500 dark:text-slate-400">
+                  <span>O: <strong className="text-slate-800 dark:text-slate-200">{(hoveredCandle?.open || lastCandle.open).toFixed(priceDecimals)}</strong></span>
+                  <span>H: <strong className="text-slate-800 dark:text-slate-200">{(hoveredCandle?.high || lastCandle.high).toFixed(priceDecimals)}</strong></span>
+                  <span>L: <strong className="text-slate-800 dark:text-slate-200">{(hoveredCandle?.low || lastCandle.low).toFixed(priceDecimals)}</strong></span>
+                  <span>C: <strong className="text-slate-800 dark:text-slate-200">{(hoveredCandle?.close || lastCandle.close).toFixed(priceDecimals)}</strong></span>
+                </div>
+              )}
+
+              <div className="flex items-center gap-1 flex-wrap">
+                <button
+                  type="button"
+                  onClick={handlePanLeft}
+                  className="p-1 rounded bg-slate-200 dark:bg-terminal-800 hover:bg-slate-300 dark:hover:bg-terminal-700 text-slate-700 dark:text-slate-300"
+                  title="Pan Left"
+                >
+                  <ChevronLeft className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={handlePanRight}
+                  className="p-1 rounded bg-slate-200 dark:bg-terminal-800 hover:bg-slate-300 dark:hover:bg-terminal-700 text-slate-700 dark:text-slate-300"
+                  title="Pan Right"
+                >
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={handleZoomIn}
+                  className="p-1 rounded bg-slate-200 dark:bg-terminal-800 hover:bg-slate-300 dark:hover:bg-terminal-700 text-slate-700 dark:text-slate-300"
+                  title="Zoom In"
+                >
+                  <ZoomIn className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={handleZoomOut}
+                  className="p-1 rounded bg-slate-200 dark:bg-terminal-800 hover:bg-slate-300 dark:hover:bg-terminal-700 text-slate-700 dark:text-slate-300"
+                  title="Zoom Out"
+                >
+                  <ZoomOut className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => scaleVerticalSpan(0.8)}
+                  className="px-1.5 py-0.5 rounded bg-slate-200 dark:bg-terminal-800 hover:bg-slate-300 dark:hover:bg-terminal-700 text-cyan-600 dark:text-cyan-300 text-[10px] font-bold"
+                  title="Expand Price Scale (Y+)"
+                >
+                  Y+
+                </button>
+                <button
+                  type="button"
+                  onClick={() => scaleVerticalSpan(1.25)}
+                  className="px-1.5 py-0.5 rounded bg-slate-200 dark:bg-terminal-800 hover:bg-slate-300 dark:hover:bg-terminal-700 text-cyan-600 dark:text-cyan-300 text-[10px] font-bold"
+                  title="Compress Price Scale (Y-)"
+                >
+                  Y-
+                </button>
+                <button
+                  type="button"
+                  onClick={handleResetYAxis}
+                  className={`px-1.5 py-0.5 rounded text-[10px] font-bold border ${
+                    yAxisMode === 'MANUAL'
+                      ? 'bg-amber-500/20 border-amber-500/40 text-amber-500'
+                      : 'bg-slate-200 dark:bg-terminal-800 border-transparent text-slate-600 dark:text-slate-400'
+                  }`}
+                  title="Reset Auto Vertical Y-Scale"
+                >
+                  {yAxisMode === 'MANUAL' ? 'Y:FREE ↺' : 'Y:AUTO'}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleFitContent}
+                  className="px-2 py-0.5 rounded bg-slate-200 dark:bg-terminal-800 hover:bg-slate-300 dark:hover:bg-terminal-700 text-slate-700 dark:text-slate-300 font-bold flex items-center gap-1 transition-all"
+                  title="Reset Zoom & Auto-Fit Scale"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  <span>Auto-Fit</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (onToggleWorkspaceFullscreen) {
+                      onToggleWorkspaceFullscreen();
+                    } else {
+                      setIsFullscreen((prev) => !prev);
+                    }
+                  }}
+                  className={`px-2 py-0.5 rounded border font-bold flex items-center gap-1 text-[10px] ${
+                    isWorkspaceFullscreen || isFullscreen
+                      ? 'bg-rose-600/20 border-rose-500/50 text-rose-500'
+                      : 'bg-slate-200 dark:bg-terminal-800 border-transparent text-slate-700 dark:text-slate-300'
+                  }`}
+                  title={(isWorkspaceFullscreen || isFullscreen) ? 'Exit Fullscreen (Esc)' : 'Fullscreen Vision Suite'}
+                >
+                  {(isWorkspaceFullscreen || isFullscreen) ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+                  <span>{(isWorkspaceFullscreen || isFullscreen) ? 'Exit' : 'Full'}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* Native TradingView Lightweight Charts HTML5 Canvas Container */}
+          <div
+            ref={viewportDivRef}
+            onMouseDown={handleMouseDown}
+            onMouseMove={handleMouseMove}
+            onMouseUp={handleMouseUp}
+            onDoubleClick={(e) => {
+              const el = viewportDivRef.current;
+              if (!el) return;
+              const rect = el.getBoundingClientRect();
+              if (e.clientX - rect.left >= rect.width - 76) {
+                handleResetYAxis();
+              } else {
+                handleFitContent();
+              }
+            }}
+            className={`w-full flex-1 min-h-0 relative touch-none ${
+              activeTool === 'crosshair' ? 'cursor-crosshair' : 'cursor-cell'
             }`}
           />
-          <canvas ref={canvasRef} className="w-full h-full block" />
         </div>
-      </div>
       </div>
     </div>
   );

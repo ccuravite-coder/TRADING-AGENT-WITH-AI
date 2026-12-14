@@ -1,9 +1,8 @@
 /**
  * lib/chartjs/types.ts
- * Type definitions for QuriTrader's modular Chart.js plugin & overlay architecture.
+ * Decoupled Chart Overlay & Plugin State Interfaces (TradingView Lightweight Charts v4.2+ Substrate).
  */
 
-import { Chart, Plugin } from 'chart.js';
 import { Candle } from '../types';
 import type {
   EntryZoneSetup,
@@ -20,8 +19,10 @@ export interface ChartUserDrawing {
   type: ChartDrawingType;
   startIndex: number;
   startPrice: number;
+  startTimeSec?: number;
   endIndex?: number;
   endPrice?: number;
+  endTimeSec?: number;
   color?: string;
 }
 
@@ -37,6 +38,12 @@ export interface VisionAtlasOverlayState {
   showMarketDna?: boolean;
   showLiquidityHeatmap?: boolean;
   horizonCandles?: number;
+  volumeProfile?: {
+    poc: number;
+    vah: number;
+    val: number;
+    anchoredVwap?: number;
+  };
 }
 
 export interface VisionStrategyChartOverlayState {
@@ -91,19 +98,4 @@ export interface QriChartJsPluginData {
   tradePlan?: TradePlanOverlayState;
   drawings?: ChartUserDrawing[];
   inProgressDrawing?: ChartUserDrawing | null;
-}
-
-export interface ModularChartPluginDescriptor {
-  id: string;
-  name: string;
-  version: string;
-  author: 'QRI_PROPRIETARY' | 'THIRD_PARTY' | 'CORE';
-  enabled: boolean;
-  createPlugin: () => Plugin;
-}
-
-export interface ChartPluginErrorEvent {
-  pluginId: string;
-  error: string;
-  timestamp: number;
 }

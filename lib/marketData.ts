@@ -27,8 +27,8 @@ export const BASE_PRICES: Record<CurrencyPair, number> = {
   'USD/CHF': 0.8401,
   'NZD/USD': 0.5471,
   'EUR/GBP': 0.8382,
-  // Metals & Energy Commodities (Live Spot/TradingView OANDA Parity)
-  'XAU/USD': 3794.59, // Spot Gold ($/oz) (Matches TradingView OANDA:XAUUSD live feed ~3794)
+  // Metals & Energy Commodities (Live Spot Benchmark Baseline)
+  'XAU/USD': 3709.60, // Spot Gold ($/oz) baseline (overridden live by InstitutionalWsFeedRouter & upstream ticks)
   'XAG/USD': 41.22,   // Spot Silver ($/oz) (Matches TradingView TVC:SILVER)
   'XPT/USD': 1296.60, // Spot Platinum ($/oz)
   'COPPER': 5.485,    // COMEX Copper ($/lb) (Matches TradingView COMEX:HG1!)

@@ -299,15 +299,15 @@
           if (closed) return;
           try {
             var parsed = JSON.parse(evt.data);
-            var tickData = parsed && parsed.type === 'TICK' && parsed.tick
+            var tickData = parsed && parsed.type === 'TICK'
               ? {
                   symbol: parsed.symbol,
                   timeframe: parsed.timeframe,
-                  livePrice: parsed.tick.price,
-                  bid: parsed.tick.bid,
-                  ask: parsed.tick.ask,
-                  mid: parsed.tick.price,
-                  spreadPips: parsed.tick.spreadPips,
+                  livePrice: (parsed.tick && parsed.tick.price) || (parsed.telemetry && parsed.telemetry.currentPrice) || parsed.livePrice,
+                  bid: (parsed.tick && parsed.tick.bid) || (parsed.telemetry && parsed.telemetry.bid),
+                  ask: (parsed.tick && parsed.tick.ask) || (parsed.telemetry && parsed.telemetry.ask),
+                  mid: (parsed.tick && parsed.tick.price) || (parsed.telemetry && parsed.telemetry.currentPrice) || parsed.livePrice,
+                  spreadPips: (parsed.tick && parsed.tick.spreadPips) || (parsed.telemetry && parsed.telemetry.spreadPips),
                   timestamp: parsed.timestamp,
                   latencyMs: parsed.telemetry ? parsed.telemetry.latencyMs : 12,
                 }
@@ -315,10 +315,10 @@
                 ? {
                     symbol: parsed.payload.symbol,
                     timeframe: parsed.payload.timeframe,
-                    livePrice: parsed.payload.telemetry ? parsed.payload.telemetry.currentPrice : parsed.mid || parsed.livePrice,
+                    livePrice: (parsed.payload.telemetry && parsed.payload.telemetry.currentPrice) || parsed.mid || parsed.livePrice,
                     bid: parsed.bid || (parsed.payload.telemetry && parsed.payload.telemetry.bid),
                     ask: parsed.ask || (parsed.payload.telemetry && parsed.payload.telemetry.ask),
-                    mid: parsed.mid || (parsed.payload.telemetry && parsed.payload.telemetry.mid),
+                    mid: parsed.mid || (parsed.payload.telemetry && parsed.payload.telemetry.mid) || (parsed.payload.telemetry && parsed.payload.telemetry.currentPrice),
                     spreadPips: parsed.spreadPips || (parsed.payload.telemetry && parsed.payload.telemetry.spreadPips),
                     candles: parsed.payload.candles || parsed.candles,
                     latencyMs: typeof parsed.latencyMs === 'number' ? parsed.latencyMs : 10,
