@@ -17,12 +17,14 @@ import {
   strategyAdapterRegistry,
 } from '../strategy-platform/StrategyAdapters';
 import { confluenceRiskGate } from '../strategy-platform/ConfluenceRiskGate';
+import {
+  evaluateEightMethodologiesAPlusIndex,
+  type APlusSetupIndexReport,
+  type EightMethodologyId,
+} from '../strategy-platform/InstitutionalSetupIndex';
 
 export type VisionStrategyId =
-  | 'ict'
-  | 'smc'
-  | 'price_action'
-  | 'elliott_wave'
+  | EightMethodologyId
   | 'fusion';
 
 export type SetupQualityGrade = 'A+' | 'A' | 'B';
@@ -240,6 +242,7 @@ export interface VisionStrategyEvaluationSummary {
     ruleTreeBackedCount: number;
     rejectedByRiskGateCount: number;
   };
+  aPlusIndex?: APlusSetupIndexReport;
   evaluatedAt: number;
 }
 
@@ -289,7 +292,7 @@ export function getVisionTwoMonthAccessPass(): VisionTwoMonthAccessPass {
     windowDays: 60,
     unlockedAtEpochMs: now,
     validUntilEpochMs: now + 60 * 24 * 60 * 60 * 1000,
-    strategiesUnlocked: ['ict', 'smc', 'price_action', 'elliott_wave', 'fusion'],
+    strategiesUnlocked: ['ict', 'smc', 'price_action', 'elliott_wave', 'amt', 'order_flow', 'quant_momentum', 'macro_catalyst', 'fusion'],
     entryZoneModulesUnlocked: ['daily_sweep', 'smc_entries', 'long_term_swing'],
     label: '2-Month Full Pro Unlocked (Live + 60D Historical)',
   };
@@ -305,31 +308,55 @@ export const VISION_STRATEGY_METADATA: Array<{
     id: 'ict',
     label: 'ICT',
     shortTag: 'ICT',
-    description: 'Fair Value Gaps (FVG), Buy/Sell Liquidity Sweeps & OTE 0.705 Precision Entry',
+    description: 'Silver Bullet Killzones, AMD, SMT Divergences, OTE, Unicorn & Inversion FVG',
   },
   {
     id: 'smc',
     label: 'SMC Concept',
     shortTag: 'SMC',
-    description: 'Break of Structure (BOS), CHoCH, Unmitigated Order Blocks & Premium/Discount',
+    description: 'ERL/IRL Sweeps, CHoCH/MSS, Mitigation Blocks, Refined Imbalance OBs & Liquidity Voids',
   },
   {
     id: 'price_action',
     label: 'Price Action',
     shortTag: 'PA',
-    description: 'Liquidity Rejection Pin Bars, Engulfing Displacements & Clean Key S/R Flips',
+    description: 'Wyckoff Spring/UTAD, Quasimodo (QML), Stop Hunts & EQH/EQL Liquidity Engineering',
   },
   {
     id: 'elliott_wave',
     label: 'Elliott Wave',
     shortTag: 'EW',
-    description: '5-Wave Impulse / ABC Corrective Structure with 1.272 & 1.618 Fib Projections',
+    description: 'Programmatic Wave 1-5/ABC Fib Ratios & Harmonic Gartley/Crab PRZ Geometry',
+  },
+  {
+    id: 'amt',
+    label: 'Auction Market Theory',
+    shortTag: 'AMT',
+    description: 'Volume Profile POC, VAH/VAL, HVN/LVN Nodes & Anchored VWAP ±1σ Bands',
+  },
+  {
+    id: 'order_flow',
+    label: 'Order Flow',
+    shortTag: 'OF',
+    description: 'CVD Divergences, Level Absorption, Footprint Imbalances & DOM Book Sweeps',
+  },
+  {
+    id: 'quant_momentum',
+    label: 'Quant Momentum',
+    shortTag: 'QUANT',
+    description: 'ATR Volatility Squeezes & Statistical Z-Score Momentum Regimes',
+  },
+  {
+    id: 'macro_catalyst',
+    label: 'Macro Correlation',
+    shortTag: 'MACRO',
+    description: 'Cross-Asset Currency/Commodity Correlation Matrix & Live External Catalysts',
   },
   {
     id: 'fusion',
     label: 'Fusion Concept',
     shortTag: 'FUSION',
-    description: 'Multi-Framework Confluence unifying ICT + SMC + Price Action + Elliott Wave',
+    description: '8-Methodology Unified A+ Confluence Matrix with Deterministic Risk Gate',
   },
 ];
 
@@ -1715,31 +1742,50 @@ export function evaluateVisionStrategies(params: {
     };
   };
 
-  const ictSetups = evaluateIctStrategy(evalCandles, swings, atr, priceDecimals, macro)
-    .map((s) => applyRrModeToSetup(s, rrTargetMode, priceDecimals))
-    .map(applyProximityConstraint);
-  const smcSetups = evaluateSmcStrategy(evalCandles, swings, atr, priceDecimals, macro)
-    .map((s) => applyRrModeToSetup(s, rrTargetMode, priceDecimals))
-    .map(applyProximityConstraint);
-  const paSetups = evaluatePriceActionStrategy(evalCandles, swings, atr, priceDecimals, macro)
-    .map((s) => applyRrModeToSetup(s, rrTargetMode, priceDecimals))
-    .map(applyProximityConstraint);
-  const ewSetups = evaluateElliottWaveStrategy(evalCandles, swings, atr, priceDecimals, macro)
-    .map((s) => applyRrModeToSetup(s, rrTargetMode, priceDecimals))
-    .map(applyProximityConstraint);
-  const fusionSetups = evaluateFusionStrategy([...ictSetups, ...smcSetups, ...paSetups, ...ewSetups], atr, priceDecimals, evalCandles)
-    .map((s) => applyRrModeToSetup(s, rrTargetMode, priceDecimals))
-    .map(applyProximityConstraint);
+  const liveDataVerified = evalCandles.length >= 16 && liveCloseRef > 0;
+  const ictSetups = liveDataVerified
+    ? evaluateIctStrategy(evalCandles, swings, atr, priceDecimals, macro)
+        .map((s) => applyRrModeToSetup(s, rrTargetMode, priceDecimals))
+        .map(applyProximityConstraint)
+    : [];
+  const smcSetups = liveDataVerified
+    ? evaluateSmcStrategy(evalCandles, swings, atr, priceDecimals, macro)
+        .map((s) => applyRrModeToSetup(s, rrTargetMode, priceDecimals))
+        .map(applyProximityConstraint)
+    : [];
+  const paSetups = liveDataVerified
+    ? evaluatePriceActionStrategy(evalCandles, swings, atr, priceDecimals, macro)
+        .map((s) => applyRrModeToSetup(s, rrTargetMode, priceDecimals))
+        .map(applyProximityConstraint)
+    : [];
+  const ewSetups = liveDataVerified
+    ? evaluateElliottWaveStrategy(evalCandles, swings, atr, priceDecimals, macro)
+        .map((s) => applyRrModeToSetup(s, rrTargetMode, priceDecimals))
+        .map(applyProximityConstraint)
+    : [];
+
+  const aPlusIndex = evaluateEightMethodologiesAPlusIndex({
+    symbol,
+    timeframe,
+    candles: evalCandles,
+    priceDecimals,
+    spotPrice: liveCloseRef > 0 ? liveCloseRef : undefined,
+    liveDataVerified,
+  });
 
   const byStrategy: Record<VisionStrategyId, VisionStrategySetup[]> = {
     ict: ictSetups,
     smc: smcSetups,
     price_action: paSetups,
     elliott_wave: ewSetups,
-    fusion: fusionSetups,
+    amt: [],
+    order_flow: [],
+    quant_momentum: [],
+    macro_catalyst: [],
+    fusion: [],
   };
 
-  // Evaluate decoupled Modular Strategy Adapters against stored JSONB Parameter Rule Trees
+  // Evaluate decoupled Modular Strategy Adapters against stored JSONB Parameter Rule Trees & A+ Index
   const catalogDocs = buildInstitutionalRuleTreeCatalog().filter(
     (d) => d.status === 'ACTIVE' || d.status === 'CANDIDATE'
   );
@@ -1751,18 +1797,53 @@ export function evaluateVisionStrategies(params: {
     spotPrice: liveCloseRef > 0 ? liveCloseRef : undefined,
     priceDecimals,
   });
+
+  const strategyToCatalogDocId: Record<VisionStrategyId, string> = {
+    ict: 'ict',
+    smc: 'smc',
+    price_action: 'price_action',
+    elliott_wave: 'elliott_wave',
+    amt: 'vwap_cvd_absorption',
+    order_flow: 'order_flow_footprint',
+    quant_momentum: 'quant_momentum_zscore',
+    macro_catalyst: 'macro_catalyst_matrix',
+    fusion: 'fusion',
+  };
+
   let evaluatedAdaptersCount = 0;
   let rejectedByRiskGateCount = 0;
   const fusionDoc = catalogMap.get('fusion');
   const activeAdapterDocs = catalogDocs.filter((d) =>
-    ['ict', 'smc', 'price_action', 'elliott_wave'].includes(d.id)
+    [
+      'ict',
+      'smc',
+      'price_action',
+      'elliott_wave',
+      'vwap_cvd_absorption',
+      'order_flow_footprint',
+      'quant_momentum_zscore',
+      'macro_catalyst_matrix',
+    ].includes(d.id)
   );
-  const fusionEval = fusionDoc
+  const fusionEval = fusionDoc && liveDataVerified
     ? strategyAdapterRegistry.executeFusionMode(normalizedInput, activeAdapterDocs, fusionDoc)
     : { fusionCandidate: null, componentCandidates: [] };
 
-  for (const stratId of ['ict', 'smc', 'price_action', 'elliott_wave', 'fusion'] as VisionStrategyId[]) {
-    const doc = catalogMap.get(stratId);
+  const allStrategyIds: VisionStrategyId[] = [
+    'ict',
+    'smc',
+    'price_action',
+    'elliott_wave',
+    'amt',
+    'order_flow',
+    'quant_momentum',
+    'macro_catalyst',
+    'fusion',
+  ];
+
+  for (const stratId of allStrategyIds) {
+    if (!liveDataVerified) continue;
+    const doc = catalogMap.get(strategyToCatalogDocId[stratId]);
     const cand =
       stratId === 'fusion'
         ? fusionEval.fusionCandidate
@@ -1782,11 +1863,17 @@ export function evaluateVisionStrategies(params: {
       rejectedByRiskGateCount += 1;
     }
 
+    const indexSnap = stratId !== 'fusion' ? aPlusIndex.methodologies[stratId] : undefined;
+    const aPlusTags = indexSnap
+      ? indexSnap.matchedSetups.filter((m) => m.isAPlusQualified).map((m) => m.name)
+      : [];
+
     if (byStrategy[stratId].length > 0) {
       byStrategy[stratId] = byStrategy[stratId].map((setup, idx) =>
         idx === 0
           ? {
               ...setup,
+              target2: setup.target1,
               adapterKey: cand.adapterKey,
               structuralStopLots: verdict.structuralStopLots,
               profitToDrawdownRatio: verdict.profitToDrawdownRatio,
@@ -1794,20 +1881,20 @@ export function evaluateVisionStrategies(params: {
               ruleTreeNodesPassed: cand.ruleTrace.passedNodesCount,
               ruleTreeNodesTotal: cand.ruleTrace.totalNodesCount,
               riskGateStatus: verdict.status,
-              factors: Array.from(new Set([...setup.factors, ...cand.factors.slice(0, 2)])),
+              factors: Array.from(new Set([...aPlusTags, ...setup.factors, ...cand.factors.slice(0, 2)])),
             }
-          : setup
+          : { ...setup, target2: setup.target1 }
       );
-    } else if (verdict.accepted && (unifiedMode || activeStrategies.includes(stratId))) {
+    } else if (verdict.accepted && (unifiedMode || activeStrategies.includes(stratId) || stratId === 'fusion')) {
       const idxBar = Math.max(0, evalCandles.length - 1);
       byStrategy[stratId] = [
         applyProximityConstraint({
           id: `adapter_${stratId}_${idxBar}`,
           strategyId: stratId,
-          strategyLabel: doc.name,
+          strategyLabel: indexSnap?.label ?? doc.name,
           direction: cand.direction,
           grade: verdict.grade === 'A+' || verdict.grade === 'A' ? verdict.grade : 'B',
-          score: Math.round(cand.confluenceScore),
+          score: Math.round(indexSnap ? Math.max(cand.confluenceScore, indexSnap.score) : cand.confluenceScore),
           entryPrice: verdict.entryPrice,
           stopLoss: verdict.stopLoss,
           target1: verdict.takeProfit,
@@ -1815,9 +1902,9 @@ export function evaluateVisionStrategies(params: {
           riskReward: verdict.riskRewardRatio,
           candleIndex: idxBar,
           timestamp: evalCandles[idxBar]?.timestamp ?? Date.now(),
-          title: `${doc.name} (${cand.ruleTrace.passedNodesCount}/${cand.ruleTrace.totalNodesCount} Rule Tree)`,
-          rationale: cand.rationale,
-          factors: cand.factors,
+          title: `${indexSnap?.label ?? doc.name} (${cand.ruleTrace.passedNodesCount}/${cand.ruleTrace.totalNodesCount} Rule Tree)`,
+          rationale: indexSnap ? `${indexSnap.summary} — ${cand.rationale}` : cand.rationale,
+          factors: Array.from(new Set([...aPlusTags, ...cand.factors])),
           adapterKey: cand.adapterKey,
           structuralStopLots: verdict.structuralStopLots,
           profitToDrawdownRatio: verdict.profitToDrawdownRatio,
@@ -1830,19 +1917,40 @@ export function evaluateVisionStrategies(params: {
     }
   }
 
+  if (liveDataVerified && byStrategy.fusion.length === 0) {
+    const fallbackFusion = evaluateFusionStrategy(
+      [
+        ...byStrategy.ict,
+        ...byStrategy.smc,
+        ...byStrategy.price_action,
+        ...byStrategy.elliott_wave,
+        ...byStrategy.amt,
+        ...byStrategy.order_flow,
+        ...byStrategy.quant_momentum,
+        ...byStrategy.macro_catalyst,
+      ],
+      atr,
+      priceDecimals,
+      evalCandles
+    )
+      .map((s) => applyRrModeToSetup(s, rrTargetMode, priceDecimals))
+      .map(applyProximityConstraint);
+    byStrategy.fusion = fallbackFusion;
+  }
+
   // 🔒 Immutable Strategy Entry Lock Lifecycle:
-  // 1. Check any locked setup for formal SL/TP2 exit on the latest live bar.
-  // 2. While still open inside [SL, TP2], preserve exact locked entry/SL/TP1/TP2 without shifting.
+  // 1. Check any locked setup for formal SL/TP exit on the latest live bar.
+  // 2. While still open inside [SL, TP], preserve exact locked entry/SL/TP without shifting.
   // 3. When an active strategy's candidate entry price triggers against live bar range, lock it automatically.
   const latestCandle = evalCandles[evalCandles.length - 1];
   const liveHigh = latestCandle?.high ?? 0;
   const liveLow = latestCandle?.low ?? 0;
   const liveClose = latestCandle?.close ?? 0;
   const activeStrategySet = new Set<VisionStrategyId>(
-    unifiedMode ? ['ict', 'smc', 'price_action', 'elliott_wave', 'fusion'] : activeStrategies
+    unifiedMode ? allStrategyIds : activeStrategies
   );
 
-  for (const stratId of ['ict', 'smc', 'price_action', 'elliott_wave', 'fusion'] as VisionStrategyId[]) {
+  for (const stratId of allStrategyIds) {
     const lockKey = getVisionLockKey(symbol, stratId);
     const existingLocked = lockedVisionSetups.get(lockKey);
 
@@ -1920,11 +2028,15 @@ export function evaluateVisionStrategies(params: {
     smc: byStrategy.smc.filter((s) => s.score >= 60 && matchesQualityFilter(s.grade, qualityFilter)).length,
     price_action: byStrategy.price_action.filter((s) => s.score >= 60 && matchesQualityFilter(s.grade, qualityFilter)).length,
     elliott_wave: byStrategy.elliott_wave.filter((s) => s.score >= 60 && matchesQualityFilter(s.grade, qualityFilter)).length,
+    amt: byStrategy.amt.filter((s) => s.score >= 60 && matchesQualityFilter(s.grade, qualityFilter)).length,
+    order_flow: byStrategy.order_flow.filter((s) => s.score >= 60 && matchesQualityFilter(s.grade, qualityFilter)).length,
+    quant_momentum: byStrategy.quant_momentum.filter((s) => s.score >= 60 && matchesQualityFilter(s.grade, qualityFilter)).length,
+    macro_catalyst: byStrategy.macro_catalyst.filter((s) => s.score >= 60 && matchesQualityFilter(s.grade, qualityFilter)).length,
     fusion: byStrategy.fusion.filter((s) => s.score >= 60 && matchesQualityFilter(s.grade, qualityFilter)).length,
   };
 
   const activeSetupsRaw: VisionStrategySetup[] = unifiedMode
-    ? [...byStrategy.ict, ...byStrategy.smc, ...byStrategy.price_action, ...byStrategy.elliott_wave, ...byStrategy.fusion]
+    ? allStrategyIds.flatMap((id) => byStrategy[id] || [])
     : activeStrategies.flatMap((id) => byStrategy[id] || []);
 
   const filteredSetups = activeSetupsRaw
@@ -1935,7 +2047,7 @@ export function evaluateVisionStrategies(params: {
       return b.score - a.score;
     });
 
-  const allQualifiedSetups = [...byStrategy.ict, ...byStrategy.smc, ...byStrategy.price_action, ...byStrategy.elliott_wave, ...byStrategy.fusion].sort(
+  const allQualifiedSetups = allStrategyIds.flatMap((id) => byStrategy[id] || []).sort(
     (a, b) => b.score - a.score
   );
   const prioritySetups = allQualifiedSetups.filter((s) => Boolean(s.isPriorityHighGrade));
@@ -2005,6 +2117,7 @@ export function evaluateVisionStrategies(params: {
       ruleTreeBackedCount: catalogDocs.length,
       rejectedByRiskGateCount,
     },
+    aPlusIndex,
     evaluatedAt: Date.now(),
   };
 }

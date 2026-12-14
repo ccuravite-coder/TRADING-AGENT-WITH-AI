@@ -22,6 +22,9 @@ import {
   liveChartTelemetryService,
   roundAssetPrice,
 } from './LiveChartTelemetryService';
+import { evaluateEightMethodologiesAPlusIndex } from '../strategy-platform/InstitutionalSetupIndex';
+import type { Candle } from '../types';
+import type { NormalizedExternalMetric } from '../strategy-platform/types';
 
 export class DiscoveryBriefCompiler {
   private static instance: DiscoveryBriefCompiler;
@@ -55,7 +58,8 @@ export class DiscoveryBriefCompiler {
   public async compileBrief(
     symbol: string,
     providedChartContext?: ChartLiveContext,
-    timeframe: string = '1h'
+    timeframe: string = '1h',
+    externalMetrics: NormalizedExternalMetric[] = []
   ): Promise<DiscoveryBrief> {
     const resolved = liveChartTelemetryService.resolveSymbol(symbol);
     const cleanSym = resolved.symbol;
@@ -150,6 +154,21 @@ export class DiscoveryBriefCompiler {
     };
 
     const rsiLabel = chartContext.indicatorReadings?.rsi14 !== undefined ? `RSI-14: ${chartContext.indicatorReadings.rsi14}` : '';
+    const liveCandles = (chartContext.recentCandles || []) as unknown as Candle[];
+    const liveDataVerified =
+      liveCandles.length >= 16 &&
+      livePrice > 0 &&
+      chartContext.source !== 'QUOTE_ONLY_ANCHOR';
+    const dec = chartContext.priceScale?.priceDecimals ?? (isFxFourDec ? 5 : 2);
+    const aPlusSetupIndex = evaluateEightMethodologiesAPlusIndex({
+      symbol: cleanSym,
+      timeframe: chartContext.timeframe || timeframe,
+      candles: liveCandles,
+      priceDecimals: dec,
+      spotPrice: livePrice,
+      externalMetrics,
+      liveDataVerified,
+    });
 
     const brief: DiscoveryBrief = {
       symbol: cleanSym,
@@ -163,7 +182,9 @@ export class DiscoveryBriefCompiler {
       macro,
       chatTranscript,
       chartContext,
-      summary: `[LIVE CHART + COMMUNITY CHAT DISCOVERY BRIEF] ${cleanSym} (${name}) on ${chartContext.timeframe.toUpperCase()} timeframe @ ${pricing.currency} ${pricing.currentPrice} (${changePercent >= 0 ? '+' : ''}${changePercent}%). ${rsiLabel ? rsiLabel + ' • ' : ''}ATR-14: ${atr14} (${atrPercent}%). ${chatTranscript.totalMessages} live messages in ${chatTranscript.tickerTag} room (${chatTranscript.consensusSentiment}, ${chatTranscript.consensusStrengthPercent}% consensus).`,
+      liveDataVerified,
+      aPlusSetupIndex,
+      summary: `[LIVE CHART + A+ 8-METHODOLOGY DISCOVERY BRIEF] ${cleanSym} (${name}) on ${chartContext.timeframe.toUpperCase()} timeframe @ ${pricing.currency} ${pricing.currentPrice} (${changePercent >= 0 ? '+' : ''}${changePercent}%). ${rsiLabel ? rsiLabel + ' • ' : ''}ATR-14: ${atr14} (${atrPercent}%). A+ Index: ${aPlusSetupIndex.dominantAlignedCount}/8 ${aPlusSetupIndex.dominantDirection} (${aPlusSetupIndex.multiStrategyConfluenceScore}%). ${chatTranscript.totalMessages} live messages in ${chatTranscript.tickerTag} room.`,
     };
 
     this.briefCache.set(cleanSym, brief);

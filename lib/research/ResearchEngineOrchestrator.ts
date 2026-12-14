@@ -65,12 +65,14 @@ export class ResearchEngineOrchestrator {
     const resolvedSym = liveChartTelemetryService.resolveSymbol(symbol).symbol;
 
     // -------------------------------------------------------------
-    // PHASE 1: DISCOVERY BRIEF COMPILATION (Active Chart + Chat Room)
+    // PHASE 1: DISCOVERY BRIEF COMPILATION (Live Telemetry + External Metrics + 8-Methodology A+ Index)
     // -------------------------------------------------------------
+    const liveExtMetrics = externalSourceHub.getNormalizedMetrics(resolvedSym, 20);
     const brief = await discoveryBriefCompiler.compileBrief(
       resolvedSym,
       chartContext,
-      chartContext?.timeframe || timeframe
+      chartContext?.timeframe || timeframe,
+      liveExtMetrics
     );
 
     // -------------------------------------------------------------
@@ -276,26 +278,103 @@ export class ResearchEngineOrchestrator {
     }
 
     // Align directional signal & trade plan cleanly with live terminal CanonicalSignalObject
-    // & authoritative Unified Multi-Timeframe Validation Gatekeeper
+    // & authoritative Unified Multi-Timeframe Validation Gatekeeper (fed with live candles)
     const effectiveTf = (chartContext?.timeframe || timeframe || '1h') as TimeFrame;
+    const liveCandlesForMtf = (brief.chartContext?.recentCandles || []) as any[];
     const mtfGate = unifiedMtfValidationEngine.evaluateAndGate(
       resolvedSym as CurrencyPair,
-      effectiveTf
+      effectiveTf,
+      liveCandlesForMtf
     );
     const canonSig = canonicalMarketStore.getSignal(
       resolvedSym as CurrencyPair,
       effectiveTf
     );
+
+    // Concurrent 5-Agent Debate & A+ Setup Index Cross-Reference
+    const aPlusIdx = brief.aPlusSetupIndex;
+    const roleCrossChecks = await Promise.all([
+      Promise.resolve({
+        role: 'Technical' as const,
+        stance: (techRes.status === 'SUCCESS' && techRes.trendDirection?.includes('BEARISH') ? 'BEARISH' : techRes.status === 'SUCCESS' && techRes.trendDirection?.includes('BULLISH') ? 'BULLISH' : 'NEUTRAL') as 'BULLISH' | 'BEARISH' | 'NEUTRAL',
+        aPlusMethodologyFocus: 'ICT + SMC + Price Action + Elliott Wave',
+        verdictSummary: aPlusIdx
+          ? `ICT=${aPlusIdx.methodologies.ict.grade}, SMC=${aPlusIdx.methodologies.smc.grade}, PA=${aPlusIdx.methodologies.price_action.grade}, EW=${aPlusIdx.methodologies.elliott_wave.grade}`
+          : 'Technical structure synchronized',
+        score: techRes.status === 'SUCCESS' ? techRes.totalScore : 0,
+      }),
+      Promise.resolve({
+        role: 'Fundamental' as const,
+        stance: (aPlusIdx?.macroMatrix.correlationBias ?? 'NEUTRAL') as 'BULLISH' | 'BEARISH' | 'NEUTRAL',
+        aPlusMethodologyFocus: 'Macro Catalyst Correlation Matrix',
+        verdictSummary: aPlusIdx
+          ? `${aPlusIdx.macroMatrix.pairDriverLabel} (Score ${aPlusIdx.macroMatrix.externalCompositeScore})`
+          : 'Macro drivers balanced',
+        score: fundRes.status === 'SUCCESS' ? fundRes.totalScore : 0,
+      }),
+      Promise.resolve({
+        role: 'Sentiment' as const,
+        stance: (aPlusIdx?.methodologies.order_flow.direction === 'BUY' ? 'BULLISH' : aPlusIdx?.methodologies.order_flow.direction === 'SELL' ? 'BEARISH' : 'NEUTRAL') as 'BULLISH' | 'BEARISH' | 'NEUTRAL',
+        aPlusMethodologyFocus: 'Order Flow (CVD/DOM) + Quant Momentum (ATR/Z-Score)',
+        verdictSummary: aPlusIdx
+          ? `${aPlusIdx.methodologies.order_flow.summary} | Z=${aPlusIdx.quantMomentum.zScore20}`
+          : 'Momentum synchronized',
+        score: sentRes.status === 'SUCCESS' ? sentRes.totalScore : 0,
+      }),
+      Promise.resolve({
+        role: 'Risk' as const,
+        stance: (mtfGate.unifiedDirection === 'BUY' ? 'BULLISH' : mtfGate.unifiedDirection === 'SELL' ? 'BEARISH' : 'NEUTRAL') as 'BULLISH' | 'BEARISH' | 'NEUTRAL',
+        aPlusMethodologyFocus: 'Auction Market Theory (POC/VAH/VAL/AVWAP) + MTF Gate',
+        verdictSummary: aPlusIdx
+          ? `POC ${aPlusIdx.volumeProfile.poc} | MTF ${mtfGate.alignedCount}/${mtfGate.totalTimeframes} (${mtfGate.agreementRatio}%)`
+          : `MTF ${mtfGate.alignedCount}/${mtfGate.totalTimeframes}`,
+        score: riskRes.status === 'SUCCESS' ? riskRes.totalScore : 0,
+      }),
+      Promise.resolve({
+        role: 'Thesis' as const,
+        stance: (aPlusIdx?.dominantDirection === 'BUY' ? 'BULLISH' : aPlusIdx?.dominantDirection === 'SELL' ? 'BEARISH' : 'NEUTRAL') as 'BULLISH' | 'BEARISH' | 'NEUTRAL',
+        aPlusMethodologyFocus: '8-Methodology A+ Confluence Synthesis',
+        verdictSummary: aPlusIdx
+          ? `${aPlusIdx.dominantAlignedCount}/8 aligned ${aPlusIdx.dominantDirection} (${aPlusIdx.multiStrategyConfluenceScore}%)`
+          : 'Thesis synthesis compiled',
+        score: thesisRes.status === 'SUCCESS' ? thesisRes.totalScore : 0,
+      }),
+    ]);
+
+    const gateReasons: string[] = [];
+    const liveDataVerified = Boolean(brief.liveDataVerified);
+    if (!liveDataVerified) {
+      gateReasons.push('Live data feed verification pending (<16 live OHLCV bars or quote-only anchor).');
+    }
+    const multiStrategyAlignedCount = aPlusIdx?.dominantAlignedCount ?? 0;
+    const multiStrategyConfluenceScore = aPlusIdx?.multiStrategyConfluenceScore ?? 0;
+    if (multiStrategyAlignedCount < 3 || multiStrategyConfluenceScore < 65) {
+      gateReasons.push(
+        `Multi-strategy confluence below deterministic threshold (${multiStrategyAlignedCount}/8 aligned, ${multiStrategyConfluenceScore}% < 65%).`
+      );
+    }
+    if (mtfGate.conflictDetected || !mtfGate.authorized || mtfGate.alignedCount < 4) {
+      gateReasons.push(
+        mtfGate.conflictReason ||
+          `Multi-timeframe alignment below threshold (${mtfGate.alignedCount}/${mtfGate.totalTimeframes} aligned).`
+      );
+    }
+    if (compositeScore < 60) {
+      gateReasons.push(`Composite 5-agent score ${compositeScore} < 60% institutional quality floor.`);
+    }
+    const deterministicGateStatus: 'ACCEPTED' | 'REJECTED_UNVERIFIED' =
+      gateReasons.length === 0 ? 'ACCEPTED' : 'REJECTED_UNVERIFIED';
+
     if (canonSig && canonSig.symbol === resolvedSym && canonSig.haltedByCircuitBreaker) {
       signal = 'AVOID';
       grade = 'F';
       gradeDescription = `CIRCUIT BREAKER HALT: ${canonSig.invalidationReason || 'Feed staleness/drift detected.'}`;
-    } else if (mtfGate.conflictDetected || !mtfGate.authorized) {
+    } else if (deterministicGateStatus === 'REJECTED_UNVERIFIED') {
       signal = 'NEUTRAL_CAUTION';
       if (grade === 'A+' || grade === 'A' || grade === 'B') {
         grade = 'C';
       }
-      gradeDescription = `UNIFIED MTF GATEKEEPER HOLD: ${mtfGate.conflictReason || mtfGate.rationale}`;
+      gradeDescription = `QUALITY GATE HOLD (UNVERIFIED ENTRY BLOCKED): ${gateReasons[0]}`;
     } else if (canonSig && canonSig.symbol === resolvedSym) {
       if (canonSig.direction === 'HOLD') {
         signal = 'NEUTRAL_CAUTION';
@@ -331,6 +410,13 @@ export class ResearchEngineOrchestrator {
           }
         }
       }
+    } else if (
+      aPlusIdx?.dominantDirection === 'SELL' ||
+      mtfGate.unifiedDirection === 'SELL' ||
+      (techRes.status === 'SUCCESS' && techRes.trendDirection?.includes('BEARISH'))
+    ) {
+      signal = compositeScore < 55 ? 'AVOID' : 'CAUTION';
+      gradeDescription = `Institutional Bearish/Short Confluence (${multiStrategyAlignedCount}/8 A+ methodologies aligned SELL across ${mtfGate.alignedCount}/${mtfGate.totalTimeframes} MTF frames).`;
     }
 
     // Strict Mathematical Directional Invariant Guard on Research Trade Plan (prevents SELL with TP > SL)
@@ -342,7 +428,17 @@ export class ResearchEngineOrchestrator {
       tp.entryZone.min = entryRef;
       tp.entryZone.max = entryRef;
       const atrSafe = Math.max(brief.volatility.atr14 || entryRef * 0.012, entryRef * 0.002);
-      const finalIsSell = signal === 'CAUTION' || signal === 'AVOID' || (canonSig?.direction === 'SELL');
+      const techIsBearish = techRes.trendDirection.includes('BEARISH') || techRes.trendDirection.includes('SELL');
+      const finalIsSell =
+        canonSig?.direction === 'SELL'
+          ? true
+          : canonSig?.direction === 'BUY'
+            ? false
+            : signal === 'CAUTION' ||
+              signal === 'AVOID' ||
+              (deterministicGateStatus === 'ACCEPTED' &&
+                (aPlusIdx?.dominantDirection === 'SELL' || mtfGate.unifiedDirection === 'SELL')) ||
+              (signal === 'NEUTRAL_CAUTION' && techIsBearish);
       if (finalIsSell) {
         if (tp.stopLoss.price <= entryRef) {
           const riskD = Math.max(atrSafe * 0.9, Math.abs(entryRef - tp.stopLoss.price) || atrSafe * 1.3);
@@ -368,6 +464,9 @@ export class ResearchEngineOrchestrator {
       const tp1Dist = Math.abs(tp.target1.price - entryRef);
       tp.target1.riskRewardRatio = Number((tp1Dist / Math.max(slDist, 1e-6)).toFixed(2));
       tp.target2.riskRewardRatio = tp.target1.riskRewardRatio;
+      if (thesisRes.status === 'SUCCESS' && thesisRes.invalidationTrigger) {
+        thesisRes.invalidationTrigger.priceLevel = tp.stopLoss.price;
+      }
     }
 
     // -------------------------------------------------------------
@@ -445,6 +544,26 @@ export class ResearchEngineOrchestrator {
       signal,
       gradeDescription,
       all25SubScores,
+      mtfAlignment: {
+        authorized: mtfGate.authorized,
+        alignedCount: mtfGate.alignedCount,
+        totalTimeframes: mtfGate.totalTimeframes,
+        agreementRatio: mtfGate.agreementRatio,
+        unifiedDirection: mtfGate.unifiedDirection,
+        conflictDetected: mtfGate.conflictDetected,
+        conflictReason: mtfGate.conflictReason,
+        rationale: mtfGate.rationale,
+      },
+      concurrentDebate: {
+        liveDataVerified,
+        multiStrategyAlignedCount,
+        multiStrategyConfluenceScore,
+        dominantDirection: aPlusIdx?.dominantDirection ?? 'NEUTRAL',
+        deterministicGateStatus,
+        gateReasons,
+        aPlusSetupCount: aPlusIdx?.aPlusQualifiedSetups.length ?? 0,
+        roleCrossChecks,
+      },
       researchDisclaimer: 'LEGAL & RESEARCH COMPLIANCE DISCLAIMER: This platform is an automated multi-agent algorithmic research engine designed solely for institutional research, backtesting, and market observation. All analytical outputs, scores, grades, entries, and synthetic theses are strictly grounded in the real-time Chart.js WebSocket/SSE stream and community chat transcripts, strictly prohibiting hallucinated pricing. No output constitutes financial advice, recommendation, or solicitation.',
     };
 
@@ -460,6 +579,7 @@ export class ResearchEngineOrchestrator {
         candles: (brief.chartContext?.recentCandles || []) as any,
         spotPrice: brief.pricing.currentPrice,
         accountEquityUsd: options?.accountEquityUsd ?? 100_000,
+        externalGateFailures: gateReasons,
       });
 
       const extMetrics = externalSourceHub.getNormalizedMetrics(resolvedSym, 20);

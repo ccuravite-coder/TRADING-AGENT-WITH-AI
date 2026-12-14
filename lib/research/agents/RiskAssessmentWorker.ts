@@ -126,11 +126,15 @@ export class RiskAssessmentWorker {
       },
     ];
 
+    const vp = brief.aPlusSetupIndex?.volumeProfile;
+    const amtSnap = brief.aPlusSetupIndex?.methodologies.amt;
+    const amtBonus = amtSnap && amtSnap.matchedAPlusCount > 0 ? 1 : 0;
+
     // Five INVERTED 0-20 Sub-Scores (Higher = Safer / Lower Risk)
     const volatilitySafetyScore = Math.min(20, Math.max(6, Math.round(19 - atrPercent * 1.4 - (hasVolatilityTalk ? 1 : 0))));
-    const downsideProtectionScore = Math.min(20, Math.max(8, (hasStopLossTalk ? 17 : 15) + (rrRatio >= 1.8 ? 1 : 0)));
+    const downsideProtectionScore = Math.min(20, Math.max(8, (hasStopLossTalk ? 17 : 15) + (rrRatio >= 1.8 ? 1 : 0) + amtBonus));
     const macroResilienceScore = Math.min(20, Math.max(8, (hasMacroRiskTalk ? 14 : 16) + (brief.assetClass === 'METALS' ? 1 : 0)));
-    const liquidityScore = Math.min(20, Math.max(10, hasLiquidityTalk ? 17 : 18));
+    const liquidityScore = Math.min(20, Math.max(10, (hasLiquidityTalk ? 17 : 18) + (vp && vp.hvnLevels.length > 0 ? 1 : 0)));
     const riskRewardScore = Math.min(20, Math.max(7, rrRatio >= 2.2 ? 19 : rrRatio >= 1.7 ? 17 : rrRatio >= 1.3 ? 14 : 10));
 
     const totalScore =
@@ -173,6 +177,9 @@ export class RiskAssessmentWorker {
         `Live Volatility Audit (${brief.symbol}): ATR-14 = ${atr} (${atrPercent}%), Annualized Vol = ${brief.volatility.historicalVol30d}%.`,
         `Dynamic Stop & Bear Stress Test: Primary stop anchored at ${brief.pricing.currency} ${stopPrice}; deep stress floor at ${brief.pricing.currency} ${deepCorrectionPrice}.`,
         `Kelly Criterion Governance: Recommended allocation ${recommendedNav}% NAV (1:${rrRatio} R:R profile, max risk $${positionSizingKelly.maxRiskExposureDollars}).`,
+        ...(vp
+          ? [`AMT Volume Profile Guardrails: POC ${vp.poc} | Value Area [${vp.val} – ${vp.vah}] | AVWAP ${vp.anchoredVwap}.`]
+          : []),
         `Chat Risk Context (${transcript.tickerTag}): "${sampleRiskMsg.slice(0, 105)}..."`,
         `Top Risk Mitigation: ${top5RiskMatrix[0].mitigationStrategy}`,
       ],

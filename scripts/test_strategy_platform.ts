@@ -23,6 +23,7 @@ import { mt5BridgeEngine } from '../lib/mt5/MT5BridgeEngine';
 import { LiveMarketFeedManager } from '../lib/liveMarketFeed';
 import { evaluateVisionStrategies } from '../lib/research/VisionStrategiesEngine';
 import { researchEngineOrchestrator } from '../lib/research/ResearchEngineOrchestrator';
+import { evaluateEightMethodologiesAPlusIndex } from '../lib/strategy-platform/InstitutionalSetupIndex';
 import type { Candle } from '../lib/types';
 
 function assert(cond: boolean, msg: string) {
@@ -229,13 +230,36 @@ async function main() {
     unifiedMode: true,
   });
   assert((visionSummary.adapterDiagnostics?.evaluatedAdapters ?? 0) >= 5, 'VisionStrategiesEngine evaluated >=5 modular adapters');
+  assert(Boolean(visionSummary.aPlusIndex), 'VisionStrategiesEngine populated 8-methodology A+ Setup Index');
+  assert(
+    Object.keys(visionSummary.aPlusIndex!.methodologies).length === 8,
+    `Expected all 8 core methodologies indexed, got ${Object.keys(visionSummary.aPlusIndex!.methodologies).length}`
+  );
+  for (const s of visionSummary.allQualifiedSetups) {
+    assert(s.target1 === s.target2, `Single-target invariant violated on ${s.id}: target1=${s.target1} vs target2=${s.target2}`);
+  }
+
+  const aPlusStandalone = evaluateEightMethodologiesAPlusIndex({
+    symbol: 'XAU/USD',
+    timeframe: '1h',
+    candles,
+    priceDecimals: 2,
+    liveDataVerified: true,
+  });
+  assert(aPlusStandalone.methodologies.ict.allEvaluatedSetups.length === 6, 'ICT indexes Silver Bullet, AMD, SMT, OTE, Unicorn, IFVG');
+  assert(aPlusStandalone.methodologies.smc.allEvaluatedSetups.length === 5, 'SMC indexes ERL/IRL, CHoCH/MSS, Mitigation, Refined OB, Liquidity Void');
+  assert(aPlusStandalone.methodologies.price_action.allEvaluatedSetups.length === 4, 'Price Action indexes Wyckoff, QML, Stop Hunt, EQH/EQL');
+  assert(aPlusStandalone.methodologies.elliott_wave.allEvaluatedSetups.length === 2, 'Elliott Wave indexes Wave Fibs & Gartley/Crab PRZ');
+  assert(aPlusStandalone.volumeProfile.poc > 0 && aPlusStandalone.volumeProfile.anchoredVwap > 0, 'AMT computes live POC & Anchored VWAP');
 
   const researchReport = await researchEngineOrchestrator.executeFullAnalysis('XAU/USD', undefined, '1h', {
     executionMode: 'FUSION',
   });
   assert(Boolean(researchReport.strategyExecution?.immutableReportId), 'ResearchEngineOrchestrator attached immutableReportId');
   assert((researchReport.strategyExecution?.structuralStopLots ?? 0) > 0, 'ResearchEngineOrchestrator attached structuralStopLots');
-  console.log(`✅ 6. Vision & Multi-Agent Research Integration Verified (Report=${researchReport.strategyExecution?.immutableReportId})`);
+  assert((researchReport.concurrentDebate?.roleCrossChecks.length ?? 0) === 5, 'Concurrent debate evaluated all 5 subagent roles');
+  assert(Boolean(researchReport.mtfAlignment), 'ResearchEngineOrchestrator attached MTF alignment gate telemetry');
+  console.log(`✅ 6. Vision 8-Methodology A+ Index & Concurrent Research Debate Verified (Report=${researchReport.strategyExecution?.immutableReportId})`);
 
   // 7. Targeted Context & Modular File Targeting Verification
   const ctxOut = execSync(

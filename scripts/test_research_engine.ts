@@ -375,6 +375,7 @@ async function runTests() {
   console.log('\n================================================================');
   console.log('🎉 ALL ARCHITECTURAL TESTS AND WORKFLOWS PASSED WITH 100% SUCCESS!');
   console.log('================================================================');
+  process.exit(0);
 }
 
 runTests().catch(err => {

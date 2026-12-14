@@ -126,12 +126,14 @@ export class ThesisSynthesisWorker {
       exitAction: `Close ${brief.symbol} exposure immediately upon invalidation breach; re-evaluate only after structure stabilizes.`,
     };
 
+    const aPlusIdx = brief.aPlusSetupIndex;
+    const confluenceBonus = aPlusIdx && aPlusIdx.dominantAlignedCount >= 4 ? 2 : aPlusIdx && aPlusIdx.dominantAlignedCount >= 3 ? 1 : 0;
     const rr1 = technicalContext?.tradePlan?.target1?.riskRewardRatio ?? 1.8;
     const catalystClarityScore = fullText.includes('earnings') || fullText.includes('fed') || fullText.includes('catalyst') ? 18 : 15;
-    const timingScore = Math.min(20, Math.max(8, isBull ? 16 : 12) + (technicalContext && Math.abs(technicalContext.rsi14 - 50) < 18 ? 1 : 0));
+    const timingScore = Math.min(20, Math.max(8, isBull ? 16 : 12) + (technicalContext && Math.abs(technicalContext.rsi14 - 50) < 18 ? 1 : 0) + confluenceBonus);
     const asymmetryScore = Math.min(20, Math.max(8, rr1 >= 2.2 ? 19 : rr1 >= 1.7 ? 17 : 13));
-    const edgeScore = Math.min(20, Math.max(10, transcript.dominantThemes.length >= 3 ? 18 : 15));
-    const convictionScore = Math.min(20, Math.max(8, Math.round(10 + (consensusPct / 100) * 8 + (rr1 >= 1.8 ? 1 : 0))));
+    const edgeScore = Math.min(20, Math.max(10, (transcript.dominantThemes.length >= 3 ? 18 : 15) + confluenceBonus));
+    const convictionScore = Math.min(20, Math.max(8, Math.round(10 + (consensusPct / 100) * 8 + (rr1 >= 1.8 ? 1 : 0) + (aPlusIdx && aPlusIdx.liveDataVerified ? 1 : -2))));
 
     const totalScore =
       catalystClarityScore + timingScore + asymmetryScore + edgeScore + convictionScore;
@@ -164,6 +166,9 @@ export class ThesisSynthesisWorker {
         `Executive Thesis (${brief.symbol}): ${executiveThesis.slice(0, 140)}...`,
         `Single-Target Order Flow Asymmetry: Target ${brief.pricing.currency} ${activeTarget} vs SL ${brief.pricing.currency} ${invalidationLevel} (1:${rr1} R:R).`,
         `Hard Invalidation Level: ${brief.pricing.currency} ${invalidationTrigger.priceLevel} strictly derived from live chart swing structure.`,
+        ...(aPlusIdx
+          ? [`8-Methodology A+ Confluence: ${aPlusIdx.dominantAlignedCount}/8 ${aPlusIdx.dominantDirection} (${aPlusIdx.multiStrategyConfluenceScore}%) | ${aPlusIdx.aPlusQualifiedSetups.length} A+ criteria triggered.`]
+          : []),
         `Swarm Alignment Score: ${convictionScore}/20 conviction across ${transcript.tickerTag} participants and live indicators.`,
       ],
     };

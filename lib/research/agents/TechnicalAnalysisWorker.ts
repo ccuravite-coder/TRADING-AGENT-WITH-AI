@@ -273,12 +273,12 @@ export class TechnicalAnalysisWorker {
       stopLossPrice = r(Math.min(livePrice - atr * 0.95, Math.max(s1 - atr * 0.25, livePrice - atr * 1.9)));
       const riskDist = Math.max(exactEntry - stopLossPrice, atr * 0.5);
       target1Price = r(Math.max(r1 >= exactEntry + riskDist * 3.0 ? r1 : exactEntry + riskDist * 3.1, exactEntry + riskDist * 3.05));
-      target2Price = r(Math.max(r2 >= target1Price + riskDist * 1.1 ? r2 : exactEntry + riskDist * 4.4, target1Price + riskDist * 1.25));
+      target2Price = target1Price;
     } else {
       stopLossPrice = r(Math.max(livePrice + atr * 0.95, Math.min(r1 + atr * 0.25, livePrice + atr * 1.9)));
       const riskDist = Math.max(stopLossPrice - exactEntry, atr * 0.5);
       target1Price = r(Math.min(s1 <= exactEntry - riskDist * 3.0 ? s1 : exactEntry - riskDist * 3.1, exactEntry - riskDist * 3.05));
-      target2Price = r(Math.min(s2 <= target1Price - riskDist * 1.1 ? s2 : exactEntry - riskDist * 4.4, target1Price - riskDist * 1.25));
+      target2Price = target1Price;
     }
 
     const stopDistance = r(Math.abs(livePrice - stopLossPrice));
@@ -315,8 +315,24 @@ export class TechnicalAnalysisWorker {
       },
     };
 
-    // 6. Active Chart Patterns
-    const hasPatternTalk = fullText.includes('flag') || fullText.includes('triangle') || fullText.includes('fvg') || fullText.includes('channel');
+    // 6. Active Chart Patterns + Cross-Reference with Live 8-Methodology A+ Index
+    const aPlusIdx = brief.aPlusSetupIndex;
+    const techAPlusMatches = aPlusIdx
+      ? [
+          ...aPlusIdx.methodologies.ict.matchedSetups,
+          ...aPlusIdx.methodologies.smc.matchedSetups,
+          ...aPlusIdx.methodologies.price_action.matchedSetups,
+          ...aPlusIdx.methodologies.elliott_wave.matchedSetups,
+        ]
+          .filter((s) => s.isAPlusQualified)
+          .slice(0, 4)
+      : [];
+    const hasPatternTalk =
+      techAPlusMatches.length > 0 ||
+      fullText.includes('flag') ||
+      fullText.includes('triangle') ||
+      fullText.includes('fvg') ||
+      fullText.includes('channel');
     const activeChartPatterns: TechnicalAgentResult['activeChartPatterns'] = [
       {
         name: isBullBias
@@ -325,8 +341,13 @@ export class TechnicalAnalysisWorker {
         completionPercent: Math.min(95, Math.max(68, Math.round(70 + Math.abs(techBullSignals) * 5))),
         bias: isBullBias ? 'BULLISH' : 'BEARISH',
       },
+      ...techAPlusMatches.map((m) => ({
+        name: `[${m.methodologyLabel}] ${m.name}`,
+        completionPercent: m.confidenceScore,
+        bias: (m.direction === 'BUY' ? 'BULLISH' : m.direction === 'SELL' ? 'BEARISH' : 'NEUTRAL') as 'BULLISH' | 'BEARISH' | 'NEUTRAL',
+      })),
     ];
-    if (hasPatternTalk) {
+    if (hasPatternTalk && techAPlusMatches.length === 0) {
       activeChartPatterns.push({
         name: 'Community-Verified FVG / Liquidity Sweep Zone',
         completionPercent: 86,
@@ -388,6 +409,7 @@ export class TechnicalAnalysisWorker {
         6,
         Math.round(
           (hasPatternTalk ? 14 : 12) +
+            Math.min(3, techAPlusMatches.length) +
             (isSqueeze ? 2 : 0) +
             (Math.abs(techBullSignals) >= 3 ? 3 : Math.abs(techBullSignals) >= 1 ? 1 : -1) +
             (percentB >= 0.45 && percentB <= 0.88 ? 1 : 0)
@@ -413,7 +435,10 @@ export class TechnicalAnalysisWorker {
     const insights = [
       `Live Chart Structure (${brief.chartContext?.timeframe?.toUpperCase() || '1H'}): ${brief.symbol} trading at ${brief.pricing.currency} ${livePrice} (${trendDirection}, EMA alignment: ${emaAlignment}).`,
       `Active Indicator Readings: RSI-14 at ${rsi14} (${rsiCondition}), MACD ${macdCrossover} (Hist ${macdHistogram}), ATR-14 ${atr} (${brief.volatility.atrPercent}%).`,
-      `Immediate Trade Plan: Entry Trigger ${exactEntry}, SL ${stopLossPrice} (-${tradePlan.stopLoss.riskPercent}%), T1 ${target1Price} (${rr1}:1 R:R), T2 ${target2Price} (${rr2}:1 R:R).`,
+      `Immediate Trade Plan: Entry Trigger ${exactEntry}, SL ${stopLossPrice} (-${tradePlan.stopLoss.riskPercent}%), Single Target ${target1Price} (${rr1}:1 R:R).`,
+      ...(techAPlusMatches.length > 0
+        ? [`A+ Setup Index (ICT/SMC/PA/EW): ${techAPlusMatches.map((m) => `${m.categoryTag} (${m.confidenceScore}%)`).join(', ')}.`]
+        : []),
       `Chat Confluence (${transcript.tickerTag}): "${sampleChatMsg.slice(0, 105)}..."`,
     ];
 

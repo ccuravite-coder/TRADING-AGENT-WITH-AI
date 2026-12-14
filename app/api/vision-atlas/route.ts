@@ -18,6 +18,7 @@ import { geminiBackendClient } from '@/lib/ai/GeminiBackendClient';
 import { geminiStructureReasoningEngine } from '@/lib/ai/GeminiStructureReasoningEngine';
 import { strategyPlatformService } from '@/lib/strategy-platform/StrategyPlatformService';
 import { externalSourceHub } from '@/lib/connectors/ExternalSourceHub';
+import { unifiedMtfValidationEngine } from '@/lib/unifiedMtfValidationEngine';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -54,7 +55,17 @@ export async function GET(req: NextRequest) {
       symbol,
       timeframe: fetchTf,
       priceDecimals: decimals,
-      activeStrategies: ['ict', 'smc', 'price_action', 'elliott_wave', 'fusion'],
+      activeStrategies: [
+        'ict',
+        'smc',
+        'price_action',
+        'elliott_wave',
+        'amt',
+        'order_flow',
+        'quant_momentum',
+        'macro_catalyst',
+        'fusion',
+      ],
       qualityFilter,
       unifiedMode: true,
       rrTargetMode,
@@ -87,6 +98,11 @@ export async function GET(req: NextRequest) {
       payload.marketReport.executiveSummary = `${geminiVision.data.executiveSummary} (${geminiVision.data.confluenceInsight})`;
     }
     const structureParity = geminiStructureReasoningEngine.peekSynchronizedEvaluation(symbol, timeframe);
+    const mtfAlignment = unifiedMtfValidationEngine.evaluateAndGate(
+      symbol,
+      fetchTf,
+      activeCandles || []
+    );
     const activeStrategyParam = searchParams.get('strategyId') || 'fusion';
     const platformExec = await strategyPlatformService
       .executeStrategyPipeline({
@@ -104,6 +120,8 @@ export async function GET(req: NextRequest) {
       accessPass: getVisionTwoMonthAccessPass(),
       data: payload,
       strategyEvaluation,
+      aPlusIndex: strategyEvaluation.aPlusIndex ?? null,
+      mtfAlignment,
       scenarioProjection,
       structureParity,
       immutableReport: platformExec?.report ?? null,

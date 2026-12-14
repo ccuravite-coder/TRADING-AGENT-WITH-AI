@@ -2,6 +2,7 @@ import type { Candle, CurrencyPair } from '../types';
 import { computeTechnicalIndicators } from '../indicators';
 import { BASE_PRICES, getSymbolDecimals } from '../marketData';
 import { orderFlowEngine } from '../orderFlowEngine';
+import { evaluateEightMethodologiesAPlusIndex } from './InstitutionalSetupIndex';
 import type {
   AdapterEvaluationCandidate,
   AdapterPatternGeometry,
@@ -138,6 +139,15 @@ export function normalizeMarketForAdapters(params: {
   const spread = Number((atr14 * 0.04).toFixed(decimals));
   const halfSpread = spread / 2;
   const ts = last?.timestamp ?? Date.now();
+  const aPlusIndex = evaluateEightMethodologiesAPlusIndex({
+    symbol,
+    timeframe,
+    candles: safeCandles,
+    priceDecimals: decimals,
+    spotPrice,
+    externalMetrics,
+    liveDataVerified: safeCandles.length >= 16,
+  });
 
   return {
     symbol,
@@ -153,13 +163,19 @@ export function normalizeMarketForAdapters(params: {
     ema20: indicators.ema20 || spotPrice,
     ema50: indicators.ema50 || spotPrice,
     ema200: indicators.ema200 || spotPrice,
-    vwap,
-    bbBandwidthPct: indicators.bollingerBands?.bandwidth ?? 2.0,
+    vwap: aPlusIndex.volumeProfile.anchoredVwap || vwap,
+    bbBandwidthPct: aPlusIndex.quantMomentum.bbBandwidthPct || indicators.bollingerBands?.bandwidth || 2.0,
     swings,
-    orderFlow,
+    orderFlow: {
+      ...orderFlow,
+      pocPrice: aPlusIndex.volumeProfile.poc || orderFlow.pocPrice,
+      vahPrice: aPlusIndex.volumeProfile.vah || orderFlow.vahPrice,
+      valPrice: aPlusIndex.volumeProfile.val || orderFlow.valPrice,
+    },
     externalMetrics,
     sessionTag: resolveSessionTag(ts),
     timestamp: ts,
+    aPlusIndex,
   };
 }
 
@@ -339,6 +355,70 @@ function evaluatePrimitive(
     }
     case 'FUSION_MULTI_ADAPTER_QUORUM': {
       return { passed: quorumMatchCount >= 2, observedValue: quorumMatchCount };
+    }
+    case 'ICT_KILLZONE_SILVER_BULLET': {
+      const s = market.aPlusIndex?.methodologies.ict.allEvaluatedSetups.find((x) => x.setupId === 'ict_silver_bullet_killzone');
+      return { passed: Boolean(s?.detected), observedValue: s?.telemetryEvidence ?? market.sessionTag };
+    }
+    case 'ICT_AMD_POWER_OF_THREE': {
+      const s = market.aPlusIndex?.methodologies.ict.allEvaluatedSetups.find((x) => x.setupId === 'ict_amd_power_of_three');
+      return { passed: Boolean(s?.detected && s.direction === direction), observedValue: s?.telemetryEvidence ?? false };
+    }
+    case 'ICT_SMT_DIVERGENCE': {
+      const s = market.aPlusIndex?.methodologies.ict.allEvaluatedSetups.find((x) => x.setupId === 'ict_smt_divergence');
+      return { passed: Boolean(s?.detected && s.direction === direction), observedValue: s?.telemetryEvidence ?? false };
+    }
+    case 'ICT_UNICORN_BREAKER_FVG': {
+      const s = market.aPlusIndex?.methodologies.ict.allEvaluatedSetups.find((x) => x.setupId === 'ict_unicorn_model');
+      return { passed: Boolean(s?.detected && s.direction === direction), observedValue: s?.telemetryEvidence ?? false };
+    }
+    case 'ICT_INVERSION_FVG': {
+      const s = market.aPlusIndex?.methodologies.ict.allEvaluatedSetups.find((x) => x.setupId === 'ict_inversion_fvg');
+      return { passed: Boolean(s?.detected && s.direction === direction), observedValue: s?.telemetryEvidence ?? false };
+    }
+    case 'SMC_CHOCH_MSS_SHIFT': {
+      const s = market.aPlusIndex?.methodologies.smc.allEvaluatedSetups.find((x) => x.setupId === 'smc_choch_mss');
+      return { passed: Boolean(s?.detected && s.direction === direction), observedValue: s?.telemetryEvidence ?? false };
+    }
+    case 'SMC_MITIGATION_REFINED_OB': {
+      const s = market.aPlusIndex?.methodologies.smc.allEvaluatedSetups.find((x) => x.setupId === 'smc_refined_imbalance_ob');
+      return { passed: Boolean(s?.detected && s.direction === direction), observedValue: s?.telemetryEvidence ?? false };
+    }
+    case 'SMC_LIQUIDITY_VOID': {
+      const s = market.aPlusIndex?.methodologies.smc.allEvaluatedSetups.find((x) => x.setupId === 'smc_liquidity_void');
+      return { passed: Boolean(s?.detected), observedValue: s?.telemetryEvidence ?? false };
+    }
+    case 'PA_WYCKOFF_SPRING_UTAD': {
+      const s = market.aPlusIndex?.methodologies.price_action.allEvaluatedSetups.find((x) => x.setupId === 'pa_wyckoff_schematic');
+      return { passed: Boolean(s?.detected && s.direction === direction), observedValue: s?.telemetryEvidence ?? false };
+    }
+    case 'PA_QUASIMODO_REVERSAL': {
+      const s = market.aPlusIndex?.methodologies.price_action.allEvaluatedSetups.find((x) => x.setupId === 'pa_quasimodo_qml');
+      return { passed: Boolean(s?.detected && s.direction === direction), observedValue: s?.telemetryEvidence ?? false };
+    }
+    case 'PA_EQH_EQL_ENGINEERING': {
+      const s = market.aPlusIndex?.methodologies.price_action.allEvaluatedSetups.find((x) => x.setupId === 'pa_eqh_eql_engineering');
+      return { passed: Boolean(s?.detected && s.direction === direction), observedValue: s?.telemetryEvidence ?? false };
+    }
+    case 'EW_HARMONIC_GARTLEY_CRAB_PRZ': {
+      const s = market.aPlusIndex?.methodologies.elliott_wave.allEvaluatedSetups.find((x) => x.setupId === 'ew_harmonic_gartley_crab_prz');
+      return { passed: Boolean(s?.detected && s.direction === direction), observedValue: s?.telemetryEvidence ?? false };
+    }
+    case 'AMT_AVWAP_VOLUME_NODES': {
+      const m = market.aPlusIndex?.methodologies.amt;
+      return { passed: Boolean(m && m.score >= 68 && m.direction === direction), observedValue: m?.summary ?? 'AMT' };
+    }
+    case 'OF_ABSORPTION_DOM_SWEEP': {
+      const m = market.aPlusIndex?.methodologies.order_flow;
+      return { passed: Boolean(m && m.score >= 68 && m.direction === direction), observedValue: m?.summary ?? 'OrderFlow' };
+    }
+    case 'QUANT_ZSCORE_MOMENTUM': {
+      const m = market.aPlusIndex?.methodologies.quant_momentum;
+      return { passed: Boolean(m && m.score >= 66 && m.direction === direction), observedValue: `Z=${market.aPlusIndex?.quantMomentum.zScore20 ?? 0}` };
+    }
+    case 'MACRO_CATALYST_MATRIX': {
+      const m = market.aPlusIndex?.methodologies.macro_catalyst;
+      return { passed: Boolean(m && m.score >= 65 && m.direction === direction), observedValue: m?.summary ?? 'MacroMatrix' };
     }
     default:
       return { passed: false, observedValue: 'UNKNOWN' };
@@ -687,6 +767,8 @@ export class StrategyAdapterRegistry {
     this.register(new ParameterizedFrameworkAdapter('volatility-squeeze-adapter', 'FVG'));
     this.register(new ParameterizedFrameworkAdapter('harmonic-fib-adapter', 'ELLIOTT_WAVE'));
     this.register(new ParameterizedFrameworkAdapter('macro-carry-adapter', 'VWAP_ABSORPTION'));
+    this.register(new ParameterizedFrameworkAdapter('order-flow-adapter', 'VWAP_ABSORPTION'));
+    this.register(new ParameterizedFrameworkAdapter('quant-momentum-adapter', 'FVG'));
     this.register(new ParameterizedFrameworkAdapter('rule-tree-generic-adapter', 'PIN_ENGULF'));
     this.register(new FusionMetaStrategyAdapter());
   }

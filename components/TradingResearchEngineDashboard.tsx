@@ -855,12 +855,15 @@ export const TradingResearchEngineDashboard: React.FC<TradingResearchEngineDashb
               aria-label="Strategy Adapter Mode"
               className="px-2.5 py-1 rounded-lg bg-terminal-900 border border-cyan-500/40 text-cyan-200 font-mono text-[11px] font-semibold max-w-full"
             >
-              <option value="fusion">Adapter: Fusion Mode (Multi-Tree)</option>
-              <option value="ict">Adapter: ICT IPDA FVG/OTE</option>
-              <option value="smc">Adapter: SMC Order Block</option>
-              <option value="price_action">Adapter: Price Action Sweep</option>
-              <option value="elliott_wave">Adapter: Elliott Wave Impulse</option>
-              <option value="vwap_cvd_absorption">Adapter: VWAP / CVD Flow</option>
+              <option value="fusion">Adapter: Fusion Mode (8-Tree)</option>
+              <option value="ict">Adapter: ICT (Killzone/AMD/Unicorn/IFVG)</option>
+              <option value="smc">Adapter: SMC (ERL/CHoCH/OB/Void)</option>
+              <option value="price_action">Adapter: Price Action (Wyckoff/QML/EQH)</option>
+              <option value="elliott_wave">Adapter: Elliott Wave + Gartley/Crab</option>
+              <option value="vwap_cvd_absorption">Adapter: AMT (POC/VAH/VAL/AVWAP)</option>
+              <option value="order_flow_footprint">Adapter: Order Flow (CVD/DOM)</option>
+              <option value="quant_momentum_zscore">Adapter: Quant Momentum (ATR/Z-Score)</option>
+              <option value="macro_catalyst_matrix">Adapter: Macro Correlation Matrix</option>
             </select>
             <span className="px-2.5 py-1 rounded-lg bg-emerald-950/70 border border-emerald-500/40 text-emerald-300 font-mono text-[11px] font-semibold">
               LIVE SYNC: {activeSymbol} ({activeTimeframe.toUpperCase()})
@@ -1360,6 +1363,75 @@ export const TradingResearchEngineDashboard: React.FC<TradingResearchEngineDashb
                 <span className="text-slate-400 block text-[10px]">IMMUTABLE SHA256</span>
                 <strong className="text-slate-300 truncate block">{report.strategyExecution.immutableReportHash.slice(0, 14)}...</strong>
               </div>
+            </div>
+          )}
+
+          {/* 8-Methodology A+ Setup Index, Concurrent Subagent Debate & MTF Gate */}
+          {(report.concurrentDebate || report.brief.aPlusSetupIndex) && (
+            <div className="p-3.5 rounded-xl bg-terminal-950/90 border border-indigo-500/30 space-y-3 font-mono text-[11px]">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-bold text-indigo-300">8-METHODOLOGY A+ INDEX &amp; CONCURRENT ROLE DEBATE</span>
+                  {report.concurrentDebate && (
+                    <span className={`px-2 py-0.5 rounded text-[10px] font-bold border ${
+                      report.concurrentDebate.deterministicGateStatus === 'ACCEPTED'
+                        ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                        : 'bg-rose-500/20 text-rose-300 border-rose-500/40'
+                    }`}>
+                      {report.concurrentDebate.deterministicGateStatus} • {report.concurrentDebate.multiStrategyAlignedCount}/8 ({report.concurrentDebate.multiStrategyConfluenceScore}%)
+                    </span>
+                  )}
+                </div>
+                {report.mtfAlignment && (
+                  <span className={`px-2 py-0.5 rounded text-[10px] font-bold border ${
+                    report.mtfAlignment.authorized
+                      ? 'bg-cyan-500/20 text-cyan-300 border-cyan-500/40'
+                      : 'bg-amber-500/20 text-amber-300 border-amber-500/40'
+                  }`}>
+                    MTF GATE: {report.mtfAlignment.alignedCount}/{report.mtfAlignment.totalTimeframes} ({report.mtfAlignment.agreementRatio}%)
+                  </span>
+                )}
+              </div>
+
+              {report.brief.aPlusSetupIndex && (
+                <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2 text-[10px]">
+                  {Object.values(report.brief.aPlusSetupIndex.methodologies).map((m) => (
+                    <div key={m.methodologyId} className="p-2 rounded-lg bg-terminal-900 border border-terminal-border/70">
+                      <div className="flex items-center justify-between gap-1">
+                        <strong className="text-cyan-300">{m.shortTag}</strong>
+                        <span className={m.grade === 'A+' || m.grade === 'A' ? 'text-emerald-400 font-bold' : 'text-amber-300 font-bold'}>
+                          {m.grade}
+                        </span>
+                      </div>
+                      <div className="text-white font-bold mt-0.5">{m.direction} ({m.score})</div>
+                      <div className="text-[9px] text-slate-400 truncate">{m.matchedAPlusCount}/{m.totalCatalogSetups} A+</div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {report.concurrentDebate && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2 text-[10px]">
+                  {report.concurrentDebate.roleCrossChecks.map((rc) => (
+                    <div key={rc.role} className="p-2 rounded-lg bg-terminal-900/70 border border-terminal-border/60 space-y-0.5">
+                      <div className="flex items-center justify-between">
+                        <strong className="text-white">{rc.role}</strong>
+                        <span className={rc.stance === 'BULLISH' ? 'text-emerald-400' : rc.stance === 'BEARISH' ? 'text-rose-400' : 'text-amber-300'}>
+                          {rc.stance} ({rc.score})
+                        </span>
+                      </div>
+                      <div className="text-[9px] text-cyan-300 truncate">{rc.aPlusMethodologyFocus}</div>
+                      <div className="text-[9px] text-slate-400 line-clamp-2">{rc.verdictSummary}</div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {report.concurrentDebate && report.concurrentDebate.gateReasons.length > 0 && (
+                <div className="p-2 rounded bg-rose-950/40 border border-rose-500/30 text-rose-300 text-[10px]">
+                  <strong>Quality Gate Holds:</strong> {report.concurrentDebate.gateReasons.join(' | ')}
+                </div>
+              )}
             </div>
           )}
 

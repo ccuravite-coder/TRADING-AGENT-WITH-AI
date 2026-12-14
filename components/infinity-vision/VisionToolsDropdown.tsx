@@ -4,11 +4,14 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   Activity,
   ArrowLeft,
+  BarChart3,
   ChevronDown,
   ChevronRight,
+  Cpu,
   Crosshair,
   Eye,
   GitMerge,
+  Globe,
   Layers,
   ListFilter,
   Sliders,
@@ -57,6 +60,10 @@ const STRATEGY_ICONS: Record<VisionStrategyId, React.ReactNode> = {
   smc: <Layers className="w-3.5 h-3.5" />,
   price_action: <Activity className="w-3.5 h-3.5" />,
   elliott_wave: <TrendingUp className="w-3.5 h-3.5" />,
+  amt: <BarChart3 className="w-3.5 h-3.5" />,
+  order_flow: <Crosshair className="w-3.5 h-3.5" />,
+  quant_momentum: <Cpu className="w-3.5 h-3.5" />,
+  macro_catalyst: <Globe className="w-3.5 h-3.5" />,
   fusion: <GitMerge className="w-3.5 h-3.5" />,
 };
 
@@ -443,7 +450,21 @@ export const VisionToolsDropdown: React.FC<VisionToolsDropdownProps> = ({
                 </div>
               )}
 
-              {/* 5 Frameworks List matching Image 2 */}
+              {summary.aPlusIndex && (
+                <div className="px-2.5 py-1.5 rounded-lg bg-cyan-500/10 border border-cyan-500/30 text-[10px] font-mono space-y-1">
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-cyan-400">8-METHODOLOGY A+ INDEX</span>
+                    <span className="font-bold text-emerald-400">
+                      {summary.aPlusIndex.dominantAlignedCount}/8 {summary.aPlusIndex.dominantDirection} ({summary.aPlusIndex.multiStrategyConfluenceScore}%)
+                    </span>
+                  </div>
+                  <div className="text-[9px] text-slate-400 truncate">
+                    POC {summary.aPlusIndex.volumeProfile.poc} • AVWAP {summary.aPlusIndex.volumeProfile.anchoredVwap} • Z={summary.aPlusIndex.quantMomentum.zScore20}
+                  </div>
+                </div>
+              )}
+
+              {/* 8 Core Methodologies + Fusion List */}
               <div className="space-y-1">
                 {VISION_STRATEGY_METADATA.map((meta) => {
                   const isOn = unifiedMode || activeStrategies.includes(meta.id);

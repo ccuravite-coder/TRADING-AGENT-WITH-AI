@@ -27,6 +27,7 @@ export class ConfluenceRiskGate {
     market: NormalizedStrategyMarketInput;
     accountEquityUsd?: number;
     enforceStrictRejection?: boolean;
+    externalGateFailures?: string[];
   }): ConfluenceRiskGateVerdict {
     const {
       candidate,
@@ -34,6 +35,7 @@ export class ConfluenceRiskGate {
       market,
       accountEquityUsd = 100_000,
       enforceStrictRejection = true,
+      externalGateFailures = [],
     } = params;
 
     const bounds = methodology.riskBoundaries;
@@ -173,6 +175,14 @@ export class ConfluenceRiskGate {
         rejectionReasons.push(
           `Canonical Circuit Breaker Halt: ${canon.invalidationReason || 'Feed divergence detected'}`
         );
+      }
+    }
+
+    // 6. Enforce External Multi-Timeframe / Live Feed Acceptance Gate Failures
+    for (const reason of externalGateFailures) {
+      if (reason && reason.trim()) {
+        confluenceRejected = true;
+        rejectionReasons.push(reason.trim());
       }
     }
 

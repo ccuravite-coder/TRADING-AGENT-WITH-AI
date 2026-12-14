@@ -102,9 +102,18 @@ export class FundamentalAnalysisWorker {
     const momentumAdj = changePct > 0.6 ? 1 : changePct < -0.6 ? -1 : 0;
     const consensusBoost = consensusPct >= 70 ? 1 : consensusPct <= 45 ? -1 : 0;
 
+    const macroSnap = brief.aPlusSetupIndex?.methodologies.macro_catalyst;
+    const macroMatrixInfo = brief.aPlusSetupIndex?.macroMatrix;
+    const macroBiasAdj =
+      macroSnap && macroSnap.score >= 72
+        ? macroSnap.direction === 'BUY'
+          ? 1
+          : -1
+        : 0;
     const valuationScore = clampSub(
       (hasValuationTalk ? 14 : 13) +
       biasAdj +
+      macroBiasAdj +
       (isEquity ? (pegRatio < 1.35 ? 2 : pegRatio > 2.0 ? -1 : 0) : (realYieldDiff >= 0.5 ? 2 : 0)) +
       consensusBoost
     );
@@ -151,6 +160,9 @@ export class FundamentalAnalysisWorker {
       `Macro Sovereign Grounding (${brief.symbol} @ ${brief.pricing.currency} ${livePrice}): Policy rate ${brief.macro.policyInterestRate}% (${brief.macro.centralBankStance}) vs ${brief.macro.cpiInflationYoY}% CPI.`,
       `Real Yield & Carry Spread: Net differential ${metrics.realYieldDifferential}% | PPP Deviation ${metrics.purchasingPowerParityDeviationPercent}%.`,
       `Institutional Flow Bias: ${metrics.cotPositioningBias} (${consensusPct}% ${transcript.consensusSentiment} consensus across ${transcript.totalMessages} messages).`,
+      ...(macroMatrixInfo
+        ? [`Macro Correlation Matrix: ${macroMatrixInfo.pairDriverLabel} (${macroMatrixInfo.correlationBias}, Composite ${macroMatrixInfo.externalCompositeScore}, Feeds=${macroMatrixInfo.activeCatalystCount}).`]
+        : []),
       `Community Quote (${transcript.tickerTag}): "${sampleChatMsg.slice(0, 110)}..."`,
     ];
 

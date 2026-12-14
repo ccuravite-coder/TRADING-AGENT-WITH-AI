@@ -3,6 +3,8 @@
  * Universal Market Grounding across Forex, Metals, Indian Markets, and Global Equities.
  */
 
+import type { APlusSetupIndexReport } from '../strategy-platform/InstitutionalSetupIndex';
+
 export type AssetClass = 'EQUITY' | 'FOREX' | 'METALS' | 'INDIAN_MARKET';
 
 export type DefinitiveGrade = 'A+' | 'A' | 'B' | 'C' | 'D' | 'F';
@@ -176,6 +178,8 @@ export interface DiscoveryBrief {
   summary: string;
   chatTranscript?: CommunityChatTranscript;
   chartContext?: ChartLiveContext;
+  liveDataVerified?: boolean;
+  aPlusSetupIndex?: APlusSetupIndexReport;
 }
 
 // -------------------------------------------------------------
@@ -565,6 +569,34 @@ export interface ResearchReportSnapshot {
     ruleTreePassedNodes: number;
     ruleTreeTotalNodes: number;
     externalMetricsCount: number;
+  };
+
+  // Concurrent 5-Agent Role Debate & Deterministic Multi-Strategy / MTF Quality Gate
+  mtfAlignment?: {
+    authorized: boolean;
+    alignedCount: number;
+    totalTimeframes: number;
+    agreementRatio: number;
+    unifiedDirection: 'BUY' | 'SELL' | 'HOLD';
+    conflictDetected: boolean;
+    conflictReason?: string;
+    rationale: string;
+  };
+  concurrentDebate?: {
+    liveDataVerified: boolean;
+    multiStrategyAlignedCount: number;
+    multiStrategyConfluenceScore: number;
+    dominantDirection: 'BUY' | 'SELL' | 'NEUTRAL';
+    deterministicGateStatus: 'ACCEPTED' | 'REJECTED_UNVERIFIED';
+    gateReasons: string[];
+    aPlusSetupCount: number;
+    roleCrossChecks: Array<{
+      role: 'Technical' | 'Fundamental' | 'Sentiment' | 'Risk' | 'Thesis';
+      stance: 'BULLISH' | 'BEARISH' | 'NEUTRAL';
+      aPlusMethodologyFocus: string;
+      verdictSummary: string;
+      score: number;
+    }>;
   };
   
   // Disclaimer

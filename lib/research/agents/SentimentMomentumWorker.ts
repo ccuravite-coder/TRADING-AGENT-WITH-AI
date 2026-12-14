@@ -104,12 +104,19 @@ export class SentimentMomentumWorker {
       squeezeRisk: squeezeBase >= 70 ? 'EXTREME' : squeezeBase >= 54 ? 'ELEVATED' : squeezeBase >= 38 ? 'MODERATE' : 'LOW',
     };
 
-    // 2. Five Strictly Correlated 0-20 Sub-Scores (Live Chart Technicals + Live RSS News + User Chat)
+    const ofSnap = brief.aPlusSetupIndex?.methodologies.order_flow;
+    const quantSnap = brief.aPlusSetupIndex?.methodologies.quant_momentum;
+    const qMom = brief.aPlusSetupIndex?.quantMomentum;
+    const aPlusMomAdj =
+      (ofSnap && ofSnap.matchedAPlusCount > 0 ? 2 : 0) +
+      (quantSnap && quantSnap.matchedAPlusCount > 0 ? 1 : 0);
+
+    // 2. Five Strictly Correlated 0-20 Sub-Scores (Live Chart Technicals + Live RSS News + Order Flow/Quant A+ Index)
     const clampSub = (v: number) => Math.min(20, Math.max(3, Math.round(v)));
     const newsScore = clampSub(12 + (liveArticles.length > 0 ? 2 : 0) + Math.round(newsToneScore * 5));
     const socialScore = clampSub(10 + (velocityScore / 100) * 6 + Math.round(chatRatio * 3));
     const analystsScore = clampSub(11 + buyRatio * 6);
-    const institutionalScore = clampSub(12 + (volSurge >= 1.15 ? 3 : volSurge >= 0.9 ? 1 : -1) + (hasWhaleTalk ? 2 : 0) + (basePrice >= ema20 ? 1 : -2));
+    const institutionalScore = clampSub(12 + aPlusMomAdj + (volSurge >= 1.15 ? 3 : volSurge >= 0.9 ? 1 : -1) + (hasWhaleTalk ? 2 : 0) + (basePrice >= ema20 ? 1 : -2));
     const insiderShortScore = clampSub(11 + (squeezeBase / 20) + (bullBiasCombined >= 0 ? 2 : -2));
 
     const totalScore = newsScore + socialScore + analystsScore + institutionalScore + insiderShortScore;
@@ -139,6 +146,9 @@ export class SentimentMomentumWorker {
         `Room & Wire Sentiment: ${transcript.consensusSentiment} (${buySignals} Bullish vs ${sellSignals} Bearish signals across chat & ${liveArticles.length} RSS headlines, ${consensusPct}% room consensus).`,
         `Volume & Engagement: Live volume surge ${volSurge}x with ${velocityScore}/100 chat cadence.`,
         `Order-Flow Commentary: ${institutionalActivity.fiiDiiNetBias}`,
+        ...(ofSnap || qMom
+          ? [`A+ Order Flow & Quant Regimes: ${ofSnap?.summary || 'OrderFlow'} | Z-Score=${qMom?.zScore20 ?? 0} (${qMom?.regime || 'EQUILIBRIUM'}), Squeeze=${qMom?.isVolatilitySqueeze ? 'ACTIVE' : 'NORMAL'}.`]
+          : []),
         `Latest Wire/Room Context: "${topHeadline.slice(0, 110)}"`,
         `Momentum Volatility Score: ${shortInterest.shortSqueezeScore}/100 (${shortInterest.squeezeRisk}) grounded strictly in ATR% (${atrPct}%) and RSI-14 (${rsi14}).`,
       ],

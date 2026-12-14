@@ -1,4 +1,5 @@
 import type { Candle, CurrencyPair, TimeFrame } from '../types';
+import type { APlusSetupIndexReport } from './InstitutionalSetupIndex';
 
 export type StrategyFrameworkFamily =
   | 'ICT'
@@ -36,7 +37,23 @@ export type RuleConditionPrimitive =
   | 'ATR_VOLATILITY_ENVELOPE'
   | 'SESSION_KILLZONE_WINDOW'
   | 'EXTERNAL_METRIC_BIAS'
-  | 'FUSION_MULTI_ADAPTER_QUORUM';
+  | 'FUSION_MULTI_ADAPTER_QUORUM'
+  | 'ICT_KILLZONE_SILVER_BULLET'
+  | 'ICT_AMD_POWER_OF_THREE'
+  | 'ICT_SMT_DIVERGENCE'
+  | 'ICT_UNICORN_BREAKER_FVG'
+  | 'ICT_INVERSION_FVG'
+  | 'SMC_CHOCH_MSS_SHIFT'
+  | 'SMC_MITIGATION_REFINED_OB'
+  | 'SMC_LIQUIDITY_VOID'
+  | 'PA_WYCKOFF_SPRING_UTAD'
+  | 'PA_QUASIMODO_REVERSAL'
+  | 'PA_EQH_EQL_ENGINEERING'
+  | 'EW_HARMONIC_GARTLEY_CRAB_PRZ'
+  | 'AMT_AVWAP_VOLUME_NODES'
+  | 'OF_ABSORPTION_DOM_SWEEP'
+  | 'QUANT_ZSCORE_MOMENTUM'
+  | 'MACRO_CATALYST_MATRIX';
 
 export type RuleComparisonOperator = '>=' | '<=' | '>' | '<' | '==' | 'BETWEEN' | 'TRUTH';
 
@@ -209,6 +226,7 @@ export interface NormalizedStrategyMarketInput {
   externalMetrics: NormalizedExternalMetric[];
   sessionTag: 'LONDON' | 'NEW_YORK' | 'ASIAN' | 'OVERLAP' | 'GLOBAL';
   timestamp: number;
+  aPlusIndex?: APlusSetupIndexReport;
 }
 
 export interface RuleTreeNodeTrace {

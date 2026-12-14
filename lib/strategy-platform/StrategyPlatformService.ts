@@ -45,6 +45,7 @@ export class StrategyPlatformService {
     spotPrice?: number;
     accountEquityUsd?: number;
     syncCorpusFirst?: boolean;
+    externalGateFailures?: string[];
   }): Promise<StrategyExecutionEnvelope> {
     await postgresHybridStore.ensureReady();
     if (params.syncCorpusFirst) {
@@ -97,6 +98,7 @@ export class StrategyPlatformService {
         methodology: fusionDoc,
         market,
         accountEquityUsd: params.accountEquityUsd,
+        externalGateFailures: params.externalGateFailures,
       });
       const mode: ImmutableExecutionReport['executionMode'] =
         params.executionMode === 'MULTI_AGENT' ? 'MULTI_AGENT' : 'FUSION';
@@ -131,6 +133,7 @@ export class StrategyPlatformService {
       methodology,
       market,
       accountEquityUsd: params.accountEquityUsd,
+      externalGateFailures: params.externalGateFailures,
     });
     const report = immutableReportHub.generateAndPropagateReport({
       executionMode: 'SINGLE_STRATEGY',

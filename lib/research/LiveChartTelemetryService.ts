@@ -496,11 +496,15 @@ export class LiveChartTelemetryService {
     }
     const lastUpstreamCandle = candles.length > 0 ? candles[candles.length - 1] : undefined;
 
+    const canonicalPrice =
+      resolved.symbol in BASE_PRICES
+        ? LiveMarketFeedManager.getCanonicalPrice(resolved.symbol as CurrencyPair)
+        : 0;
     const livePrice =
       tvData?.close ||
       lastUpstreamCandle?.close ||
       yfData.livePrice ||
-      resolved.fallbackPrice;
+      (canonicalPrice > 0 ? canonicalPrice : resolved.fallbackPrice);
 
     // If upstream historical bars are unavailable (offline sandbox), anchor cleanly to live quote without synthetic wave generation
     if (candles.length === 0) {
@@ -610,7 +614,16 @@ export class LiveChartTelemetryService {
       indicatorReadings,
       recentCandles: finalCandles,
       priceScale,
-      source: binanceBars.length >= 10 ? 'BINANCE_SPOT' : tvData ? 'INSTITUTIONAL_WEBSOCKET' : yfData.candles.length > 0 ? 'YAHOO_FINANCE' : 'QUOTE_ONLY_ANCHOR',
+      source:
+        binanceBars.length >= 10
+          ? 'BINANCE_SPOT'
+          : tvData
+          ? 'INSTITUTIONAL_WEBSOCKET'
+          : yfData.candles.length > 0
+          ? 'YAHOO_FINANCE'
+          : canonicalPrice > 0 && candles.length >= 10
+          ? 'CHART_WIDGET_EVENT'
+          : 'QUOTE_ONLY_ANCHOR',
       timestamp: now,
     };
 

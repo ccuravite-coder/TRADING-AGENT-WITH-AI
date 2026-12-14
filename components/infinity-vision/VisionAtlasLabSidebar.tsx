@@ -484,6 +484,19 @@ export const VisionAtlasLabSidebar: React.FC<VisionAtlasLabSidebarProps> = ({
               SHA256: {report.strategyExecution.immutableReportHash.slice(0, 16)}... • Ext Metrics:{' '}
               {report.strategyExecution.externalMetricsCount}
             </div>
+            {report.concurrentDebate && (
+              <div className="pt-1 border-t border-cyan-500/20 flex items-center justify-between text-[9px]">
+                <span className="text-slate-400">
+                  8-Method A+: <strong className="text-cyan-400">{report.concurrentDebate.multiStrategyAlignedCount}/8</strong>
+                </span>
+                <span className="text-slate-400">
+                  MTF: <strong className="text-emerald-400">{report.mtfAlignment?.alignedCount ?? 0}/{report.mtfAlignment?.totalTimeframes ?? 6}</strong>
+                </span>
+                <strong className={report.concurrentDebate.deterministicGateStatus === 'ACCEPTED' ? 'text-emerald-400' : 'text-rose-400'}>
+                  {report.concurrentDebate.deterministicGateStatus}
+                </strong>
+              </div>
+            )}
           </div>
         )}
       </div>
