@@ -65,6 +65,7 @@ import { knowledgeEngine } from '@/lib/knowledge/KnowledgeEngine';
 import { StrategyPlatformPanel } from './StrategyPlatformPanel';
 import { diagnosticReasoningEngine } from '@/lib/diagnosticReasoningEngine';
 import { InfinityVisionWorkspace } from './infinity-vision/InfinityVisionWorkspace';
+import { VisionErrorBoundary } from './infinity-vision/VisionErrorBoundary';
 import { InteractiveEntryCard } from './charts/InteractiveEntryCard';
 
 export interface VisionAtlasWorkspaceProps {
@@ -390,7 +391,7 @@ export const VisionAtlasWorkspace: React.FC<VisionAtlasWorkspaceProps> = ({
   // Baseline Candles to display
   const rawHistoricalCandles = initialCandles && initialCandles.length >= 10
     ? initialCandles.slice(-45)
-    : (payload?.scenarioSimulations[0]?.projectedCandles || []).slice(0, 30);
+    : (payload?.scenarioSimulations?.[0]?.projectedCandles || []).slice(0, 30);
 
   const displayedSyntheticCandles = (isSimulationActive && activeScenario)
     ? activeScenario.projectedCandles.slice(0, simulatedCandleIndex)
@@ -399,30 +400,36 @@ export const VisionAtlasWorkspace: React.FC<VisionAtlasWorkspaceProps> = ({
   const allVisibleCandles = [...rawHistoricalCandles, ...displayedSyntheticCandles];
 
   // Active step in narration
-  const activeNarrationStep = payload?.narrationQueue[currentStepIndex];
+  const activeNarrationStep = payload?.narrationQueue?.[currentStepIndex];
 
   if (workspaceMode === 'infinity-vision') {
     return (
       <div className="relative w-full rounded-xl border border-terminal-border bg-terminal-950/90 shadow-xl overflow-visible">
-        <InfinityVisionWorkspace
-          pair={selectedPair}
-          timeframe={selectedTimeframe}
-          candles={initialCandles}
-          onSelectPair={(p) => {
-            setSelectedPair(p);
-            if (onSelectPair) onSelectPair(p);
-          }}
-          onSelectTimeframe={(tf) => {
-            setSelectedTimeframe(tf);
-            if (onSelectTimeframe) onSelectTimeframe(tf);
-          }}
-          onClose={onClose}
-          onOpenJournal={onOpenJournal}
-          onOpenMatrix={() => setWorkspaceMode('confluence-matrix')}
-          onSyncToTerminal={onSyncToTerminal}
+        <VisionErrorBoundary
+          title="Infinity Vision Terminal"
           theme={theme}
-          onToggleTheme={onToggleTheme}
-        />
+          resetKey={`${selectedPair}-${selectedTimeframe}-${workspaceMode}`}
+        >
+          <InfinityVisionWorkspace
+            pair={selectedPair}
+            timeframe={selectedTimeframe}
+            candles={initialCandles}
+            onSelectPair={(p) => {
+              setSelectedPair(p);
+              if (onSelectPair) onSelectPair(p);
+            }}
+            onSelectTimeframe={(tf) => {
+              setSelectedTimeframe(tf);
+              if (onSelectTimeframe) onSelectTimeframe(tf);
+            }}
+            onClose={onClose}
+            onOpenJournal={onOpenJournal}
+            onOpenMatrix={() => setWorkspaceMode('confluence-matrix')}
+            onSyncToTerminal={onSyncToTerminal}
+            theme={theme}
+            onToggleTheme={onToggleTheme}
+          />
+        </VisionErrorBoundary>
       </div>
     );
   }
@@ -592,19 +599,19 @@ export const VisionAtlasWorkspace: React.FC<VisionAtlasWorkspaceProps> = ({
               </span>
               <span className="text-slate-500">•</span>
               <span className="text-slate-400">
-                QUOTE: <strong className="text-cyan-300 font-bold">${payload?.telemetry.currentPrice}</strong>
+                QUOTE: <strong className="text-cyan-300 font-bold">${payload?.telemetry?.currentPrice ?? '--'}</strong>
               </span>
               <span className={`px-2 py-0.5 rounded text-[10px] font-bold flex items-center gap-1 ${
-                (payload?.multiFactorConfluence?.directionalBias || payload?.telemetry.directionalBias) === 'BULLISH'
+                (payload?.multiFactorConfluence?.directionalBias || payload?.telemetry?.directionalBias) === 'BULLISH'
                   ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
                   : 'bg-rose-500/20 text-rose-400 border border-rose-500/30'
               }`}>
-                {(payload?.multiFactorConfluence?.directionalBias || payload?.telemetry.directionalBias) === 'BULLISH' ? (
+                {(payload?.multiFactorConfluence?.directionalBias || payload?.telemetry?.directionalBias) === 'BULLISH' ? (
                   <TrendingUp className="w-3 h-3 text-emerald-400" />
                 ) : (
                   <TrendingDown className="w-3 h-3 text-rose-400" />
                 )}
-                {payload?.multiFactorConfluence?.directionalBias || payload?.telemetry.directionalBias} CONFLUENCE ({payload?.telemetry.trendStrengthPercent}%)
+                {payload?.multiFactorConfluence?.directionalBias || payload?.telemetry?.directionalBias || 'NEUTRAL'} CONFLUENCE ({payload?.telemetry?.trendStrengthPercent ?? 0}%)
               </span>
               <span className="hidden xl:inline-flex px-2 py-0.5 rounded text-[10px] bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 font-medium truncate max-w-[280px]">
                 {payload?.multiFactorConfluence?.activeSetupName || 'Multi-Factor Institutional Quant Setup'}
@@ -670,7 +677,7 @@ export const VisionAtlasWorkspace: React.FC<VisionAtlasWorkspaceProps> = ({
               <div className="hidden sm:flex items-center gap-2 bg-terminal-950/80 px-2.5 py-1 rounded-lg border border-terminal-border text-[11px]">
                 <span className="text-slate-400 font-mono">SCORE:</span>
                 <span className="font-bold text-cyan-300 font-mono">
-                  {payload?.multiFactorConfluence?.compositeScore || payload?.confidenceBreakdown.percentage || 94.2}%
+                  {payload?.multiFactorConfluence?.compositeScore ?? payload?.confidenceBreakdown?.percentage ?? 94.2}%
                 </span>
                 <span className="px-1.5 py-0.2 rounded bg-cyan-500/20 text-cyan-300 font-bold text-[10px] border border-cyan-500/40">
                   GRADE {payload?.multiFactorConfluence?.grade || 'A+'}
@@ -680,13 +687,13 @@ export const VisionAtlasWorkspace: React.FC<VisionAtlasWorkspaceProps> = ({
               {onSyncToTerminal && (
                 <button
                   onClick={() => {
-                    const direction = (payload?.multiFactorConfluence?.directionalBias || payload?.telemetry.directionalBias) === 'BEARISH' ? 'SELL' : 'BUY';
+                    const direction = (payload?.multiFactorConfluence?.directionalBias || payload?.telemetry?.directionalBias) === 'BEARISH' ? 'SELL' : 'BUY';
                     onSyncToTerminal({
                       symbol: selectedPair,
                       direction,
-                      entry: payload?.executionBlueprint.recommendedEntry || payload?.telemetry.currentPrice || 0,
-                      stopLoss: payload?.executionBlueprint.hardStopLoss || 0,
-                      takeProfit: payload?.executionBlueprint.takeProfit1 || 0,
+                      entry: payload?.executionBlueprint?.recommendedEntry || payload?.telemetry?.currentPrice || 0,
+                      stopLoss: payload?.executionBlueprint?.hardStopLoss || 0,
+                      takeProfit: payload?.executionBlueprint?.takeProfit1 || 0,
                     });
                   }}
                   className="px-3 py-1.5 rounded-lg bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-mono text-xs font-bold flex items-center gap-1.5 transition-all shadow-md shadow-emerald-950 border border-emerald-400/40"
@@ -791,7 +798,7 @@ export const VisionAtlasWorkspace: React.FC<VisionAtlasWorkspaceProps> = ({
                         />
                         <div
                           className="h-full bg-gradient-to-r from-indigo-500 to-purple-500 transition-all duration-300"
-                          style={{ width: `${100 - (userTechWeightAdjustment ?? payload?.multiFactorConfluence?.dynamicWeights.technicalWeight ?? 50)}%` }}
+                          style={{ width: `${100 - (userTechWeightAdjustment ?? payload?.multiFactorConfluence?.dynamicWeights?.technicalWeight ?? 50)}%` }}
                         />
                       </div>
 
@@ -803,17 +810,17 @@ export const VisionAtlasWorkspace: React.FC<VisionAtlasWorkspaceProps> = ({
                             type="range"
                             min="20"
                             max="80"
-                            value={userTechWeightAdjustment ?? payload?.multiFactorConfluence?.dynamicWeights.technicalWeight ?? 50}
+                            value={userTechWeightAdjustment ?? payload?.multiFactorConfluence?.dynamicWeights?.technicalWeight ?? 50}
                             onChange={(e) => setUserTechWeightAdjustment(Number(e.target.value))}
                             className="w-24 sm:w-32 accent-cyan-400 h-1 bg-terminal-700 rounded cursor-pointer"
                           />
                         </div>
                         <div className="flex items-center gap-1.5 flex-wrap">
                           <span className="px-2 py-0.5 rounded bg-terminal-800 border border-terminal-border text-slate-300">
-                            FII/FPI Flow: <strong>{payload?.multiFactorConfluence?.dynamicWeights.flowWeight || 25}%</strong>
+                            FII/FPI Flow: <strong>{payload?.multiFactorConfluence?.dynamicWeights?.flowWeight ?? 25}%</strong>
                           </span>
                           <span className="px-2 py-0.5 rounded bg-terminal-800 border border-terminal-border text-slate-300">
-                            Central Bank: <strong>{payload?.multiFactorConfluence?.dynamicWeights.centralBankWeight || 25}%</strong>
+                            Central Bank: <strong>{payload?.multiFactorConfluence?.dynamicWeights?.centralBankWeight ?? 25}%</strong>
                           </span>
                         </div>
                       </div>
@@ -821,7 +828,7 @@ export const VisionAtlasWorkspace: React.FC<VisionAtlasWorkspaceProps> = ({
                       {/* Dynamic Institutional Calibration Rationale Banner */}
                       <div className="p-2 bg-cyan-950/30 border border-cyan-500/20 rounded-lg text-[11px] text-cyan-200/90 font-mono flex items-start gap-2">
                         <Sparkles className="w-3.5 h-3.5 text-cyan-400 shrink-0 mt-0.5" />
-                        <span>{payload?.multiFactorConfluence?.dynamicWeights.rationale || 'Weights dynamically allocated across 720 verified technical heuristics, 627 fundamental models, and 107 candlestick setups (1,454 total after 786 pruned) based on live asset class and market regime.'}</span>
+                        <span>{payload?.multiFactorConfluence?.dynamicWeights?.rationale || 'Weights dynamically allocated across verified institutional setup definitions based on live asset class and market regime.'}</span>
                       </div>
                     </div>
                   </div>
@@ -831,25 +838,25 @@ export const VisionAtlasWorkspace: React.FC<VisionAtlasWorkspaceProps> = ({
                     <div className="p-2.5 bg-terminal-950/70 border border-terminal-border/80 rounded-lg space-y-0.5">
                       <div className="text-[10px] text-slate-400 uppercase">{knowledgeEngine.getTotalStats().technicalCount} Technical Rules</div>
                       <div className="text-white font-bold flex items-center gap-1.5">
-                        <span className="text-cyan-300">{Math.min(knowledgeEngine.getTotalStats().technicalCount, payload?.multiFactorConfluence?.technicalStream.passingRulesCount || 612)}</span>
+                        <span className="text-cyan-300">{Math.min(knowledgeEngine.getTotalStats().technicalCount, payload?.multiFactorConfluence?.technicalStream?.passingRulesCount ?? 612)}</span>
                         <span className="text-slate-500">/ {knowledgeEngine.getTotalStats().technicalCount} Passing</span>
-                        <span className="text-[10px] text-emerald-400">({payload?.multiFactorConfluence?.technicalStream.streamConfidence || 93.1}%)</span>
+                        <span className="text-[10px] text-emerald-400">({payload?.multiFactorConfluence?.technicalStream?.streamConfidence ?? 93.1}%)</span>
                       </div>
                     </div>
 
                     <div className="p-2.5 bg-terminal-950/70 border border-terminal-border/80 rounded-lg space-y-0.5">
                       <div className="text-[10px] text-slate-400 uppercase">{knowledgeEngine.getTotalStats().fundamentalCount} Fundamental Models</div>
                       <div className="text-white font-bold flex items-center gap-1.5">
-                        <span className="text-indigo-300">{Math.min(knowledgeEngine.getTotalStats().fundamentalCount, payload?.multiFactorConfluence?.fundamentalStream.passingRulesCount || 542)}</span>
+                        <span className="text-indigo-300">{Math.min(knowledgeEngine.getTotalStats().fundamentalCount, payload?.multiFactorConfluence?.fundamentalStream?.passingRulesCount ?? 542)}</span>
                         <span className="text-slate-500">/ {knowledgeEngine.getTotalStats().fundamentalCount} Supportive</span>
-                        <span className="text-[10px] text-emerald-400">({payload?.multiFactorConfluence?.fundamentalStream.streamConfidence || 91.8}%)</span>
+                        <span className="text-[10px] text-emerald-400">({payload?.multiFactorConfluence?.fundamentalStream?.streamConfidence ?? 91.8}%)</span>
                       </div>
                     </div>
 
                     <div className="p-2.5 bg-terminal-950/70 border border-terminal-border/80 rounded-lg space-y-0.5">
                       <div className="text-[10px] text-slate-400 uppercase">FII/FPI Institutional Flow</div>
                       <div className="text-emerald-400 font-bold flex items-center gap-1.5">
-                        <span>{payload?.multiFactorConfluence?.fundamentalStream.indianMarketDynamics.fiiFpiNetCashFlowCr && payload.multiFactorConfluence.fundamentalStream.indianMarketDynamics.fiiFpiNetCashFlowCr > 0 ? '+' : ''}₹{payload?.multiFactorConfluence?.fundamentalStream.indianMarketDynamics.fiiFpiNetCashFlowCr || 2340} Cr</span>
+                        <span>{(payload?.multiFactorConfluence?.fundamentalStream?.indianMarketDynamics?.fiiFpiNetCashFlowCr ?? 0) > 0 ? '+' : ''}₹{payload?.multiFactorConfluence?.fundamentalStream?.indianMarketDynamics?.fiiFpiNetCashFlowCr ?? 2340} Cr</span>
                         <span className="text-[10px] text-slate-400">Net Cash Inflow</span>
                       </div>
                     </div>
@@ -857,7 +864,7 @@ export const VisionAtlasWorkspace: React.FC<VisionAtlasWorkspaceProps> = ({
                     <div className="p-2.5 bg-terminal-950/70 border border-terminal-border/80 rounded-lg space-y-0.5">
                       <div className="text-[10px] text-slate-400 uppercase">Central Bank Stance</div>
                       <div className="text-cyan-300 font-bold truncate">
-                        {payload?.multiFactorConfluence?.fundamentalStream.centralBankPolicyStance.rateSpreadDirection || 'Accommodative Liquidity'}
+                        {payload?.multiFactorConfluence?.fundamentalStream?.centralBankPolicyStance?.rateSpreadDirection || 'Accommodative Liquidity'}
                       </div>
                     </div>
                   </div>
@@ -954,34 +961,34 @@ export const VisionAtlasWorkspace: React.FC<VisionAtlasWorkspaceProps> = ({
                         <div className="p-2 bg-terminal-900 border border-terminal-border rounded flex items-center justify-between">
                           <span className="text-slate-400">FII Net Cash:</span>
                           <span className="font-bold text-emerald-400">
-                            {payload?.multiFactorConfluence?.fundamentalStream.indianMarketDynamics.fiiFpiNetCashFlowCr && payload.multiFactorConfluence.fundamentalStream.indianMarketDynamics.fiiFpiNetCashFlowCr > 0 ? '+' : ''}₹{payload?.multiFactorConfluence?.fundamentalStream.indianMarketDynamics.fiiFpiNetCashFlowCr || 2340} Cr
+                            {(payload?.multiFactorConfluence?.fundamentalStream?.indianMarketDynamics?.fiiFpiNetCashFlowCr ?? 0) > 0 ? '+' : ''}₹{payload?.multiFactorConfluence?.fundamentalStream?.indianMarketDynamics?.fiiFpiNetCashFlowCr ?? 2340} Cr
                           </span>
                         </div>
 
                         <div className="p-2 bg-terminal-900 border border-terminal-border rounded flex items-center justify-between">
                           <span className="text-slate-400">DII SIP Support:</span>
                           <span className="font-bold text-cyan-300">
-                            +₹{payload?.multiFactorConfluence?.fundamentalStream.indianMarketDynamics.diiNetCashFlowCr || 1980} Cr
+                            +₹{payload?.multiFactorConfluence?.fundamentalStream?.indianMarketDynamics?.diiNetCashFlowCr ?? 1980} Cr
                           </span>
                         </div>
 
                         <div className="p-2 bg-terminal-900 border border-terminal-border rounded flex items-center justify-between">
                           <span className="text-slate-400">F&O Long/Short:</span>
                           <span className="font-bold text-emerald-400">
-                            {payload?.multiFactorConfluence?.fundamentalStream.indianMarketDynamics.fiiIndexLongShortRatio || 1.38}x (Bullish)
+                            {payload?.multiFactorConfluence?.fundamentalStream?.indianMarketDynamics?.fiiIndexLongShortRatio ?? 1.38}x (Bullish)
                           </span>
                         </div>
 
                         <div className="p-2 bg-terminal-900 border border-terminal-border rounded flex items-center justify-between">
                           <span className="text-slate-400">India VIX:</span>
                           <span className="font-bold text-cyan-300">
-                            {payload?.multiFactorConfluence?.fundamentalStream.indianMarketDynamics.indiaVix || 13.2} (Low Vol)
+                            {payload?.multiFactorConfluence?.fundamentalStream?.indianMarketDynamics?.indiaVix ?? 13.2} (Low Vol)
                           </span>
                         </div>
                       </div>
 
                       <div className="text-[10px] text-slate-400 leading-snug">
-                        {payload?.multiFactorConfluence?.fundamentalStream.indianMarketDynamics.corporateEarningsImpact || 'Banking NII and capital goods expansions offset global headwinds with strong domestic cash market absorption.'}
+                        {payload?.multiFactorConfluence?.fundamentalStream?.indianMarketDynamics?.corporateEarningsImpact || 'Banking NII and capital goods expansions offset global headwinds with strong domestic cash market absorption.'}
                       </div>
                     </div>
 
@@ -1060,22 +1067,22 @@ export const VisionAtlasWorkspace: React.FC<VisionAtlasWorkspaceProps> = ({
                       </div>
 
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1.5 pt-1">
-                        {payload?.multiFactorConfluence?.technicalStream.subcategories && Object.entries(payload.multiFactorConfluence.technicalStream.subcategories).map(([name, cat]) => (
+                        {payload?.multiFactorConfluence?.technicalStream?.subcategories && Object.entries(payload.multiFactorConfluence.technicalStream.subcategories).map(([name, cat]) => (
                           <div key={name} className="space-y-0.5">
                             <div className="flex items-center justify-between text-[10px]">
                               <span className="text-slate-300 truncate max-w-[170px]">{name}</span>
-                              <span className="font-bold text-cyan-300">{cat.score}%</span>
+                              <span className="font-bold text-cyan-300">{cat?.score ?? 0}%</span>
                             </div>
                             <div className="w-full h-1.5 bg-terminal-800 rounded-full overflow-hidden">
                               <div
                                 className={`h-full rounded-full transition-all duration-500 ${
-                                  cat.bias === 'BULLISH'
+                                  cat?.bias === 'BULLISH'
                                     ? 'bg-gradient-to-r from-emerald-500 to-teal-400'
-                                    : cat.bias === 'BEARISH'
+                                    : cat?.bias === 'BEARISH'
                                     ? 'bg-gradient-to-r from-rose-500 to-red-400'
                                     : 'bg-slate-600'
                                 }`}
-                                style={{ width: `${cat.score}%` }}
+                                style={{ width: `${cat?.score ?? 0}%` }}
                               />
                             </div>
                           </div>
@@ -1091,13 +1098,13 @@ export const VisionAtlasWorkspace: React.FC<VisionAtlasWorkspaceProps> = ({
                           <span>MATHEMATICAL EXECUTION BLUEPRINT</span>
                         </span>
                         <div className="flex items-center gap-1.5">
-                          {payload?.executionBlueprint.recommendedLotSize && (
+                          {payload?.executionBlueprint?.recommendedLotSize && (
                             <span className="px-2 py-0.5 rounded bg-cyan-500/20 text-cyan-300 text-[10px] font-bold border border-cyan-500/40">
-                              TIER {payload.executionBlueprint.gradingTier || payload.multiFactorConfluence?.grade || 'A'} • {payload.executionBlueprint.recommendedLotSize} LOTS
+                              TIER {payload?.executionBlueprint?.gradingTier || payload?.multiFactorConfluence?.grade || 'A'} • {payload?.executionBlueprint?.recommendedLotSize} LOTS
                             </span>
                           )}
                           <span className="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 text-[10px] font-bold border border-emerald-500/40">
-                            R:R {payload?.executionBlueprint.riskRewardRatio || 2.85}x
+                            R:R {payload?.executionBlueprint?.riskRewardRatio || 2.85}x
                           </span>
                         </div>
                       </div>
@@ -1106,7 +1113,7 @@ export const VisionAtlasWorkspace: React.FC<VisionAtlasWorkspaceProps> = ({
                         <div className="p-2 bg-terminal-950 border border-terminal-border rounded space-y-0.5">
                           <div className="text-[10px] text-slate-400">RECOMMENDED ENTRY</div>
                           <div className="font-bold text-cyan-300">
-                            ${payload?.executionBlueprint.recommendedEntry || payload?.telemetry.currentPrice}
+                            ${payload?.executionBlueprint?.recommendedEntry || payload?.telemetry?.currentPrice || 0}
                           </div>
                           <div className="text-[9px] text-slate-500">
                             Single-Point Trigger
@@ -1116,38 +1123,38 @@ export const VisionAtlasWorkspace: React.FC<VisionAtlasWorkspaceProps> = ({
                         <div className="p-2 bg-terminal-950 border border-rose-500/30 rounded space-y-0.5">
                           <div className="text-[10px] text-rose-300">HARD STOP LOSS</div>
                           <div className="font-bold text-rose-400">
-                            ${payload?.executionBlueprint.hardStopLoss}
+                            ${payload?.executionBlueprint?.hardStopLoss ?? 0}
                           </div>
                           <div className="text-[9px] text-slate-500">Structural Invalidation</div>
                         </div>
 
                         <div className="p-2 bg-terminal-950 border border-emerald-500/30 rounded space-y-0.5">
-                          <div className="text-[10px] text-emerald-300">TAKE PROFIT 1</div>
+                          <div className="text-[10px] text-emerald-300">TAKE PROFIT (SINGLE TARGET)</div>
                           <div className="font-bold text-emerald-400">
-                            ${payload?.executionBlueprint.takeProfit1}
+                            ${payload?.executionBlueprint?.takeProfit1 ?? 0}
                           </div>
-                          <div className="text-[9px] text-slate-500">1:1.5 RR</div>
+                          <div className="text-[9px] text-slate-500">1:{payload?.executionBlueprint?.riskRewardRatio || 2.85} RR</div>
                         </div>
 
                         <div className="p-2 bg-terminal-950 border border-emerald-500/30 rounded space-y-0.5">
-                          <div className="text-[10px] text-emerald-300">TAKE PROFIT 2 / 3</div>
+                          <div className="text-[10px] text-emerald-300">SINGLE-TARGET PARITY</div>
                           <div className="font-bold text-emerald-400">
-                            ${payload?.executionBlueprint.takeProfit2}
+                            ${payload?.executionBlueprint?.takeProfit1 ?? 0}
                           </div>
-                          <div className="text-[9px] text-slate-500">${payload?.executionBlueprint.takeProfit3} Max</div>
+                          <div className="text-[9px] text-slate-500">Strict Single-Target Output</div>
                         </div>
                       </div>
 
                       {onSyncToTerminal && (
                         <button
                           onClick={() => {
-                            const direction = (payload?.multiFactorConfluence?.directionalBias || payload?.telemetry.directionalBias) === 'BEARISH' ? 'SELL' : 'BUY';
+                            const direction = (payload?.multiFactorConfluence?.directionalBias || payload?.telemetry?.directionalBias) === 'BEARISH' ? 'SELL' : 'BUY';
                             onSyncToTerminal({
                               symbol: selectedPair,
                               direction,
-                              entry: payload?.executionBlueprint.recommendedEntry || 0,
-                              stopLoss: payload?.executionBlueprint.hardStopLoss || 0,
-                              takeProfit: payload?.executionBlueprint.takeProfit1 || 0,
+                              entry: payload?.executionBlueprint?.recommendedEntry || payload?.telemetry?.currentPrice || 0,
+                              stopLoss: payload?.executionBlueprint?.hardStopLoss || 0,
+                              takeProfit: payload?.executionBlueprint?.takeProfit1 || 0,
                             });
                           }}
                           className="w-full py-2 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white font-mono font-bold text-xs flex items-center justify-center gap-2 transition-all shadow-md"
@@ -1161,7 +1168,7 @@ export const VisionAtlasWorkspace: React.FC<VisionAtlasWorkspaceProps> = ({
                     {/* Top Matched Technical Rules */}
                     <div className="space-y-1.5 font-mono">
                       <div className="text-[11px] font-bold text-slate-300 flex items-center justify-between">
-                        <span>TOP ACTIVE TECHNICAL HEURISTICS ({payload?.multiFactorConfluence?.technicalStream.topMatchedRules.length || 0})</span>
+                        <span>TOP ACTIVE TECHNICAL HEURISTICS ({payload?.multiFactorConfluence?.technicalStream?.topMatchedRules?.length || 0})</span>
                         <span className="text-[10px] text-slate-400">Citations from 720 Verified Rules</span>
                       </div>
                       <div className="space-y-1.5">
@@ -1884,7 +1891,7 @@ export const VisionAtlasWorkspace: React.FC<VisionAtlasWorkspaceProps> = ({
                   }}
                   className="w-full bg-terminal-900 border border-terminal-border rounded p-1.5 text-xs text-white focus:outline-none focus:border-amber-400"
                 >
-                  {payload?.scenarioSimulations.map(s => {
+                  {(payload?.scenarioSimulations ?? []).map(s => {
                     const isHighGrade = s.isActionable;
                     return (
                       <option key={s.id} value={s.id} className="bg-terminal-900 text-white">

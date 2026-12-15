@@ -384,7 +384,8 @@ function evaluateDetectorOnBar(
   atr: number,
   avgVol: number,
   ema20: number,
-  zScore20: number
+  zScore20: number,
+  _ema50?: number
 ): { side: 'BUY' | 'SELL' | null; anchorStop: number } {
   const c = candles[i];
   const p = candles[i - 1];
@@ -399,21 +400,25 @@ function evaluateDetectorOnBar(
   const priorLow = Math.min(...look.map((x) => x.low));
   const priorHigh = Math.max(...look.map((x) => x.high));
   const bullSweep =
-    (p.low < priorLow - atr * 0.1 && p.close > priorLow && c.close > c.open) ||
-    (c.low < priorLow - atr * 0.1 && c.close > priorLow + atr * 0.1 && c.close > c.open);
+    ((p.low < priorLow - atr * 0.1 && p.close > priorLow) ||
+      (c.low < priorLow - atr * 0.1 && c.close > priorLow + atr * 0.1)) &&
+    c.close > c.open &&
+    c.close > ema20;
   const bearSweep =
-    (p.high > priorHigh + atr * 0.1 && p.close < priorHigh && c.close < c.open) ||
-    (c.high > priorHigh + atr * 0.1 && c.close < priorHigh - atr * 0.1 && c.close < c.open);
+    ((p.high > priorHigh + atr * 0.1 && p.close < priorHigh) ||
+      (c.high > priorHigh + atr * 0.1 && c.close < priorHigh - atr * 0.1)) &&
+    c.close < c.open &&
+    c.close < ema20;
 
   switch (bp.detectorKind) {
     case 'SWEEP_RECLAIM':
     case 'WYCKOFF_SPRING':
     case 'QML_SHOULDER':
     case 'HARMONIC_PRZ': {
-      if (bullSweep && c.close - c.open >= -atr * 0.2) {
+      if (bullSweep && c.close - c.open >= -atr * 0.15) {
         return { side: 'BUY', anchorStop: Math.min(c.low, p.low, priorLow) };
       }
-      if (bearSweep && c.open - c.close >= -atr * 0.2) {
+      if (bearSweep && c.open - c.close >= -atr * 0.15) {
         return { side: 'SELL', anchorStop: Math.max(c.high, p.high, priorHigh) };
       }
       return { side: null, anchorStop: c.close };
@@ -422,11 +427,11 @@ function evaluateDetectorOnBar(
       const rng = Math.max(c.high - c.low, 1e-9);
       const lowerW = Math.min(c.open, c.close) - c.low;
       const upperW = c.high - Math.max(c.open, c.close);
-      if (lowerW >= rng * 0.44 && rng >= atr * 0.65 && c.close >= c.open) {
-        return { side: 'BUY', anchorStop: c.low };
+      if (lowerW >= rng * 0.44 && rng >= atr * 0.65 && c.close > c.open && c.close > ema20) {
+        return { side: 'BUY', anchorStop: Math.min(c.low, p.low) };
       }
-      if (upperW >= rng * 0.44 && rng >= atr * 0.65 && c.close <= c.open) {
-        return { side: 'SELL', anchorStop: c.high };
+      if (upperW >= rng * 0.44 && rng >= atr * 0.65 && c.close < c.open && c.close < ema20) {
+        return { side: 'SELL', anchorStop: Math.max(c.high, p.high) };
       }
       return { side: null, anchorStop: c.close };
     }
@@ -454,10 +459,10 @@ function evaluateDetectorOnBar(
     case 'ATR_SQUEEZE': {
       const prev5 = candles.slice(Math.max(0, i - 6), i);
       const avgPrev = prev5.reduce((s, x) => s + Math.abs(x.close - x.open), 0) / Math.max(1, prev5.length);
-      if (avgPrev <= atr * 0.66 && c.close - c.open >= atr * bp.params.minBodyAtr && c.close > ema20) {
+      if (avgPrev <= atr * 0.68 && c.close - c.open >= atr * bp.params.minBodyAtr && c.close > ema20 && zScore20 <= 2.55) {
         return { side: 'BUY', anchorStop: c.low };
       }
-      if (avgPrev <= atr * 0.66 && c.open - c.close >= atr * bp.params.minBodyAtr && c.close < ema20) {
+      if (avgPrev <= atr * 0.68 && c.open - c.close >= atr * bp.params.minBodyAtr && c.close < ema20 && zScore20 >= -2.55) {
         return { side: 'SELL', anchorStop: c.high };
       }
       return { side: null, anchorStop: c.close };
@@ -477,10 +482,10 @@ function evaluateDetectorOnBar(
     case 'VOLUME_PROFILE_EDGE': {
       const rng = Math.max(c.high - c.low, 1e-9);
       const closePos = (c.close - c.low) / rng;
-      if (closePos >= 0.66 && c.close > ema20 && c.close - c.open >= atr * Math.min(0.45, bp.params.minBodyAtr)) {
+      if (closePos >= 0.66 && c.close > ema20 && zScore20 <= 2.25 && c.close - c.open >= atr * Math.min(0.45, bp.params.minBodyAtr)) {
         return { side: 'BUY', anchorStop: c.low };
       }
-      if (closePos <= 0.34 && c.close < ema20 && c.open - c.close >= atr * Math.min(0.45, bp.params.minBodyAtr)) {
+      if (closePos <= 0.34 && c.close < ema20 && zScore20 >= -2.25 && c.open - c.close >= atr * Math.min(0.45, bp.params.minBodyAtr)) {
         return { side: 'SELL', anchorStop: c.high };
       }
       return { side: null, anchorStop: c.close };
@@ -490,10 +495,10 @@ function evaluateDetectorOnBar(
     case 'BOS_SHIFT':
     case 'DOM_IMPULSE':
     default: {
-      if (c.close > p.high && c.close - c.open >= atr * bp.params.minBodyAtr && c.close > ema20) {
+      if (c.close > p.high && c.close - c.open >= atr * bp.params.minBodyAtr && c.close > ema20 && zScore20 <= 2.25) {
         return { side: 'BUY', anchorStop: Math.min(c.low, p.low) };
       }
-      if (c.close < p.low && c.open - c.close >= atr * bp.params.minBodyAtr && c.close < ema20) {
+      if (c.close < p.low && c.open - c.close >= atr * bp.params.minBodyAtr && c.close < ema20 && zScore20 >= -2.25) {
         return { side: 'SELL', anchorStop: Math.max(c.high, p.high) };
       }
       return { side: null, anchorStop: c.close };
@@ -568,7 +573,7 @@ export class InstitutionalKnowledgeRepository {
     extraDatasets: Array<{ symbol: string; timeframe: TimeFrame; candles: Candle[] }> = []
   ): RepositoryDiagnostics {
     const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
-    const assets: CurrencyPair[] = ['EUR/USD', 'XAU/USD', 'BTC/USD', 'USD/JPY', 'NIFTY 50', 'NVDA'];
+    const assets: CurrencyPair[] = ['EUR/USD', 'XAU/USD', 'NIFTY 50', 'BANK NIFTY', 'BTC/USD', 'USD/JPY'];
     const tfs: TimeFrame[] = ['15m', '1h', '4h', '1d'];
     const datasets: Array<{ symbol: string; timeframe: TimeFrame; candles: Candle[] }> = [...extraDatasets];
     for (const pair of assets) {
@@ -608,7 +613,8 @@ export class InstitutionalKnowledgeRepository {
             ind.atr[i],
             ind.avgVol[i],
             ind.ema20[i],
-            ind.zScore20[i]
+            ind.zScore20[i],
+            ind.ema50[i]
           );
           if (!det.side) continue;
           const entry = bars[i].close;
@@ -683,10 +689,10 @@ export class InstitutionalKnowledgeRepository {
       // Strict A+ institutional gating: eliminate low-probability / sub-A+ concepts from active storage
       const passed =
         closed >= 16 &&
-        winRatePct >= 62.0 &&
-        profitFactor >= 1.75 &&
-        expectancyR >= 0.45 &&
-        structuralPrecisionPct >= 70.0;
+        winRatePct >= 85.0 &&
+        profitFactor >= 2.2 &&
+        expectancyR >= 0.75 &&
+        structuralPrecisionPct >= 80.0;
 
       const frozen: FrozenKnowledgeSetup = Object.freeze({
         ...bp,
@@ -816,10 +822,10 @@ export class InstitutionalKnowledgeRepository {
     this.ensureCompiled();
     if (
       backtestBenchmarks.sampleSize < 16 ||
-      backtestBenchmarks.winRatePct < 62.0 ||
-      backtestBenchmarks.profitFactor < 1.75 ||
-      backtestBenchmarks.expectancyR < 0.45 ||
-      backtestBenchmarks.structuralPrecisionPct < 70.0
+      backtestBenchmarks.winRatePct < 85.0 ||
+      backtestBenchmarks.profitFactor < 2.2 ||
+      backtestBenchmarks.expectancyR < 0.75 ||
+      backtestBenchmarks.structuralPrecisionPct < 80.0
     ) {
       return {
         accepted: false,
@@ -878,7 +884,7 @@ export class InstitutionalKnowledgeRepository {
     const { methodologyId, candles, spotPrice, atr, priceDecimals } = params;
     if (candles.length < 16 || spotPrice <= 0) return [];
     const domainSetups = this.getVerifiedByMethodology(methodologyId);
-    const { atr: atrArr, avgVol, ema20, zScore20 } = computeQuickIndicators(candles);
+    const { atr: atrArr, avgVol, ema20, ema50, zScore20 } = computeQuickIndicators(candles);
     const idx = candles.length - 1;
     const roundP = (v: number) => Number(v.toFixed(Math.min(8, Math.max(0, priceDecimals))));
 
@@ -901,7 +907,8 @@ export class InstitutionalKnowledgeRepository {
           atrArr[barI] || atr,
           avgVol[barI],
           ema20[barI],
-          zScore20[barI]
+          zScore20[barI],
+          ema50[barI]
         );
         if (!res.side) continue;
         const atrSafe = Math.max(atrArr[barI] || atr, spotPrice * 0.0015);

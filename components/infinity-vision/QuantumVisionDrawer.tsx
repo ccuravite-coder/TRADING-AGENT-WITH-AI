@@ -67,12 +67,20 @@ export const QuantumVisionDrawer: React.FC<QuantumVisionDrawerProps> = ({
 
   const decimals = vaSnapshot.priceDecimals;
   const activePrice = vaSnapshot.livePrice;
-  const keySupport = vaSnapshot.quantum.hardSupport.toFixed(decimals);
-  const keyResistance = vaSnapshot.quantum.hardResistance.toFixed(decimals);
-  const breakoutThreshold = vaSnapshot.quantum.expectedUpper.toFixed(decimals);
-  const rejectionRange = `${vaSnapshot.zones[1].min.toFixed(decimals)} / ${vaSnapshot.zones[2].min.toFixed(decimals)}`;
-  const rangeMin = vaSnapshot.quantum.expectedLower.toFixed(decimals);
-  const rangeMax = vaSnapshot.quantum.expectedUpper.toFixed(decimals);
+  const safeQuantum = vaSnapshot.quantum ?? {
+    hardSupport: activePrice,
+    hardResistance: activePrice,
+    expectedLower: activePrice,
+    expectedUpper: activePrice,
+  };
+  const zoneOne = vaSnapshot.zones?.[1]?.min ?? activePrice;
+  const zoneTwo = vaSnapshot.zones?.[2]?.min ?? activePrice;
+  const keySupport = safeQuantum.hardSupport.toFixed(decimals);
+  const keyResistance = safeQuantum.hardResistance.toFixed(decimals);
+  const breakoutThreshold = safeQuantum.expectedUpper.toFixed(decimals);
+  const rejectionRange = `${zoneOne.toFixed(decimals)} / ${zoneTwo.toFixed(decimals)}`;
+  const rangeMin = safeQuantum.expectedLower.toFixed(decimals);
+  const rangeMax = safeQuantum.expectedUpper.toFixed(decimals);
 
   if (!isOpen) return null;
 

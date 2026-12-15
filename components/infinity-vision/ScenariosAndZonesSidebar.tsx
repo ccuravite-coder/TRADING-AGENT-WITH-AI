@@ -72,10 +72,11 @@ export const ScenariosAndZonesSidebar: React.FC<ScenariosAndZonesSidebarProps> =
   const priceDecimals = vaSnapshot.priceDecimals;
   const activePrice = vaSnapshot.livePrice;
 
-  const safeZone = vaSnapshot.zones.find(z => z.id === 'safe')!;
-  const entryZone = vaSnapshot.zones.find(z => z.id === 'entry')!;
-  const cautionZone = vaSnapshot.zones.find(z => z.id === 'caution')!;
-  const dangerZone = vaSnapshot.zones.find(z => z.id === 'danger')!;
+  const safeZones = Array.isArray(vaSnapshot?.zones) ? vaSnapshot.zones : [];
+  const safeZone = safeZones.find(z => z.id === 'safe') ?? { min: activePrice, max: activePrice };
+  const entryZone = safeZones.find(z => z.id === 'entry') ?? { min: activePrice, max: activePrice };
+  const cautionZone = safeZones.find(z => z.id === 'caution') ?? { min: activePrice, max: activePrice };
+  const dangerZone = safeZones.find(z => z.id === 'danger') ?? { min: activePrice, max: activePrice };
 
   const safeMin = safeZone.min;
   const safeMax = safeZone.max;

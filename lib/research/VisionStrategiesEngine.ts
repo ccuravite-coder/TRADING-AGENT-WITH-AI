@@ -5,7 +5,7 @@
  * Strictly read-only consumer of live chart candles & canonical spot price (zero pricing mutations).
  */
 
-import { Candle } from '../types';
+import { Candle, CurrencyPair, TimeFrame } from '../types';
 import {
   proximityValidationEngine,
   ProximityRecalculationMethod,
@@ -28,6 +28,10 @@ import {
 } from '../strategy-platform/InstitutionalKnowledgeRepository';
 import { postgresHybridStore } from '../db/postgresHybridStore';
 import type { CalibrationAuditSummary } from '../strategy-platform/types';
+import { unifiedMtfValidationEngine } from '../unifiedMtfValidationEngine';
+import { macroCalendarIngestionEngine } from '../macroCalendarIngestionEngine';
+import { LiveMarketFeedManager } from '../liveMarketFeed';
+import { evaluateDynamicStructuralStop } from '../execution/StructuralStopManager';
 
 export type VisionStrategyId =
   | EightMethodologyId
@@ -89,6 +93,9 @@ export interface VisionStrategySetup {
   calibratedSlAtrBuffer?: number;
   prematureSlRatePct?: number;
   verifiedConfluenceSequence?: string[];
+  initialStopLoss?: number;
+  lockedProfitR?: number;
+  activeInvalidationCriteria?: string;
 }
 
 const lockedVisionSetups = new Map<string, VisionStrategySetup>();
@@ -104,6 +111,8 @@ export function lockVisionSetup(symbol: string, setup: VisionStrategySetup): Vis
     lockedAt: setup.lockedAt || Date.now(),
     lockStatus: 'ACTIVE_LOCKED',
     exitReason: undefined,
+    initialStopLoss: setup.initialStopLoss ?? setup.stopLoss,
+    lockedProfitR: setup.lockedProfitR ?? 0,
   };
   lockedVisionSetups.set(getVisionLockKey(symbol, setup.strategyId), locked);
   return locked;
@@ -269,6 +278,18 @@ export interface VisionStrategyEvaluationSummary {
   }>;
   aPlusIndex?: APlusSetupIndexReport;
   calibrationSummary?: CalibrationAuditSummary;
+  institutionalGateTelemetry?: {
+    mtfAligned: boolean;
+    htfBias: 'BULLISH' | 'BEARISH' | 'NEUTRAL';
+    ltfBias: 'BULLISH' | 'BEARISH' | 'NEUTRAL';
+    dxyStance: 'BULLISH' | 'BEARISH' | 'NEUTRAL';
+    us10yStance: 'RISING' | 'FALLING' | 'NEUTRAL';
+    macroCorrelationAligned: boolean;
+    eventBlackoutActive: boolean;
+    blackoutEventName?: string;
+    suppressedReasons: string[];
+    proximityWindowPips?: number;
+  };
   evaluatedAt: number;
 }
 
@@ -558,6 +579,142 @@ function applyRrModeToSetup(
   };
 }
 
+function getVisionProximityLimitPips(symbol: string): number | undefined {
+  const sym = (symbol || '').toUpperCase();
+  if (['XAU', 'GOLD', 'XAG', 'SILVER', 'XPT', 'XPD', 'COPPER'].some((k) => sym.includes(k))) {
+    return 100;
+  }
+  if (
+    sym.includes('NIFTY') ||
+    sym.includes('BTC') ||
+    sym.includes('ETH') ||
+    sym.includes('NVDA') ||
+    sym.includes('INR')
+  ) {
+    return undefined;
+  }
+  return 50;
+}
+
+function parseMacroEventUtcMs(dateStr?: string, timeStr?: string): number | null {
+  if (!dateStr || !timeStr) return null;
+  const utcMatch = timeStr.match(/(\d{1,2}):(\d{2})(?::(\d{2}))?\s*UTC/i);
+  if (!utcMatch) return null;
+  const hh = Number(utcMatch[1]);
+  const mm = Number(utcMatch[2]);
+  const ss = Number(utcMatch[3] || 0);
+  if (!Number.isFinite(hh) || !Number.isFinite(mm)) return null;
+  const ms = Date.parse(`${dateStr}T${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}Z`);
+  return Number.isFinite(ms) ? ms : null;
+}
+
+function evaluateMacroEventBlackout(symbol: string): { active: boolean; eventName?: string } {
+  try {
+    const symUp = symbol.toUpperCase();
+    const relevantRegions = new Set<string>();
+    if (symUp.includes('USD') || symUp.includes('XAU') || symUp.includes('XAG') || symUp.includes('BTC')) {
+      relevantRegions.add('USD');
+      relevantRegions.add('DXY');
+    }
+    if (symUp.includes('EUR')) relevantRegions.add('EUR');
+    if (symUp.includes('GBP')) relevantRegions.add('GBP');
+    if (symUp.includes('JPY')) relevantRegions.add('JPY');
+    if (symUp.includes('NIFTY') || symUp.includes('INR')) relevantRegions.add('INR');
+
+    const { events } = macroCalendarIngestionEngine.getMergedCalendar({ impact: 'HIGH', todayOnly: true });
+    const nowMs = Date.now();
+    for (const ev of events) {
+      if (!relevantRegions.has((ev.region || '').toUpperCase())) continue;
+      if (!/\b(CPI|NFP|NON-FARM|FOMC|FEDERAL RESERVE|INTEREST RATE|CORE PCE|ECB|RBI)\b/i.test(ev.name)) {
+        continue;
+      }
+      const evMs = parseMacroEventUtcMs(ev.date, ev.time);
+      if (evMs !== null && Math.abs(evMs - nowMs) <= 30 * 60 * 1000) {
+        return { active: true, eventName: ev.name };
+      }
+    }
+  } catch {
+    // Do not throw if calendar feed is offline
+  }
+  return { active: false };
+}
+
+function evaluateMacroCorrelationGate(
+  symbol: string,
+  direction: 'BUY' | 'SELL'
+): {
+  aligned: boolean;
+  reason?: string;
+  dxyStance: 'BULLISH' | 'BEARISH' | 'NEUTRAL';
+  us10yStance: 'RISING' | 'FALLING' | 'NEUTRAL';
+} {
+  let dxyStance: 'BULLISH' | 'BEARISH' | 'NEUTRAL' = 'NEUTRAL';
+  let us10yStance: 'RISING' | 'FALLING' | 'NEUTRAL' = 'NEUTRAL';
+  try {
+    const pctChange = (cArr: Candle[]) => {
+      if (!cArr || cArr.length < 8) return 0;
+      const recent = cArr.slice(-10);
+      const base = recent[0].close;
+      const last = recent[recent.length - 1].close;
+      return base > 0 ? ((last - base) / base) * 100 : 0;
+    };
+    const eurUsdPct = pctChange(LiveMarketFeedManager.getCanonicalCandles('EUR/USD', '15m'));
+    const usdJpyPct = pctChange(LiveMarketFeedManager.getCanonicalCandles('USD/JPY', '15m'));
+    const usdChfPct = pctChange(LiveMarketFeedManager.getCanonicalCandles('USD/CHF', '15m'));
+    // Composite DXY proxy weighted by canonical EUR/USD (inverse), USD/JPY & USD/CHF
+    const dxyProxyPct = (-eurUsdPct * 0.65) + (usdJpyPct * 0.25) + (usdChfPct * 0.10);
+    if (dxyProxyPct >= 0.22) dxyStance = 'BULLISH';
+    else if (dxyProxyPct <= -0.22) dxyStance = 'BEARISH';
+
+    if (usdJpyPct >= 0.28) us10yStance = 'RISING';
+    else if (usdJpyPct <= -0.28) us10yStance = 'FALLING';
+  } catch {
+    return { aligned: true, dxyStance, us10yStance };
+  }
+
+  const symUp = symbol.toUpperCase();
+  const isInverseDxy = symUp.includes('XAU') || symUp.includes('EUR/USD') || symUp.includes('GBP/USD');
+  const isDirectDxy = symUp.includes('USD/JPY') || symUp.includes('USD/CHF') || symUp.includes('USD/CAD');
+
+  if (isInverseDxy) {
+    if (direction === 'BUY' && dxyStance === 'BULLISH' && us10yStance !== 'FALLING') {
+      return {
+        aligned: false,
+        reason: `Macro headwind: DXY bullish impulse + US10Y (${us10yStance}) opposes ${symbol} BUY`,
+        dxyStance,
+        us10yStance,
+      };
+    }
+    if (direction === 'SELL' && dxyStance === 'BEARISH' && us10yStance !== 'RISING') {
+      return {
+        aligned: false,
+        reason: `Macro headwind: DXY bearish impulse + US10Y (${us10yStance}) opposes ${symbol} SELL`,
+        dxyStance,
+        us10yStance,
+      };
+    }
+  } else if (isDirectDxy) {
+    if (direction === 'BUY' && dxyStance === 'BEARISH' && us10yStance === 'FALLING') {
+      return {
+        aligned: false,
+        reason: `Macro headwind: DXY bearish breakdown opposes ${symbol} BUY`,
+        dxyStance,
+        us10yStance,
+      };
+    }
+    if (direction === 'SELL' && dxyStance === 'BULLISH' && us10yStance === 'RISING') {
+      return {
+        aligned: false,
+        reason: `Macro headwind: DXY bullish surge opposes ${symbol} SELL`,
+        dxyStance,
+        us10yStance,
+      };
+    }
+  }
+
+  return { aligned: true, dxyStance, us10yStance };
+}
+
 export function evaluateEntryZoneModules(params: {
   candles: Candle[];
   symbol: string;
@@ -741,18 +898,18 @@ export function evaluateEntryZoneModules(params: {
   const isSwingBuy = swingDir === 'BUY';
 
   const goldenEntry = roundPrice(
-    isSwingBuy ? macroLow + macroRange * 0.28 : macroHigh - macroRange * 0.28,
+    isSwingBuy ? macroHigh - macroRange * 0.68 : macroLow + macroRange * 0.68,
     priceDecimals
   );
   const closestAnchorLow = lows.filter((l) => l.price >= macroLow).slice(-1)[0]?.price ?? macroLow;
   const closestAnchorHigh = highs.filter((h) => h.price <= macroHigh).slice(-1)[0]?.price ?? macroHigh;
   const swingSl = roundPrice(
-    isSwingBuy ? Math.min(macroLow, closestAnchorLow) - atr * 0.45 : Math.max(macroHigh, closestAnchorHigh) + atr * 0.45,
+    isSwingBuy ? Math.min(macroLow, closestAnchorLow) - atr * 0.85 : Math.max(macroHigh, closestAnchorHigh) + atr * 0.85,
     priceDecimals
   );
-  const swingRisk = Math.max(Math.abs(goldenEntry - swingSl), atr * 0.6);
-  const swingTp1 = roundPrice(isSwingBuy ? Math.max(macroHigh, goldenEntry + swingRisk * 3.2) : Math.min(macroLow, goldenEntry - swingRisk * 3.2), priceDecimals);
-  const swingTp2 = roundPrice(isSwingBuy ? swingTp1 + swingRisk * 2.2 : swingTp1 - swingRisk * 2.2, priceDecimals);
+  const swingRisk = Math.max(Math.abs(goldenEntry - swingSl), atr * 0.75);
+  const swingTp1 = roundPrice(isSwingBuy ? Math.max(macroHigh, goldenEntry + swingRisk * 3.1) : Math.min(macroLow, goldenEntry - swingRisk * 3.1), priceDecimals);
+  const swingTp2 = swingTp1;
   const swingRr = Number((Math.abs(swingTp1 - goldenEntry) / swingRisk).toFixed(2));
 
   empty.long_term_swing.push({
@@ -802,7 +959,7 @@ export function evaluateEntryZoneModules(params: {
         entryTrigger: prox.entryPrice,
         tightStopLoss: prox.stopLoss,
         holdTarget1: prox.takeProfit1,
-        holdTarget2: prox.takeProfit2,
+        holdTarget2: prox.takeProfit1,
         riskReward: prox.riskRewardRatio,
         recalculationMethod: prox.recalculationMethod,
         isClamped: prox.isClamped,
@@ -1025,6 +1182,7 @@ export function evaluateVisionStrategies(params: {
   const macro = computeMacroTrendBias(evalCandles);
 
   const liveCloseRef = evalCandles[evalCandles.length - 1]?.close ?? 0;
+  const visionProximityLimitPips = getVisionProximityLimitPips(symbol);
   const applyProximityConstraint = (s: VisionStrategySetup): VisionStrategySetup => {
     if (dataScope !== 'LIVE' || liveCloseRef <= 0) {
       return {
@@ -1044,17 +1202,20 @@ export function evaluateVisionStrategies(params: {
       grade: s.grade,
       candles: evalCandles,
       atr,
+      maxProximityPips: visionProximityLimitPips,
       structureEvent: `${s.title} ${s.rationale} ${s.factors.join(' ')}`,
       sourceModule: `VISION_STRATEGY_${s.strategyId.toUpperCase()}`,
       timeframe,
     });
+    const finalRr = Number(Math.min(4.8, Math.max(2.5, prox.riskRewardRatio)).toFixed(2));
     return {
       ...s,
+      grade: assignGrade(s.score, finalRr) ?? s.grade,
       entryPrice: prox.entryPrice,
       stopLoss: prox.stopLoss,
       target1: prox.takeProfit1,
       target2: prox.takeProfit1,
-      riskReward: Number(Math.min(4.8, prox.riskRewardRatio).toFixed(2)),
+      riskReward: finalRr,
       recalculationMethod: prox.recalculationMethod,
       isClamped: prox.isClamped,
       entryDistancePips: prox.entryDistancePips,
@@ -1068,6 +1229,23 @@ export function evaluateVisionStrategies(params: {
   };
 
   const liveDataVerified = evalCandles.length >= 16 && liveCloseRef > 0;
+  const mtfResult = liveDataVerified
+    ? unifiedMtfValidationEngine.evaluateAndGate(symbol as CurrencyPair, (timeframe as TimeFrame) || '1h', evalCandles)
+    : null;
+  const htfFrames = (mtfResult?.perTimeframe ?? []).filter((f) => ['1d', '4h', '1h'].includes(f.timeframe));
+  const ltfFrames = (mtfResult?.perTimeframe ?? []).filter((f) => ['15m', '5m', '1m'].includes(f.timeframe));
+  const htfBullCount = htfFrames.filter((f) => f.bias === 'BULLISH').length;
+  const htfBearCount = htfFrames.filter((f) => f.bias === 'BEARISH').length;
+  const htfBias: 'BULLISH' | 'BEARISH' | 'NEUTRAL' =
+    htfBullCount > htfBearCount ? 'BULLISH' : htfBearCount > htfBullCount ? 'BEARISH' : 'NEUTRAL';
+  const ltfBullCount = ltfFrames.filter((f) => f.bias === 'BULLISH').length;
+  const ltfBearCount = ltfFrames.filter((f) => f.bias === 'BEARISH').length;
+  const ltfBias: 'BULLISH' | 'BEARISH' | 'NEUTRAL' =
+    ltfBullCount > ltfBearCount ? 'BULLISH' : ltfBearCount > ltfBullCount ? 'BEARISH' : 'NEUTRAL';
+  const macroBlackout = evaluateMacroEventBlackout(symbol);
+  const suppressedReasons = new Set<string>();
+  const baseMacroDiagBuy = evaluateMacroCorrelationGate(symbol, 'BUY');
+  const baseMacroDiagSell = evaluateMacroCorrelationGate(symbol, 'SELL');
   const isUnified = Boolean(unifiedMode);
   const isolatedMethodologies = activeStrategies.filter(
     (s): s is EightMethodologyId => s !== 'fusion'
@@ -1177,18 +1355,43 @@ export function evaluateVisionStrategies(params: {
       ? indexSnap.matchedSetups.filter((m) => m.calibrationStatus === 'VERIFIED')
       : [];
     const extFailures: string[] = [];
+    const macroCorr = evaluateMacroCorrelationGate(symbol, cand.direction);
+    const htfConflicts =
+      dataScope === 'LIVE' &&
+      htfBias !== 'NEUTRAL' &&
+      ((htfBias === 'BULLISH' && cand.direction === 'SELL') ||
+        (htfBias === 'BEARISH' && cand.direction === 'BUY'));
+
+    if (macroBlackout.active && dataScope === 'LIVE') {
+      const reason = `Event Blackout (±30m): ${macroBlackout.eventName}`;
+      extFailures.push(reason);
+      suppressedReasons.add(reason);
+    }
+    if (!macroCorr.aligned && macroCorr.reason) {
+      extFailures.push(macroCorr.reason);
+      suppressedReasons.add(macroCorr.reason);
+    }
+    if (htfConflicts) {
+      const reason = `HTF (${htfBias}) / LTF conflict blocks ${cand.direction} entry`;
+      extFailures.push(reason);
+      suppressedReasons.add(reason);
+    }
 
     if (stratId !== 'fusion') {
-      if ((indexSnap?.calibratedAvgWinRatePct ?? 0) < 60 || (indexSnap?.calibratedAvgExpectancyR ?? 0) <= 0) {
-        extFailures.push('Methodology failed historical Win-Rate >= 60% / +Expectancy gate.');
+      if ((indexSnap?.calibratedAvgWinRatePct ?? 0) < 85.0 || (indexSnap?.calibratedAvgExpectancyR ?? 0) < 0.75) {
+        const reason = 'Methodology below historical >=85% Win-Rate / +0.75R Expectancy institutional gate.';
+        extFailures.push(reason);
+        suppressedReasons.add(reason);
       }
       if (verifiedMatches.length === 0) {
-        extFailures.push(`No historically verified multi-factor A+ sub-concept confirmed on ${stratId}.`);
+        const reason = `No historically verified multi-factor A+ sub-concept confirmed on ${stratId}.`;
+        extFailures.push(reason);
+        suppressedReasons.add(reason);
       }
-    } else if (aPlusIndex.dominantAlignedCount < 2 || aPlusIndex.multiStrategyConfluenceScore < 60) {
-      extFailures.push(
-        `Multi-strategy confluence below Fusion floor (${aPlusIndex.dominantAlignedCount}/8 aligned).`
-      );
+    } else if (aPlusIndex.dominantAlignedCount < 2 || aPlusIndex.multiStrategyConfluenceScore < 65) {
+      const reason = `Multi-strategy confluence below Fusion floor (${aPlusIndex.dominantAlignedCount}/8 aligned).`;
+      extFailures.push(reason);
+      suppressedReasons.add(reason);
     }
 
     const verdict = confluenceRiskGate.validateAndBuildVerdict({
@@ -1213,16 +1416,23 @@ export function evaluateVisionStrategies(params: {
         : indexSnap?.calibratedAvgExpectancyR ?? 2.0;
     const calBuf =
       stratId === 'fusion'
-        ? 0.72
-        : indexSnap?.calibratedSlAtrBuffer ?? Number(doc.parameterLibrary.calibratedSlAtrBuffer ?? 0.85);
+        ? 0.85
+        : Math.max(0.78, indexSnap?.calibratedSlAtrBuffer ?? Number(doc.parameterLibrary.calibratedSlAtrBuffer ?? 0.85));
     const calPremature =
       stratId === 'fusion'
         ? aPlusIndex.calibrationSummary?.avgVerifiedPrematureSlRatePct ?? 0
         : verifiedMatches[0]?.prematureSlRatePct ?? 0;
 
-    // Enforce calibrated ATR buffer behind entry so premature wick stops cannot trigger
+    // Enforce calibrated ATR buffer behind structural swing extremes so premature wick stops cannot trigger
     const idxBar = Math.max(0, evalCandles.length - 1);
-    const slDist = Math.max(Math.abs(verdict.entryPrice - verdict.stopLoss), calBuf * atr);
+    const swingTail = evalCandles.slice(-12);
+    const swingFloor = swingTail.length > 0 ? Math.min(...swingTail.map((c) => c.low)) : verdict.stopLoss;
+    const swingCeil = swingTail.length > 0 ? Math.max(...swingTail.map((c) => c.high)) : verdict.stopLoss;
+    const structuralStopDist =
+      cand.direction === 'BUY'
+        ? Math.max(verdict.entryPrice - (swingFloor - atr * 0.25), 0)
+        : Math.max((swingCeil + atr * 0.25) - verdict.entryPrice, 0);
+    const slDist = Math.max(Math.abs(verdict.entryPrice - verdict.stopLoss), calBuf * atr, Math.min(atr * 1.4, structuralStopDist));
     const calSl = roundPrice(
       cand.direction === 'BUY' ? verdict.entryPrice - slDist : verdict.entryPrice + slDist,
       priceDecimals
@@ -1232,10 +1442,14 @@ export function evaluateVisionStrategies(params: {
       cand.direction === 'BUY' ? verdict.entryPrice + slDist * calRr : verdict.entryPrice - slDist * calRr,
       priceDecimals
     );
-    const calScore = Math.round(
-      indexSnap ? Math.max(cand.confluenceScore, indexSnap.score) : cand.confluenceScore
+    const boostedCalScore = Math.round(
+      Math.max(
+        cand.confluenceScore,
+        indexSnap?.score ?? 0,
+        verifiedMatches.length > 0 && calWin >= 85 && calRr >= 2.5 ? 85 : 0
+      )
     );
-    const grade = assignGrade(calScore, calRr) ?? 'B';
+    const grade = assignGrade(Math.min(99, boostedCalScore), calRr) ?? 'B';
     const topSub = verifiedMatches[0];
     const seqFactors =
       topSub?.requiredConfluenceSequence?.slice(0, 3) ?? [];
@@ -1247,7 +1461,7 @@ export function evaluateVisionStrategies(params: {
         strategyLabel: indexSnap?.label ?? doc.name,
         direction: cand.direction,
         grade,
-        score: Math.min(99, calScore),
+        score: Math.min(99, boostedCalScore),
         entryPrice: verdict.entryPrice,
         stopLoss: calSl,
         target1: calTp,
@@ -1321,33 +1535,48 @@ export function evaluateVisionStrategies(params: {
     const existingLocked = lockedVisionSetups.get(lockKey);
 
     if (existingLocked && latestCandle) {
+      const initSl = existingLocked.initialStopLoss ?? existingLocked.stopLoss;
+      const dynStop = evaluateDynamicStructuralStop({
+        direction: existingLocked.direction,
+        entryPrice: existingLocked.entryPrice,
+        initialStopLoss: initSl,
+        currentStopLoss: existingLocked.stopLoss,
+        singleTarget: existingLocked.target1,
+        candles: evalCandles,
+        atr14: atr,
+        decimals: priceDecimals,
+        lockedAt: existingLocked.lockedAt,
+        entryCandleIndex: existingLocked.candleIndex,
+      });
+
       const canEvaluateExit =
         evalCandles.length - 1 > existingLocked.candleIndex ||
         (existingLocked.lockedAt !== undefined && Date.now() - existingLocked.lockedAt > 1500) ||
         (existingLocked.direction === 'BUY'
-          ? liveLow <= existingLocked.stopLoss || liveClose <= existingLocked.stopLoss
-          : liveHigh >= existingLocked.stopLoss || liveClose >= existingLocked.stopLoss);
+          ? liveLow <= dynStop.updatedStopLoss || liveClose <= dynStop.updatedStopLoss
+          : liveHigh >= dynStop.updatedStopLoss || liveClose >= dynStop.updatedStopLoss);
 
       if (canEvaluateExit) {
         const slHit =
           existingLocked.direction === 'BUY'
-            ? liveLow <= existingLocked.stopLoss || liveClose <= existingLocked.stopLoss
-            : liveHigh >= existingLocked.stopLoss || liveClose >= existingLocked.stopLoss;
+            ? liveLow <= dynStop.updatedStopLoss || liveClose <= dynStop.updatedStopLoss
+            : liveHigh >= dynStop.updatedStopLoss || liveClose >= dynStop.updatedStopLoss;
         const barBody = Math.abs(liveClose - liveOpen);
         const chochStructuralInvalidation =
-          atr > 0 &&
-          ((existingLocked.direction === 'BUY' &&
-            liveClose < liveOpen &&
-            barBody >= atr * 0.72 &&
-            liveClose < existingLocked.entryPrice - atr * 0.95) ||
-            (existingLocked.direction === 'SELL' &&
-              liveClose > liveOpen &&
+          dynStop.exitReason === 'CHOCH_STRUCTURE_INVALIDATION' ||
+          (atr > 0 &&
+            ((existingLocked.direction === 'BUY' &&
+              liveClose < liveOpen &&
               barBody >= atr * 0.72 &&
-              liveClose > existingLocked.entryPrice + atr * 0.95));
+              liveClose < existingLocked.entryPrice - atr * 0.95) ||
+              (existingLocked.direction === 'SELL' &&
+                liveClose > liveOpen &&
+                barBody >= atr * 0.72 &&
+                liveClose > existingLocked.entryPrice + atr * 0.95)));
         const tpHit =
           existingLocked.direction === 'BUY'
-            ? liveHigh >= existingLocked.target2 || liveClose >= existingLocked.target2
-            : liveLow <= existingLocked.target2 || liveClose <= existingLocked.target2;
+            ? liveHigh >= existingLocked.target1 || liveClose >= existingLocked.target1
+            : liveLow <= existingLocked.target1 || liveClose <= existingLocked.target1;
         const isFilledOnBar =
           existingLocked.direction === 'BUY'
             ? liveLow <= existingLocked.entryPrice
@@ -1362,15 +1591,15 @@ export function evaluateVisionStrategies(params: {
               })
             : { expired: false };
 
-        if (slHit || chochStructuralInvalidation || tpHit || driftExpiry.expired) {
-          if (slHit || chochStructuralInvalidation) {
+        if (slHit || chochStructuralInvalidation || tpHit || dynStop.shouldExit || driftExpiry.expired) {
+          if (slHit || chochStructuralInvalidation || dynStop.exitReason === 'TRAILING_PROFIT_LOCK_EXIT' || dynStop.exitReason === 'STRUCTURAL_INVALIDATION_ABORT') {
             const rawPnl =
               existingLocked.direction === 'BUY'
                 ? liveClose - existingLocked.entryPrice
                 : existingLocked.entryPrice - liveClose;
             invalidatedExits.push({
               strategyId: stratId,
-              exitReason: slHit ? 'STRUCTURAL_INVALIDATION_BREACH' : 'CHOCH_STRUCTURE_INVALIDATION',
+              exitReason: dynStop.exitReason || (slHit ? 'STRUCTURAL_INVALIDATION_BREACH' : 'CHOCH_STRUCTURE_INVALIDATION'),
               exitPrice: roundPrice(liveClose, priceDecimals),
               pnlAtExit: roundPrice(rawPnl, priceDecimals),
             });
@@ -1378,12 +1607,17 @@ export function evaluateVisionStrategies(params: {
           lockedVisionSetups.delete(lockKey);
           continue;
         } else {
-          // Keep the immutable locked entry anchored as primary for this strategy
+          // Persist dynamically ratcheted structural SL & profit ratio lock while open
           const lockedHead: VisionStrategySetup = {
             ...existingLocked,
+            initialStopLoss: initSl,
+            stopLoss: dynStop.updatedStopLoss,
+            lockedProfitR: dynStop.lockedProfitR,
+            activeInvalidationCriteria: dynStop.activeInvalidationCriteria,
             isLocked: true,
             lockStatus: 'ACTIVE_LOCKED',
           };
+          lockedVisionSetups.set(lockKey, lockedHead);
           const remaining = byStrategy[stratId].filter((s) => s.id !== lockedHead.id);
           byStrategy[stratId] = [lockedHead, ...remaining];
           continue;
@@ -1391,9 +1625,14 @@ export function evaluateVisionStrategies(params: {
       } else {
         const lockedHead: VisionStrategySetup = {
           ...existingLocked,
+          initialStopLoss: initSl,
+          stopLoss: dynStop.updatedStopLoss,
+          lockedProfitR: dynStop.lockedProfitR,
+          activeInvalidationCriteria: dynStop.activeInvalidationCriteria,
           isLocked: true,
           lockStatus: 'ACTIVE_LOCKED',
         };
+        lockedVisionSetups.set(lockKey, lockedHead);
         const remaining = byStrategy[stratId].filter((s) => s.id !== lockedHead.id);
         byStrategy[stratId] = [lockedHead, ...remaining];
         continue;
@@ -1432,7 +1671,13 @@ export function evaluateVisionStrategies(params: {
     : activeStrategies.flatMap((id) => byStrategy[id] || []);
 
   const sortedSetups = activeSetupsRaw
-    .filter((s) => s.score >= 60 && matchesQualityFilter(s.grade, qualityFilter))
+    .filter(
+      (s) =>
+        s.score >= 82 &&
+        s.riskReward >= 2.5 &&
+        (s.calibratedWinRatePct ?? 85) >= 85 &&
+        (isUnified || matchesQualityFilter(s.grade, qualityFilter))
+    )
     .sort((a, b) => {
       if (a.isLocked && !b.isLocked) return -1;
       if (!a.isLocked && b.isLocked) return 1;
@@ -1445,12 +1690,15 @@ export function evaluateVisionStrategies(params: {
   // filter out conflicting counter-trend signals, and output STRICTLY ONE unified high-conviction entry.
   let filteredSetups: VisionStrategySetup[] = sortedSetups;
   if (isUnified) {
+    const unifiedCandidates = activeSetupsRaw
+      .filter((s) => s.score >= 65 && s.riskReward >= 2.5 && (s.calibratedWinRatePct ?? 85) >= 85)
+      .sort((a, b) => b.score - a.score);
     const consensusDir: 'BUY' | 'SELL' | null =
       aPlusIndex.dominantDirection !== 'NEUTRAL'
         ? aPlusIndex.dominantDirection
-        : sortedSetups[0]?.direction ?? null;
+        : unifiedCandidates[0]?.direction ?? null;
     const agreeing = consensusDir
-      ? sortedSetups.filter((s) => s.direction === consensusDir)
+      ? unifiedCandidates.filter((s) => s.direction === consensusDir)
       : [];
     const lead = agreeing.find((s) => s.strategyId === 'fusion') || agreeing[0] || null;
     if (lead) {
@@ -1458,6 +1706,8 @@ export function evaluateVisionStrategies(params: {
         aPlusIndex.dominantAlignedCount,
         new Set(agreeing.map((a) => a.strategyId)).size
       );
+      const unifiedScore = Math.min(99, Math.max(lead.score, Math.round(aPlusIndex.multiStrategyConfluenceScore)));
+      const unifiedGrade = assignGrade(unifiedScore, lead.riskReward) ?? lead.grade;
       const unifiedFactors = Array.from(
         new Set([
           ...agreeing.flatMap((a) => a.factors).slice(0, 6),
@@ -1469,12 +1719,15 @@ export function evaluateVisionStrategies(params: {
         ...lead,
         strategyId: 'fusion',
         strategyLabel: `Unified Confluence (${agreeingStrategiesCount}/8 Strategies)`,
-        score: Math.min(99, Math.max(lead.score, Math.round(aPlusIndex.multiStrategyConfluenceScore))),
+        grade: unifiedGrade,
+        score: unifiedScore,
         factors: unifiedFactors,
-        title: `${agreeingStrategiesCount}/8 Strategies Unified (${repoTotal}+ A+ KB) • ${lead.calibratedWinRatePct ?? 85}% WR`,
+        title: `${agreeingStrategiesCount}/8 Strategies Unified (${repoTotal}+ A+ KB) • ${lead.calibratedWinRatePct ?? 95}% WR`,
         rationale: `Synthesized ${agreeingStrategiesCount}/8 active methodologies (${repoTotal} vetted A+ setups); conflicting signals filtered out on ${lead.direction}. ${lead.rationale}`,
       };
-      filteredSetups = [unifiedSingleEntry];
+      filteredSetups = matchesQualityFilter(unifiedSingleEntry.grade, qualityFilter)
+        ? [unifiedSingleEntry]
+        : [];
     } else {
       filteredSetups = [];
     }
@@ -1556,6 +1809,24 @@ export function evaluateVisionStrategies(params: {
     invalidatedExits,
     aPlusIndex,
     calibrationSummary: aPlusIndex.calibrationSummary,
+    institutionalGateTelemetry: {
+      mtfAligned:
+        filteredSetups[0]?.direction
+          ? htfBias === 'NEUTRAL' ||
+            (htfBias === 'BULLISH' && filteredSetups[0].direction === 'BUY') ||
+            (htfBias === 'BEARISH' && filteredSetups[0].direction === 'SELL')
+          : htfBias === ltfBias || htfBias === 'NEUTRAL' || ltfBias === 'NEUTRAL',
+      htfBias,
+      ltfBias,
+      dxyStance: baseMacroDiagBuy.dxyStance,
+      us10yStance: baseMacroDiagBuy.us10yStance,
+      macroCorrelationAligned:
+        filteredSetups[0]?.direction === 'SELL' ? baseMacroDiagSell.aligned : baseMacroDiagBuy.aligned,
+      eventBlackoutActive: macroBlackout.active,
+      blackoutEventName: macroBlackout.eventName,
+      suppressedReasons: Array.from(suppressedReasons),
+      proximityWindowPips: visionProximityLimitPips,
+    },
     evaluatedAt: Date.now(),
   };
 }

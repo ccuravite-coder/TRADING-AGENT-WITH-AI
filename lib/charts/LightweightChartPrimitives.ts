@@ -28,6 +28,7 @@ import type { CanvasRenderingTarget2D } from 'fancy-canvas';
 import type { Candle } from '../types';
 import type {
   ChartUserDrawing,
+  IndicatorEngineOverlayState,
   QriChartJsPluginData,
   TradePlanOverlayState,
   VisionStrategyChartOverlayState,
@@ -829,12 +830,13 @@ export function syncNativePriceLines(
  */
 export function buildSetupPriceLineSpecs(params: {
   strategyOverlay?: VisionStrategyChartOverlayState;
+  indicatorOverlay?: IndicatorEngineOverlayState;
   tradePlan?: TradePlanOverlayState;
   showLevels?: boolean;
   liveBid?: number;
   liveAsk?: number;
 }): ManagedPriceLineSpec[] {
-  const { strategyOverlay, tradePlan, showLevels = true, liveBid, liveAsk } = params;
+  const { strategyOverlay, indicatorOverlay, tradePlan, showLevels = true, liveBid, liveAsk } = params;
   const specs: ManagedPriceLineSpec[] = [];
 
   if (
@@ -868,6 +870,35 @@ export function buildSetupPriceLineSpecs(params: {
   if (!showLevels) return specs;
 
   const primary = strategyOverlay?.enabled ? strategyOverlay.setups?.[0] : undefined;
+  if (indicatorOverlay?.enabled && indicatorOverlay.primarySignal) {
+    const sig = indicatorOverlay.primarySignal;
+    specs.push(
+      {
+        id: 'ind_entry',
+        price: sig.entryPrice,
+        title: `IND ENTRY (${sig.direction})`,
+        color: '#a855f7',
+        lineWidth: 2,
+        lineStyle: 0 as LineStyle,
+      },
+      {
+        id: 'ind_sl',
+        price: sig.currentStopLoss,
+        title: `IND SL${sig.lockedProfitR > 0 ? ` (+${sig.lockedProfitR}R)` : ''}`,
+        color: '#f43f5e',
+        lineWidth: 2,
+        lineStyle: 2 as LineStyle,
+      },
+      {
+        id: 'ind_tp',
+        price: sig.singleTarget,
+        title: `IND TARGET (${sig.riskReward}R)`,
+        color: '#10b981',
+        lineWidth: 2,
+        lineStyle: 2 as LineStyle,
+      }
+    );
+  }
   if (primary) {
     specs.push(
       {

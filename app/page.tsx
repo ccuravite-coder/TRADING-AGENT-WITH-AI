@@ -39,6 +39,7 @@ import { OpportunityScannerModal } from '@/components/OpportunityScannerModal';
 import { ScalpingDesk } from '@/components/ScalpingDesk';
 import { EconomicCalendarModal } from '@/components/EconomicCalendarModal';
 import { VisionAtlasWorkspace } from '@/components/VisionAtlasWorkspace';
+import { VisionErrorBoundary } from '@/components/infinity-vision/VisionErrorBoundary';
 import { MacroIntelligenceDesk } from '@/components/MacroIntelligenceDesk';
 import { MonteCarloModal } from '@/components/MonteCarloModal';
 import { KnowledgeBaseModal } from '@/components/KnowledgeBaseModal';
@@ -1739,22 +1740,28 @@ export default function Home() {
 
         {/* Tab 03: Vision Atlas Lab - Multi-Factor Confluence & 1,454 Verified Institutional Strategies */}
         {(activeTab === 'vision-atlas' || (activeTab as string) === 'vision-atlas-lab') && (
-          <VisionAtlasWorkspace
-            pair={selectedPair}
-            timeframe={timeframe}
-            candles={candles}
-            onSelectPair={handleSelectPair}
-            onSelectTimeframe={handleSelectTimeframe}
-            onClose={() => setActiveTab('terminal')}
-            onOpenJournal={() => setActiveTab('journals')}
-            onSyncToTerminal={(params) => {
-              handleSelectPair(params.symbol);
-              setActiveTab('terminal');
-              showNotification(`VISION ATLAS SYNCED: ${params.direction} on ${params.symbol} loaded into Terminal.`);
-            }}
+          <VisionErrorBoundary
+            title="Vision Atlas Lab Workspace"
             theme={theme}
-            onToggleTheme={handleToggleTheme}
-          />
+            resetKey={`${selectedPair}-${timeframe}-${activeTab}`}
+          >
+            <VisionAtlasWorkspace
+              pair={selectedPair}
+              timeframe={timeframe}
+              candles={candles}
+              onSelectPair={handleSelectPair}
+              onSelectTimeframe={handleSelectTimeframe}
+              onClose={() => setActiveTab('terminal')}
+              onOpenJournal={() => setActiveTab('journals')}
+              onSyncToTerminal={(params) => {
+                handleSelectPair(params.symbol);
+                setActiveTab('terminal');
+                showNotification(`VISION ATLAS SYNCED: ${params.direction} on ${params.symbol} loaded into Terminal.`);
+              }}
+              theme={theme}
+              onToggleTheme={handleToggleTheme}
+            />
+          </VisionErrorBoundary>
         )}
 
         {/* Tab 2: Multi-Agent Trading Research Engine (All 16 Workflows) */}

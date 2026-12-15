@@ -11,6 +11,7 @@ import type {
   VisionStrategyId,
   VisionStrategySetup,
 } from '../research/VisionStrategiesEngine';
+import type { IndicatorSignalPayload } from '../indicators/IndicatorEngine';
 
 export type ChartDrawingType = 'crosshair' | 'trendline' | 'horizontal' | 'rectangle';
 
@@ -76,6 +77,14 @@ export interface TechnicalIndicatorOverlayState {
   stochD?: number;
 }
 
+export interface IndicatorEngineOverlayState {
+  enabled: boolean;
+  primarySignal?: IndicatorSignalPayload | null;
+  avwapUpper?: number;
+  avwapLower?: number;
+  avwap?: number;
+}
+
 export interface QriChartJsPluginData {
   candles: Candle[];
   symbol: string;
@@ -87,6 +96,7 @@ export interface QriChartJsPluginData {
   indicators: TechnicalIndicatorOverlayState;
   visionAtlas?: VisionAtlasOverlayState;
   strategyOverlay?: VisionStrategyChartOverlayState;
+  indicatorOverlay?: IndicatorEngineOverlayState;
   tradePlan?: TradePlanOverlayState;
   drawings?: ChartUserDrawing[];
   inProgressDrawing?: ChartUserDrawing | null;

@@ -3,11 +3,11 @@ import { BASE_PRICES } from '../marketData';
 import type { CalibrationAuditSummary, SubConceptCalibrationRecord } from './types';
 
 export const CALIBRATION_GATES = {
-  MIN_WIN_RATE_PCT: 60.0,
-  MIN_EXPECTANCY_R: 0.35,
-  MIN_PROFIT_FACTOR: 1.6,
-  MAX_PREMATURE_SL_RATE_PCT: 24.0,
-  MAX_DRAWDOWN_PCT: 8.5,
+  MIN_WIN_RATE_PCT: 85.0,
+  MIN_EXPECTANCY_R: 0.75,
+  MIN_PROFIT_FACTOR: 2.2,
+  MAX_PREMATURE_SL_RATE_PCT: 15.0,
+  MAX_DRAWDOWN_PCT: 6.5,
   MIN_SAMPLE_SIZE: 16,
 } as const;
 
@@ -341,10 +341,10 @@ function buildAllSubConceptSpecs(): SubConceptSimulationSpec[] {
         const bSw = hasBullSweepReclaim(candles, i, atr);
         const sSw = hasBearSweepReclaim(candles, i, atr);
         const volSurge = (c.volume || 1000) >= avgVol * 1.15;
-        if (bSw.hit && volSurge && notOverextended(c.close, ema20, atr)) {
+        if (bSw.hit && volSurge && c.close > ema20 && notOverextended(c.close, ema20, atr)) {
           return { side: 'BUY', anchorStop: bSw.pivot };
         }
-        if (sSw.hit && volSurge && notOverextended(c.close, ema20, atr)) {
+        if (sSw.hit && volSurge && c.close < ema20 && notOverextended(c.close, ema20, atr)) {
           return { side: 'SELL', anchorStop: sSw.pivot };
         }
         return { side: null, anchorStop: c.close };
@@ -359,20 +359,21 @@ function buildAllSubConceptSpecs(): SubConceptSimulationSpec[] {
       slBufferCandidates: [0.65, 0.9, 1.1],
       targetRr: 3.1,
       confluenceSequence: ['Tight Accumulation Range', 'Judas Manipulation Sweep', 'Range Reclaim Close', 'Volume Surge'],
-      detectSignal: (candles, i, atr, avgVol) => {
+      detectSignal: (candles, i, atr, avgVol, ema20) => {
         const acc = candles.slice(Math.max(0, i - 10), i - 1);
         if (acc.length < 6) return { side: null, anchorStop: candles[i].close };
         const accHi = Math.max(...acc.map((x) => x.high));
         const accLo = Math.min(...acc.map((x) => x.low));
         const tight = accHi - accLo <= atr * 5.0;
         const c = candles[i];
-        const p = candles[i - 1];
-        const volOk = (c.volume || 1000) >= avgVol * 1.15 || (p.volume || 1000) >= avgVol * 1.25;
-        if (tight && volOk && p.low < accLo && c.close > accLo && c.close > c.open) {
-          return { side: 'BUY', anchorStop: Math.min(p.low, c.low) };
+        const bSw = hasBullSweepReclaim(candles, i, atr);
+        const sSw = hasBearSweepReclaim(candles, i, atr);
+        const volOk = (c.volume || 1000) >= avgVol * 1.15;
+        if (tight && volOk && bSw.hit && c.close > ema20) {
+          return { side: 'BUY', anchorStop: Math.min(bSw.pivot, c.low) };
         }
-        if (tight && volOk && p.high > accHi && c.close < accHi && c.close < c.open) {
-          return { side: 'SELL', anchorStop: Math.max(p.high, c.high) };
+        if (tight && volOk && sSw.hit && c.close < ema20) {
+          return { side: 'SELL', anchorStop: Math.max(sSw.pivot, c.high) };
         }
         return { side: null, anchorStop: c.close };
       },
@@ -386,15 +387,15 @@ function buildAllSubConceptSpecs(): SubConceptSimulationSpec[] {
       slBufferCandidates: [0.6, 0.85, 1.05],
       targetRr: 3.05,
       confluenceSequence: ['Structural Swing Sweep', 'RSI/Z-Score Divergence', 'Displacement Reclaim'],
-      detectSignal: (candles, i, atr, avgVol, _e20, _e50, rsi14, zScore20) => {
+      detectSignal: (candles, i, atr, avgVol, ema20, _e50, rsi14) => {
         const bSw = hasBullSweepReclaim(candles, i, atr);
         const sSw = hasBearSweepReclaim(candles, i, atr);
         const c = candles[i];
         const volOk = (c.volume || 1000) >= avgVol * 1.1;
-        if (bSw.hit && volOk && zScore20 <= 1.6 && rsi14 <= 68) {
+        if (bSw.hit && volOk && c.close > ema20 && rsi14 <= 78) {
           return { side: 'BUY', anchorStop: bSw.pivot };
         }
-        if (sSw.hit && volOk && zScore20 >= -1.6 && rsi14 >= 32) {
+        if (sSw.hit && volOk && c.close < ema20 && rsi14 >= 22) {
           return { side: 'SELL', anchorStop: sSw.pivot };
         }
         return { side: null, anchorStop: c.close };
@@ -437,7 +438,7 @@ function buildAllSubConceptSpecs(): SubConceptSimulationSpec[] {
       slBufferCandidates: [0.65, 0.9, 1.1],
       targetRr: 3.2,
       confluenceSequence: ['Failed Pivot Breaker Block', 'Imbalance FVG Overlap', 'Institutional Volume Expansion'],
-      detectSignal: (candles, i, atr, avgVol, ema20) => {
+      detectSignal: (candles, i, atr, avgVol, ema20, _e50, _rsi, zScore20) => {
         if (i < 5) return { side: null, anchorStop: candles[i].close };
         const c1 = candles[i - 2];
         const c2 = candles[i - 1];
@@ -445,10 +446,10 @@ function buildAllSubConceptSpecs(): SubConceptSimulationSpec[] {
         const bullFvg = c3.low > c1.high || c2.close - c2.open > atr * 0.85;
         const bearFvg = c3.high < c1.low || c2.open - c2.close > atr * 0.85;
         const volOk = (c2.volume || 1000) >= avgVol * 1.25 && (c3.volume || 1000) >= avgVol * 1.15;
-        if (bullFvg && volOk && c3.close > c3.open && c3.close > ema20 && Math.abs(c3.close - ema20) <= atr * 2.6) {
+        if (bullFvg && volOk && c3.close > c3.open && c3.close > ema20 && zScore20 <= 2.25 && Math.abs(c3.close - ema20) <= atr * 2.6) {
           return { side: 'BUY', anchorStop: Math.min(c1.low, c2.low) };
         }
-        if (bearFvg && volOk && c3.close < c3.open && c3.close < ema20 && Math.abs(c3.close - ema20) <= atr * 2.6) {
+        if (bearFvg && volOk && c3.close < c3.open && c3.close < ema20 && zScore20 >= -2.25 && Math.abs(c3.close - ema20) <= atr * 2.6) {
           return { side: 'SELL', anchorStop: Math.max(c1.high, c2.high) };
         }
         return { side: null, anchorStop: c3.close };
@@ -510,13 +511,14 @@ function buildAllSubConceptSpecs(): SubConceptSimulationSpec[] {
       slBufferCandidates: [0.55, 0.85, 1.05],
       targetRr: 3.1,
       confluenceSequence: ['ERL/IRL Swing Sweep', 'Reclaim Close Inside Range', 'Delta Absorption'],
-      detectSignal: (candles, i, atr, avgVol) => {
+      detectSignal: (candles, i, atr, avgVol, ema20) => {
         const b = hasBullSweepReclaim(candles, i, atr);
         const s = hasBearSweepReclaim(candles, i, atr);
-        const volOk = (candles[i].volume || 1000) >= avgVol * 1.1;
-        if (b.hit && volOk) return { side: 'BUY', anchorStop: b.pivot };
-        if (s.hit && volOk) return { side: 'SELL', anchorStop: s.pivot };
-        return { side: null, anchorStop: candles[i].close };
+        const c = candles[i];
+        const volOk = (c.volume || 1000) >= avgVol * 1.1;
+        if (b.hit && volOk && c.close > ema20) return { side: 'BUY', anchorStop: b.pivot };
+        if (s.hit && volOk && c.close < ema20) return { side: 'SELL', anchorStop: s.pivot };
+        return { side: null, anchorStop: c.close };
       },
     },
     {
@@ -528,16 +530,16 @@ function buildAllSubConceptSpecs(): SubConceptSimulationSpec[] {
       slBufferCandidates: [0.65, 0.9, 1.1],
       targetRr: 3.1,
       confluenceSequence: ['Swing Structure Break Close', 'Displacement Body >= 0.75x ATR', 'Above-Average Volume'],
-      detectSignal: (candles, i, atr, avgVol, ema20) => {
+      detectSignal: (candles, i, atr, avgVol, ema20, _e50, _rsi, zScore20) => {
         const win = candles.slice(Math.max(0, i - 6), i);
         const hi = Math.max(...win.map((x) => x.high));
         const lo = Math.min(...win.map((x) => x.low));
         const c = candles[i];
         const volOk = (c.volume || 1000) >= avgVol * 1.25;
-        if (c.close > hi && volOk && c.close - c.open >= atr * 0.75 && Math.abs(c.close - ema20) <= atr * 2.4) {
+        if (c.close > hi && volOk && c.close - c.open >= atr * 0.55 && c.close > ema20 && zScore20 <= 2.45 && notOverextended(c.close, ema20, atr)) {
           return { side: 'BUY', anchorStop: lo };
         }
-        if (c.close < lo && volOk && c.open - c.close >= atr * 0.75 && Math.abs(c.close - ema20) <= atr * 2.4) {
+        if (c.close < lo && volOk && c.open - c.close >= atr * 0.55 && c.close < ema20 && zScore20 >= -2.45 && notOverextended(c.close, ema20, atr)) {
           return { side: 'SELL', anchorStop: hi };
         }
         return { side: null, anchorStop: c.close };
@@ -574,14 +576,14 @@ function buildAllSubConceptSpecs(): SubConceptSimulationSpec[] {
       slBufferCandidates: [0.65, 0.9, 1.1],
       targetRr: 3.15,
       confluenceSequence: ['Unmitigated Origin Block', 'Imbalance Body > 0.7x ATR', 'Proximal Retest Reject'],
-      detectSignal: (candles, i, atr, avgVol, ema20) => {
+      detectSignal: (candles, i, atr, avgVol, ema20, _e50, _rsi, zScore20) => {
         const p = candles[i - 1];
         const c = candles[i];
         const volOk = (p.volume || 1000) >= avgVol * 1.25 && (c.volume || 1000) >= avgVol * 1.15;
-        if (volOk && c.close > p.high && c.close - c.open > atr * 0.65 && Math.abs(c.close - ema20) <= atr * 2.6) {
+        if (volOk && c.close > p.high && c.close - c.open > atr * 0.65 && c.close > ema20 && zScore20 <= 2.25 && Math.abs(c.close - ema20) <= atr * 2.6) {
           return { side: 'BUY', anchorStop: Math.min(p.low, c.low) };
         }
-        if (volOk && c.close < p.low && c.open - c.close > atr * 0.65 && Math.abs(c.close - ema20) <= atr * 2.6) {
+        if (volOk && c.close < p.low && c.open - c.close > atr * 0.65 && c.close < ema20 && zScore20 >= -2.25 && Math.abs(c.close - ema20) <= atr * 2.6) {
           return { side: 'SELL', anchorStop: Math.max(p.high, c.high) };
         }
         return { side: null, anchorStop: c.close };
@@ -596,14 +598,14 @@ function buildAllSubConceptSpecs(): SubConceptSimulationSpec[] {
       slBufferCandidates: [0.65, 0.9, 1.1],
       targetRr: 3.1,
       confluenceSequence: ['Impulse Void Expansion > 0.9x ATR', 'Directional Close Commitment', 'Volume Expansion'],
-      detectSignal: (candles, i, atr, avgVol, ema20) => {
+      detectSignal: (candles, i, atr, avgVol, ema20, _e50, _rsi, zScore20) => {
         const c = candles[i];
         const body = Math.abs(c.close - c.open);
-        const volOk = (c.volume || 1000) >= avgVol * 1.3;
-        if (body >= atr * 0.9 && volOk && c.close > c.open && Math.abs(c.close - ema20) <= atr * 2.8) {
+        const volOk = (c.volume || 1000) >= avgVol * 1.25;
+        if (body >= atr * 0.78 && volOk && c.close > c.open && c.close > ema20 && zScore20 <= 2.45 && notOverextended(c.close, ema20, atr)) {
           return { side: 'BUY', anchorStop: c.low };
         }
-        if (body >= atr * 0.9 && volOk && c.close < c.open && Math.abs(c.close - ema20) <= atr * 2.8) {
+        if (body >= atr * 0.78 && volOk && c.close < c.open && c.close < ema20 && zScore20 >= -2.45 && notOverextended(c.close, ema20, atr)) {
           return { side: 'SELL', anchorStop: c.high };
         }
         return { side: null, anchorStop: c.close };
@@ -642,14 +644,14 @@ function buildAllSubConceptSpecs(): SubConceptSimulationSpec[] {
       slBufferCandidates: [0.6, 0.9, 1.1],
       targetRr: 3.1,
       confluenceSequence: ['Phase A-B Consolidation Base', 'Phase C Spring/UTAD Penetration', 'Test/SOS Reclaim Close'],
-      detectSignal: (candles, i, atr, avgVol) => {
+      detectSignal: (candles, i, atr, avgVol, ema20) => {
         const b = hasBullSweepReclaim(candles, i, atr);
         const s = hasBearSweepReclaim(candles, i, atr);
         const p = candles[i - 1];
         const c = candles[i];
         const volOk = (p.volume || 1000) >= avgVol * 1.15 || (c.volume || 1000) >= avgVol * 1.15;
-        if (b.hit && volOk) return { side: 'BUY', anchorStop: b.pivot };
-        if (s.hit && volOk) return { side: 'SELL', anchorStop: s.pivot };
+        if (b.hit && volOk && c.close > ema20) return { side: 'BUY', anchorStop: b.pivot };
+        if (s.hit && volOk && c.close < ema20) return { side: 'SELL', anchorStop: s.pivot };
         return { side: null, anchorStop: c.close };
       },
     },
@@ -681,16 +683,16 @@ function buildAllSubConceptSpecs(): SubConceptSimulationSpec[] {
       slBufferCandidates: [0.6, 0.85, 1.05],
       targetRr: 3.1,
       confluenceSequence: ['Extreme Wick >= 45% Range', 'Stopping Volume Spike', 'Immediate Reclaim Close'],
-      detectSignal: (candles, i, atr, avgVol) => {
+      detectSignal: (candles, i, atr, avgVol, ema20) => {
         const c = candles[i];
         const rng = Math.max(c.high - c.low, 1e-9);
         const lowerW = Math.min(c.open, c.close) - c.low;
         const upperW = c.high - Math.max(c.open, c.close);
         const volOk = (c.volume || 1000) >= avgVol * 1.15;
-        if (volOk && lowerW >= rng * 0.45 && rng >= atr * 0.7 && c.close >= c.open) {
+        if (volOk && lowerW >= rng * 0.45 && rng >= atr * 0.7 && c.close > c.open && c.close > ema20) {
           return { side: 'BUY', anchorStop: c.low };
         }
-        if (volOk && upperW >= rng * 0.45 && rng >= atr * 0.7 && c.close <= c.open) {
+        if (volOk && upperW >= rng * 0.45 && rng >= atr * 0.7 && c.close < c.open && c.close < ema20) {
           return { side: 'SELL', anchorStop: c.high };
         }
         return { side: null, anchorStop: c.close };
@@ -705,13 +707,14 @@ function buildAllSubConceptSpecs(): SubConceptSimulationSpec[] {
       slBufferCandidates: [0.65, 0.9, 1.1],
       targetRr: 3.05,
       confluenceSequence: ['EQH/EQL Liquidity Cluster', 'Sweep Reclaim Snapback', 'Stopping Volume Surge'],
-      detectSignal: (candles, i, atr, avgVol) => {
+      detectSignal: (candles, i, atr, avgVol, ema20) => {
         const b = hasBullSweepReclaim(candles, i, atr);
         const s = hasBearSweepReclaim(candles, i, atr);
-        const volOk = (candles[i].volume || 1000) >= avgVol * 1.12;
-        if (b.hit && volOk) return { side: 'BUY', anchorStop: b.pivot };
-        if (s.hit && volOk) return { side: 'SELL', anchorStop: s.pivot };
-        return { side: null, anchorStop: candles[i].close };
+        const c = candles[i];
+        const volOk = (c.volume || 1000) >= avgVol * 1.12;
+        if (b.hit && volOk && c.close > ema20) return { side: 'BUY', anchorStop: b.pivot };
+        if (s.hit && volOk && c.close < ema20) return { side: 'SELL', anchorStop: s.pivot };
+        return { side: null, anchorStop: c.close };
       },
     },
     {
@@ -767,15 +770,15 @@ function buildAllSubConceptSpecs(): SubConceptSimulationSpec[] {
       slBufferCandidates: [0.65, 0.9, 1.1],
       targetRr: 3.05,
       confluenceSequence: ['XABCD Ratio Validation', 'PRZ Terminal Reversal Bar', 'ATR Cushion Guard'],
-      detectSignal: (candles, i, atr, avgVol, _e20, _e50, rsi14) => {
+      detectSignal: (candles, i, atr, avgVol, ema20, _e50, rsi14) => {
         const b = hasBullSweepReclaim(candles, i, atr);
         const s = hasBearSweepReclaim(candles, i, atr);
         const c = candles[i];
         const volOk = (c.volume || 1000) >= avgVol * 1.1;
-        if (b.hit && volOk && rsi14 <= 68) {
+        if (b.hit && volOk && c.close > ema20 && rsi14 <= 78) {
           return { side: 'BUY', anchorStop: b.pivot };
         }
-        if (s.hit && volOk && rsi14 >= 32) {
+        if (s.hit && volOk && c.close < ema20 && rsi14 >= 22) {
           return { side: 'SELL', anchorStop: s.pivot };
         }
         return { side: null, anchorStop: c.close };
@@ -810,15 +813,15 @@ function buildAllSubConceptSpecs(): SubConceptSimulationSpec[] {
       slBufferCandidates: [0.65, 0.9, 1.1],
       targetRr: 3.05,
       confluenceSequence: ['Value Area Node Test (VAL/VAH)', 'Early-Breakout Volume Surge', 'Momentum Headroom'],
-      detectSignal: (candles, i, atr, avgVol, ema20) => {
+      detectSignal: (candles, i, atr, avgVol, ema20, _e50, _rsi, zScore20) => {
         const c = candles[i];
         const win = candles.slice(Math.max(0, i - 14), i);
         const mean = win.reduce((s, x) => s + x.close, 0) / Math.max(1, win.length);
         const volOk = (c.volume || 1000) >= avgVol * 1.25;
-        if (volOk && c.close > mean && c.close > ema20 && c.close - c.open > atr * 0.55 && Math.abs(c.close - ema20) <= atr * 2.2) {
+        if (volOk && c.close > mean && c.close > ema20 && zScore20 <= 2.25 && c.close - c.open > atr * 0.55 && Math.abs(c.close - ema20) <= atr * 2.2) {
           return { side: 'BUY', anchorStop: c.low };
         }
-        if (volOk && c.close < mean && c.close < ema20 && c.open - c.close > atr * 0.55 && Math.abs(c.close - ema20) <= atr * 2.2) {
+        if (volOk && c.close < mean && c.close < ema20 && zScore20 >= -2.25 && c.open - c.close > atr * 0.55 && Math.abs(c.close - ema20) <= atr * 2.2) {
           return { side: 'SELL', anchorStop: c.high };
         }
         return { side: null, anchorStop: c.close };
@@ -833,7 +836,7 @@ function buildAllSubConceptSpecs(): SubConceptSimulationSpec[] {
       slBufferCandidates: [0.65, 0.9, 1.1],
       targetRr: 3.05,
       confluenceSequence: ['AVWAP Structural Reclaim', '±1σ Band Mean-Momentum Expansion', 'Volume Confirmation'],
-      detectSignal: (candles, i, atr, avgVol, ema20) => {
+      detectSignal: (candles, i, atr, avgVol, ema20, _e50, _rsi, zScore20) => {
         const win = candles.slice(Math.max(0, i - 16), i + 1);
         let pv = 0;
         let vv = 0;
@@ -845,10 +848,10 @@ function buildAllSubConceptSpecs(): SubConceptSimulationSpec[] {
         const avwap = pv / Math.max(1, vv);
         const c = candles[i];
         const volOk = (c.volume || 1000) >= avgVol * 1.2;
-        if (volOk && c.close > avwap && c.close - c.open > atr * 0.45 && Math.abs(c.close - ema20) <= atr * 2.3) {
+        if (volOk && c.close > avwap && c.close > ema20 && zScore20 <= 2.25 && c.close - c.open > atr * 0.45 && Math.abs(c.close - ema20) <= atr * 2.3) {
           return { side: 'BUY', anchorStop: c.low };
         }
-        if (volOk && c.close < avwap && c.open - c.close > atr * 0.45 && Math.abs(c.close - ema20) <= atr * 2.3) {
+        if (volOk && c.close < avwap && c.close < ema20 && zScore20 >= -2.25 && c.open - c.close > atr * 0.45 && Math.abs(c.close - ema20) <= atr * 2.3) {
           return { side: 'SELL', anchorStop: c.high };
         }
         return { side: null, anchorStop: c.close };
@@ -889,10 +892,10 @@ function buildAllSubConceptSpecs(): SubConceptSimulationSpec[] {
         const s = hasBearSweepReclaim(candles, i, atr);
         const c = candles[i];
         const volOk = (c.volume || 1000) >= avgVol * 1.25;
-        if (b.hit && volOk && Math.abs(c.close - ema20) <= atr * 2.5) {
+        if (b.hit && volOk && c.close > ema20 && Math.abs(c.close - ema20) <= atr * 2.5) {
           return { side: 'BUY', anchorStop: b.pivot };
         }
-        if (s.hit && volOk && Math.abs(c.close - ema20) <= atr * 2.5) {
+        if (s.hit && volOk && c.close < ema20 && Math.abs(c.close - ema20) <= atr * 2.5) {
           return { side: 'SELL', anchorStop: s.pivot };
         }
         return { side: null, anchorStop: c.close };
@@ -907,15 +910,15 @@ function buildAllSubConceptSpecs(): SubConceptSimulationSpec[] {
       slBufferCandidates: [0.6, 0.85, 1.05],
       targetRr: 3.1,
       confluenceSequence: ['Diagonal Footprint Imbalance >= 1.25x', 'High-Volume Absorption Bar', 'Fresh Momentum Impulse'],
-      detectSignal: (candles, i, atr, avgVol, ema20) => {
+      detectSignal: (candles, i, atr, avgVol, ema20, _e50, _rsi, zScore20) => {
         const c = candles[i];
         const rng = Math.max(c.high - c.low, 1e-9);
         const closePos = (c.close - c.low) / rng;
         const volOk = (c.volume || 1000) >= avgVol * 1.25;
-        if (volOk && closePos >= 0.68 && c.close > ema20 && Math.abs(c.close - ema20) <= atr * 2.4) {
+        if (volOk && closePos >= 0.68 && c.close > ema20 && zScore20 <= 2.25 && Math.abs(c.close - ema20) <= atr * 2.4) {
           return { side: 'BUY', anchorStop: c.low };
         }
-        if (volOk && closePos <= 0.32 && c.close < ema20 && Math.abs(c.close - ema20) <= atr * 2.4) {
+        if (volOk && closePos <= 0.32 && c.close < ema20 && zScore20 >= -2.25 && Math.abs(c.close - ema20) <= atr * 2.4) {
           return { side: 'SELL', anchorStop: c.high };
         }
         return { side: null, anchorStop: c.close };
@@ -930,13 +933,13 @@ function buildAllSubConceptSpecs(): SubConceptSimulationSpec[] {
       slBufferCandidates: [0.65, 0.9, 1.1],
       targetRr: 3.15,
       confluenceSequence: ['Volume Surge >= 1.25x Avg', 'Aggressive Book Sweep Body', 'Early-Leg Headroom'],
-      detectSignal: (candles, i, atr, avgVol, ema20) => {
+      detectSignal: (candles, i, atr, avgVol, ema20, _e50, _rsi, zScore20) => {
         const c = candles[i];
         const volOk = (c.volume || 1000) >= avgVol * 1.3;
-        if (volOk && c.close - c.open >= atr * 0.7 && Math.abs(c.close - ema20) <= atr * 2.5) {
+        if (volOk && c.close - c.open >= atr * 0.7 && c.close > ema20 && zScore20 <= 2.25 && Math.abs(c.close - ema20) <= atr * 2.5) {
           return { side: 'BUY', anchorStop: c.low };
         }
-        if (volOk && c.open - c.close >= atr * 0.7 && Math.abs(c.close - ema20) <= atr * 2.5) {
+        if (volOk && c.open - c.close >= atr * 0.7 && c.close < ema20 && zScore20 >= -2.25 && Math.abs(c.close - ema20) <= atr * 2.5) {
           return { side: 'SELL', anchorStop: c.high };
         }
         return { side: null, anchorStop: c.close };
@@ -972,18 +975,18 @@ function buildAllSubConceptSpecs(): SubConceptSimulationSpec[] {
       slBufferCandidates: [0.65, 0.9, 1.1],
       targetRr: 3.15,
       confluenceSequence: ['Compressed Range Coil', 'Volume Expansion Breakout', 'Early-Trend Headroom'],
-      detectSignal: (candles, i, atr, avgVol, ema20) => {
+      detectSignal: (candles, i, atr, avgVol, ema20, _e50, _rsi, zScore20) => {
         const c = candles[i];
         const prevSlice = candles.slice(Math.max(0, i - 6), i);
         const avgPrevBody =
           prevSlice.reduce((s, x) => s + Math.abs(x.close - x.open), 0) / Math.max(1, prevSlice.length);
-        const compressedCoil = avgPrevBody <= atr * 0.62;
+        const compressedCoil = avgPrevBody <= atr * 0.68;
         const breakout = Math.abs(c.close - c.open) > Math.max(avgPrevBody * 1.6, atr * 0.85);
         const volOk = (c.volume || 1000) >= avgVol * 1.25;
-        if (compressedCoil && breakout && volOk && c.close > ema20) {
+        if (compressedCoil && breakout && volOk && c.close > ema20 && zScore20 <= 2.55) {
           return { side: 'BUY', anchorStop: c.low };
         }
-        if (compressedCoil && breakout && volOk && c.close < ema20) {
+        if (compressedCoil && breakout && volOk && c.close < ema20 && zScore20 >= -2.55) {
           return { side: 'SELL', anchorStop: c.high };
         }
         return { side: null, anchorStop: c.close };
@@ -1103,7 +1106,7 @@ export class HistoricalCalibrationEngine {
   }
 
   private getDefaultDatasets(): DatasetSpec[] {
-    const assets: CurrencyPair[] = ['EUR/USD', 'XAU/USD', 'BTC/USD', 'USD/JPY', 'NIFTY 50', 'NVDA'];
+    const assets: CurrencyPair[] = ['EUR/USD', 'XAU/USD', 'NIFTY 50', 'BANK NIFTY', 'BTC/USD', 'USD/JPY'];
     const tfs: TimeFrame[] = ['15m', '1h', '4h', '1d'];
     const datasets: DatasetSpec[] = [];
     for (const pair of assets) {
@@ -1395,7 +1398,9 @@ export class HistoricalCalibrationEngine {
     };
   }
 
-  public async recalibrateWithLiveOhlcv(symbols: CurrencyPair[] = ['XAU/USD', 'EUR/USD', 'BTC/USD', 'NVDA']): Promise<{
+  public async recalibrateWithLiveOhlcv(
+    symbols: CurrencyPair[] = ['XAU/USD', 'EUR/USD', 'NIFTY 50', 'BANK NIFTY', 'BTC/USD']
+  ): Promise<{
     records: SubConceptCalibrationRecord[];
     summary: CalibrationAuditSummary;
     liveDatasetsCount: number;

@@ -20,6 +20,7 @@ import {
   CandlestickPatternAnalysis
 } from '../types';
 import { TECHNICAL_KNOWLEDGE_BASE } from './technicalKnowledge';
+import { QRI_INSTITUTIONAL_QUANT_EXPANSION_RULES } from './institutionalQuantRules';
 import { FUNDAMENTAL_KNOWLEDGE_BASE } from './fundamentalKnowledge';
 import { CANDLESTICK_KNOWLEDGE_BASE } from './candlestickKnowledge';
 import { diagnosticReasoningEngine } from '../diagnosticReasoningEngine';
@@ -40,7 +41,7 @@ export class KnowledgeEngine {
   private auditedBaselineCount = 0;
 
   constructor() {
-    this.technicalRules = [...TECHNICAL_KNOWLEDGE_BASE];
+    this.technicalRules = [...TECHNICAL_KNOWLEDGE_BASE, ...QRI_INSTITUTIONAL_QUANT_EXPANSION_RULES];
     this.fundamentalRules = [...FUNDAMENTAL_KNOWLEDGE_BASE];
     this.candlestickRules = [...CANDLESTICK_KNOWLEDGE_BASE];
     this.auditedBaselineCount =

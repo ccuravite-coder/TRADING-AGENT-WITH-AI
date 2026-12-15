@@ -6,7 +6,21 @@ import { CurrencyPair, TimeFrame, Candle } from '@/lib/types';
 import { InfinityVisionToolbar, ChartViewMode } from './InfinityVisionToolbar';
 import { InfinityVisionOhlcBar } from './InfinityVisionOhlcBar';
 import { InfinityVisionChart } from './InfinityVisionChart';
+import { VisionErrorBoundary } from './VisionErrorBoundary';
 import { QuantumVisionDrawer } from './QuantumVisionDrawer';
+import {
+  DEFAULT_INDICATOR_STRATEGIES,
+  evaluateIndicatorEngine,
+  lockIndicatorSignal,
+  unlockIndicatorSignal,
+  type IndicatorExecutionMode,
+  type IndicatorSignalPayload,
+  type IndicatorStrategyConfig,
+} from '@/lib/indicators/IndicatorEngine';
+import {
+  DEFAULT_INSTITUTIONAL_PINE_SCRIPTS,
+  type PineScriptDefinition,
+} from '@/lib/indicators/PineScriptRuntime';
 import { LiquidityHeatmapModal } from './LiquidityHeatmapModal';
 import { IndicatorsModal } from './IndicatorsModal';
 import { ScenariosAndZonesSidebar } from './ScenariosAndZonesSidebar';
@@ -125,7 +139,7 @@ export const InfinityVisionWorkspace: React.FC<InfinityVisionWorkspaceProps> = (
   const [activeStrategies, setActiveStrategies] = useState<VisionStrategyId[]>(['ict']);
   const [unifiedStrategyMode, setUnifiedStrategyMode] = useState<boolean>(false);
   const [showEntryZoneOverlay, setShowEntryZoneOverlay] = useState<boolean>(true);
-  const [qualityFilter, setQualityFilter] = useState<SetupQualityFilter>('A+_A_B');
+  const [qualityFilter, setQualityFilter] = useState<SetupQualityFilter>('A+');
   const [rrTargetMode, setRrTargetMode] = useState<RiskRewardTargetMode>('STRUCTURAL');
   const [strategyDataScope, setStrategyDataScope] = useState<StrategyDataScope>('LIVE');
   const [historicalCandles60d, setHistoricalCandles60d] = useState<Candle[]>([]);
@@ -135,20 +149,38 @@ export const InfinityVisionWorkspace: React.FC<InfinityVisionWorkspaceProps> = (
   const mainBodyRef = useRef<HTMLDivElement>(null);
   const lastServerStreamTickRef = useRef<number>(0);
   const [drawerMaxHeight, setDrawerMaxHeight] = useState<number>(480);
+  const [workerSnapshot, setWorkerSnapshot] = useState<WorkerStreamSnapshot | null>(null);
+
+  // Isolated Standalone Indicator Engine & Sandboxed Pine Runtime State
+  const [indicatorEngineEnabled, setIndicatorEngineEnabled] = useState<boolean>(false);
+  const [indicatorExecMode, setIndicatorExecMode] = useState<IndicatorExecutionMode>('MANUAL');
+  const [indicatorStrategies, setIndicatorStrategies] = useState<IndicatorStrategyConfig[]>(
+    DEFAULT_INDICATOR_STRATEGIES
+  );
+  const [indicatorPineScripts, setIndicatorPineScripts] = useState<PineScriptDefinition[]>(
+    DEFAULT_INSTITUTIONAL_PINE_SCRIPTS
+  );
 
   useEffect(() => {
     const el = mainBodyRef.current;
     if (!el || typeof ResizeObserver === 'undefined') return;
+    let disposed = false;
     const updateH = () => {
-      const h = el.getBoundingClientRect().height;
-      if (h > 40) {
-        setDrawerMaxHeight(Math.max(240, Math.floor(h - 16)));
-      }
+      if (disposed) return;
+      try {
+        const h = el.getBoundingClientRect().height;
+        if (h > 40) {
+          setDrawerMaxHeight(Math.max(240, Math.floor(h - 16)));
+        }
+      } catch {}
     };
     updateH();
     const ro = new ResizeObserver(updateH);
     ro.observe(el);
-    return () => ro.disconnect();
+    return () => {
+      disposed = true;
+      ro.disconnect();
+    };
   }, [isWorkspaceFullscreen]);
 
   useEffect(() => {
@@ -209,6 +241,118 @@ export const InfinityVisionWorkspace: React.FC<InfinityVisionWorkspaceProps> = (
         dataScope: strategyDataScope,
       }),
     [strategyCandlesSource, selectedPair, selectedTf, workspacePriceDecimals, activeStrategies, qualityFilter, unifiedStrategyMode, rrTargetMode, strategyDataScope]
+  );
+
+  const indicatorSummary = useMemo(
+    () =>
+      evaluateIndicatorEngine({
+        enabled: indicatorEngineEnabled,
+        executionMode: indicatorExecMode,
+        candles: strategyCandlesSource,
+        symbol: selectedPair,
+        timeframe: strategyDataScope === 'HISTORICAL_60D' ? '1d' : selectedTf,
+        strategies: indicatorStrategies,
+        pineScripts: indicatorPineScripts,
+        workerSnapshot,
+      }),
+    [
+      indicatorEngineEnabled,
+      indicatorExecMode,
+      strategyCandlesSource,
+      selectedPair,
+      selectedTf,
+      strategyDataScope,
+      indicatorStrategies,
+      indicatorPineScripts,
+      workerSnapshot,
+    ]
+  );
+
+  // Propagate autonomous structural abort & Indicator Engine events to Structure Timeline telemetry
+  useEffect(() => {
+    const allExits = [
+      ...(strategySummary.invalidatedExits || []).map((e) => ({
+        tag: `VISION:${e.strategyId.toUpperCase()}`,
+        reason: e.exitReason,
+        px: e.exitPrice,
+      })),
+      ...(indicatorSummary.invalidatedExits || []).map((e) => ({
+        tag: `IND:${e.strategyId.toUpperCase()}`,
+        reason: e.exitReason,
+        px: e.exitPrice,
+      })),
+    ];
+    const pxRef = strategyCandlesSource[strategyCandlesSource.length - 1]?.close || livePrice || 1;
+    for (const ex of allExits) {
+      visionSystemLogger.logSnapshot({
+        pair: selectedPair,
+        timeframe: selectedTf as TimeFrame,
+        livePrice: ex.px || pxRef,
+        quantumVisionBias: 'NEUTRAL',
+        bullishProbability: 50,
+        bearishProbability: 50,
+        marketDnaSimilarity: 90,
+        liquiditySweepEvent: 'Structural Invalidation Swept',
+        structureShift: `${ex.tag} Structural Abort (${ex.reason})`,
+        marketRegime: 'INVALIDATION_EXIT',
+        language: 'en',
+        voiceActive: false,
+        safeZone: { min: ex.px, max: ex.px },
+        entryZone: { min: ex.px, max: ex.px },
+        cautionZone: { min: ex.px, max: ex.px },
+        dangerZone: { min: ex.px, max: ex.px },
+      });
+    }
+  }, [
+    strategySummary.invalidatedExits,
+    indicatorSummary.invalidatedExits,
+    selectedPair,
+    selectedTf,
+    workspacePriceDecimals,
+  ]);
+
+  const handleDispatchIndicatorToMt5 = useCallback(
+    async (sig: IndicatorSignalPayload) => {
+      try {
+        await fetch('/api/mt5-bridge', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'REPLICATE_ORDER',
+            order: {
+              symbol: sig.symbol,
+              side: sig.direction,
+              grade: sig.grade,
+              lockedEntryPrice: sig.entryPrice,
+              stopLoss: sig.currentStopLoss,
+              takeProfit: sig.singleTarget,
+              takeProfit2: sig.singleTarget,
+              sourceModule: 'INDICATOR_ENGINE',
+              rationale: sig.rationale,
+            },
+          }),
+        });
+        visionSystemLogger.logSnapshot({
+          pair: selectedPair,
+          timeframe: selectedTf as TimeFrame,
+          livePrice: sig.entryPrice,
+          quantumVisionBias: sig.direction === 'BUY' ? 'BULLISH' : 'BEARISH',
+          bullishProbability: sig.direction === 'BUY' ? sig.confluenceScore : 100 - sig.confluenceScore,
+          bearishProbability: sig.direction === 'SELL' ? sig.confluenceScore : 100 - sig.confluenceScore,
+          marketDnaSimilarity: sig.calibratedWinRatePct,
+          liquiditySweepEvent: `Indicator Entry (${sig.strategyId})`,
+          structureShift: `MT5 Single-Target Order (${sig.direction}) @ ${sig.entryPrice}`,
+          marketRegime: 'INDICATOR_ENGINE_SIGNAL',
+          language: 'en',
+          voiceActive: false,
+          safeZone: { min: sig.singleTarget, max: sig.singleTarget },
+          entryZone: { min: sig.entryPrice, max: sig.entryPrice },
+          cautionZone: { min: sig.currentStopLoss, max: sig.currentStopLoss },
+          dangerZone: { min: sig.initialStopLoss, max: sig.initialStopLoss },
+        });
+      } catch {}
+    },
+    [selectedPair, selectedTf, workspacePriceDecimals]
   );
 
   const activeEntryZoneSetup: EntryZoneSetup | null = useMemo(() => {
@@ -395,6 +539,7 @@ export const InfinityVisionWorkspace: React.FC<InfinityVisionWorkspaceProps> = (
 
     const workerBridge = StreamWorkerBridge.getInstance(selectedPair, selectedTf);
     const unsubWorker = workerBridge.subscribe((snap: WorkerStreamSnapshot) => {
+      setWorkerSnapshot(snap);
       if (snap.workerOffloaded && snap.mid > 0) {
         lastServerStreamTickRef.current = Date.now();
         setLivePrice(snap.mid);
@@ -721,6 +866,39 @@ export const InfinityVisionWorkspace: React.FC<InfinityVisionWorkspaceProps> = (
           liveBid,
           liveAsk,
         }}
+        indicatorEngineProps={{
+          summary: indicatorSummary,
+          candles: strategyCandlesSource,
+          liveBid,
+          liveAsk,
+          theme,
+          onToggleMaster: (en) => {
+            setIndicatorEngineEnabled(en);
+            setLiveCandles((prev) => [...prev]);
+          },
+          onChangeExecutionMode: setIndicatorExecMode,
+          onToggleStrategy: (id) =>
+            setIndicatorStrategies((prev) =>
+              prev.map((s) => (s.id === id ? { ...s, enabled: !s.enabled } : s))
+            ),
+          onTogglePineScript: (id) =>
+            setIndicatorPineScripts((prev) =>
+              prev.map((p) => (p.id === id ? { ...p, enabled: !p.enabled } : p))
+            ),
+          onUpdateCustomPineCode: (id, sourceCode) =>
+            setIndicatorPineScripts((prev) =>
+              prev.map((p) => (p.id === id ? { ...p, sourceCode, enabled: true } : p))
+            ),
+          onLockSignal: (sig) => {
+            lockIndicatorSignal(selectedPair, sig);
+            setLiveCandles((prev) => [...prev]);
+          },
+          onUnlockSignal: () => {
+            unlockIndicatorSignal(selectedPair);
+            setLiveCandles((prev) => [...prev]);
+          },
+          onDispatchMt5Signal: handleDispatchIndicatorToMt5,
+        }}
         theme={theme}
         onToggleTheme={handleToggleTheme}
       />
@@ -784,38 +962,45 @@ export const InfinityVisionWorkspace: React.FC<InfinityVisionWorkspaceProps> = (
             theme === 'light' ? 'bg-slate-50 border-slate-200' : 'bg-terminal-950/90 border-terminal-border'
           }`}
         >
-          <InteractiveEntryCard
-            symbol={selectedPair}
-            timeframe={strategyDataScope === 'HISTORICAL_60D' ? '1d' : selectedTf}
-            direction={strategySummary.primarySetup.direction}
-            grade={strategySummary.primarySetup.grade}
-            score={strategySummary.primarySetup.score}
-            strategyLabel={strategySummary.primarySetup.strategyLabel}
-            modeBadge={strategySummary.executionMode}
-            entryPrice={strategySummary.primarySetup.entryPrice}
-            stopLoss={strategySummary.primarySetup.stopLoss}
-            takeProfit={strategySummary.primarySetup.target1}
-            riskReward={strategySummary.primarySetup.riskReward}
-            priceDecimals={workspacePriceDecimals}
-            candles={strategyCandlesSource}
-            liveBid={liveBid}
-            liveAsk={liveAsk}
-            factors={strategySummary.primarySetup.factors}
-            rationale={strategySummary.primarySetup.rationale}
-            geometry={strategySummary.primarySetup.geometry}
+          <VisionErrorBoundary
+            title="Entry Setup Card"
             theme={theme}
-            isLocked={strategySummary.primarySetup.isLocked}
-            compact={true}
-            onLockSetup={() => {
-              lockVisionSetup(selectedPair, strategySummary.primarySetup!);
-              setShowEntryZoneOverlay(true);
-              setLiveCandles((prev) => [...prev]);
-            }}
-            onUnlockSetup={() => {
-              unlockVisionSetup(selectedPair, strategySummary.primarySetup!.strategyId);
-              setLiveCandles((prev) => [...prev]);
-            }}
-          />
+            resetKey={`${selectedPair}-${selectedTf}-${strategySummary.primarySetup.id}`}
+            compact
+          >
+            <InteractiveEntryCard
+              symbol={selectedPair}
+              timeframe={strategyDataScope === 'HISTORICAL_60D' ? '1d' : selectedTf}
+              direction={strategySummary.primarySetup.direction}
+              grade={strategySummary.primarySetup.grade}
+              score={strategySummary.primarySetup.score}
+              strategyLabel={strategySummary.primarySetup.strategyLabel}
+              modeBadge={strategySummary.executionMode}
+              entryPrice={strategySummary.primarySetup.entryPrice}
+              stopLoss={strategySummary.primarySetup.stopLoss}
+              takeProfit={strategySummary.primarySetup.target1}
+              riskReward={strategySummary.primarySetup.riskReward}
+              priceDecimals={workspacePriceDecimals}
+              candles={strategyCandlesSource}
+              liveBid={liveBid}
+              liveAsk={liveAsk}
+              factors={strategySummary.primarySetup.factors}
+              rationale={strategySummary.primarySetup.rationale}
+              geometry={strategySummary.primarySetup.geometry}
+              theme={theme}
+              isLocked={strategySummary.primarySetup.isLocked}
+              compact={true}
+              onLockSetup={() => {
+                lockVisionSetup(selectedPair, strategySummary.primarySetup!);
+                setShowEntryZoneOverlay(true);
+                setLiveCandles((prev) => [...prev]);
+              }}
+              onUnlockSetup={() => {
+                unlockVisionSetup(selectedPair, strategySummary.primarySetup!.strategyId);
+                setLiveCandles((prev) => [...prev]);
+              }}
+            />
+          </VisionErrorBoundary>
         </div>
       )}
 
@@ -874,6 +1059,8 @@ export const InfinityVisionWorkspace: React.FC<InfinityVisionWorkspaceProps> = (
             indicatorSettings={indicatorSettings}
             workerEma20Series={workerEma20Series}
             workerEma50Series={workerEma50Series}
+            indicatorOverlay={indicatorSummary.canvasOverlays}
+            indicatorSignal={indicatorSummary.primarySignal}
             strategyOverlay={strategyOverlayState}
             isWorkspaceFullscreen={isWorkspaceFullscreen}
             onToggleWorkspaceFullscreen={() => setIsWorkspaceFullscreen((prev) => !prev)}
@@ -957,18 +1144,30 @@ export const InfinityVisionWorkspace: React.FC<InfinityVisionWorkspaceProps> = (
       />
 
       {/* ⚙️ Comprehensive Indicators Drawer */}
-      <IndicatorsModal
-        isOpen={isIndicatorsOpen}
-        onClose={() => setIsIndicatorsOpen(false)}
-        theme={theme}
-        settings={indicatorSettings}
-        onUpdateSettings={setIndicatorSettings}
-      />
+      <VisionErrorBoundary title="Indicators Configuration Drawer" theme={theme} compact>
+        <IndicatorsModal
+          isOpen={isIndicatorsOpen}
+          onClose={() => setIsIndicatorsOpen(false)}
+          theme={theme}
+          settings={indicatorSettings}
+          onUpdateSettings={setIndicatorSettings}
+        />
+      </VisionErrorBoundary>
     </div>
   );
 
+  const safeWorkspace = (
+    <VisionErrorBoundary
+      title="Infinity Vision Workspace"
+      theme={theme}
+      resetKey={`${selectedPair}-${selectedTf}-${isWorkspaceFullscreen ? 'fs' : 'inline'}`}
+    >
+      {workspaceNode}
+    </VisionErrorBoundary>
+  );
+
   if (isWorkspaceFullscreen && typeof document !== 'undefined') {
-    return createPortal(workspaceNode, document.body);
+    return createPortal(safeWorkspace, document.body);
   }
-  return workspaceNode;
+  return safeWorkspace;
 };

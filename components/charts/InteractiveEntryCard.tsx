@@ -28,6 +28,7 @@ import type {
   StrategyPatternGeometry,
   VisionStrategySetup,
 } from '@/lib/research/VisionStrategiesEngine';
+import { VisionErrorBoundary } from '../infinity-vision/VisionErrorBoundary';
 import {
   buildSetupPriceLineSpecs,
   normalizeCandlesForLwCharts,
@@ -136,6 +137,7 @@ const MiniMechanicsLiveChart: React.FC<{
   const primitiveRef = useRef<QriInstitutionalOverlayPrimitive | null>(null);
   const priceLineMapRef = useRef<Map<string, IPriceLine>>(new Map());
   const dataSigRef = useRef<string>('');
+  const isDisposedRef = useRef<boolean>(false);
 
   const [fetchedCandles, setFetchedCandles] = useState<Candle[]>(initialCandles || []);
   const [liveSpot, setLiveSpot] = useState<number>(entryPrice);
@@ -191,6 +193,9 @@ const MiniMechanicsLiveChart: React.FC<{
     if (!el) return;
     const isLight = theme === 'light';
     const minMove = Number(Math.pow(10, -priceDecimals).toFixed(priceDecimals));
+
+    isDisposedRef.current = false;
+    let disposed = false;
 
     const chart = createChart(el, {
       width: Math.max(240, el.clientWidth || 320),
@@ -259,10 +264,13 @@ const MiniMechanicsLiveChart: React.FC<{
     const ro =
       typeof ResizeObserver !== 'undefined'
         ? new ResizeObserver((entries) => {
+            if (disposed || isDisposedRef.current) return;
             for (const entry of entries) {
               const { width } = entry.contentRect;
               if (width > 20) {
-                chart.applyOptions({ width: Math.floor(width), height: 230 });
+                try {
+                  chart.applyOptions({ width: Math.floor(width), height: 230 });
+                } catch {}
               }
             }
           })
@@ -270,6 +278,8 @@ const MiniMechanicsLiveChart: React.FC<{
     ro?.observe(el);
 
     return () => {
+      disposed = true;
+      isDisposedRef.current = true;
       ro?.disconnect();
       priceLineMapRef.current.clear();
       try {
@@ -289,21 +299,25 @@ const MiniMechanicsLiveChart: React.FC<{
     const chart = chartRef.current;
     const series = seriesRef.current;
     const primitive = primitiveRef.current;
-    if (!chart || !series || !primitive || normalized.candles.length < 4) return;
+    if (isDisposedRef.current || !chart || !series || !primitive || normalized.candles.length < 4) return;
 
     const firstSec = normalized.times[0] ?? 0;
     const sig = `${symbol}|${timeframe}|${normalized.candles.length}|${firstSec}`;
-    if (dataSigRef.current !== sig) {
-      dataSigRef.current = sig;
-      series.setData(normalized.candlestickData);
-      const len = normalized.candles.length;
-      chart.timeScale().setVisibleLogicalRange({
-        from: Math.max(0, len - 42),
-        to: len + 6,
-      });
-    } else {
-      const lastBar = normalized.candlestickData[normalized.candlestickData.length - 1];
-      if (lastBar) series.update(lastBar);
+    try {
+      if (dataSigRef.current !== sig) {
+        dataSigRef.current = sig;
+        series.setData(normalized.candlestickData);
+        const len = normalized.candles.length;
+        chart.timeScale().setVisibleLogicalRange({
+          from: Math.max(0, len - 42),
+          to: len + 6,
+        });
+      } else {
+        const lastBar = normalized.candlestickData[normalized.candlestickData.length - 1];
+        if (lastBar) series.update(lastBar);
+      }
+    } catch {
+      return;
     }
 
     const candles = normalized.candles;
@@ -687,24 +701,31 @@ export const InteractiveEntryCard: React.FC<InteractiveEntryCardProps> = ({
       {/* Expanded In-Place Mini Live Mechanics Chart */}
       {expanded && (
         <div className="space-y-2">
-          <MiniMechanicsLiveChart
-            symbol={symbol}
-            timeframe={timeframe}
-            direction={direction}
-            strategyLabel={strategyLabel}
-            entryPrice={entryPrice}
-            stopLoss={stopLoss}
-            takeProfit={takeProfit}
-            riskReward={riskReward}
-            priceDecimals={priceDecimals}
-            initialCandles={candles}
-            liveBid={liveBid}
-            liveAsk={liveAsk}
-            geometry={geometry}
-            mechanics={mechanics}
+          <VisionErrorBoundary
+            title="Entry Mechanics Chart"
             theme={theme}
-            focusedLeg={focusedLeg}
-          />
+            resetKey={`${symbol}-${timeframe}-${entryPrice}`}
+            compact
+          >
+            <MiniMechanicsLiveChart
+              symbol={symbol}
+              timeframe={timeframe}
+              direction={direction}
+              strategyLabel={strategyLabel}
+              entryPrice={entryPrice}
+              stopLoss={stopLoss}
+              takeProfit={takeProfit}
+              riskReward={riskReward}
+              priceDecimals={priceDecimals}
+              initialCandles={candles}
+              liveBid={liveBid}
+              liveAsk={liveAsk}
+              geometry={geometry}
+              mechanics={mechanics}
+              theme={theme}
+              focusedLeg={focusedLeg}
+            />
+          </VisionErrorBoundary>
           {rationale && (
             <p className="text-[10px] leading-relaxed text-slate-400 font-sans">
               {rationale}

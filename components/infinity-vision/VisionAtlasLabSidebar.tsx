@@ -69,12 +69,13 @@ export const VisionAtlasLabSidebar: React.FC<VisionAtlasLabSidebarProps> = ({
   });
   const decimals = vaSnapshot.priceDecimals;
   const activePrice = vaSnapshot.livePrice;
-  const sweepPrice = vaSnapshot.sweepPrice.toFixed(decimals);
-  const entryZone = vaSnapshot.zones.find(z => z.id === 'entry')!;
-  const dangerZone = vaSnapshot.zones.find(z => z.id === 'danger')!;
-  const entryMin = entryZone.min.toFixed(decimals);
-  const entryMax = entryZone.min.toFixed(decimals);
-  const stopThreshold = dangerZone.max.toFixed(decimals);
+  const sweepPrice = (vaSnapshot.sweepPrice ?? activePrice).toFixed(decimals);
+  const safeZones = Array.isArray(vaSnapshot?.zones) ? vaSnapshot.zones : [];
+  const entryZone = safeZones.find(z => z.id === 'entry') ?? { min: activePrice, max: activePrice };
+  const dangerZone = safeZones.find(z => z.id === 'danger') ?? { min: activePrice, max: activePrice };
+  const entryMin = (entryZone?.min ?? activePrice).toFixed(decimals);
+  const entryMax = (entryZone?.min ?? activePrice).toFixed(decimals);
+  const stopThreshold = (dangerZone?.max ?? activePrice).toFixed(decimals);
 
   const liveScenarioProjection = evaluateLiveScenarioProjection({
     candles,

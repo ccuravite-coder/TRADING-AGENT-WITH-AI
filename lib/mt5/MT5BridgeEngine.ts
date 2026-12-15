@@ -520,6 +520,62 @@ export class MT5BridgeEngine {
     return record;
   }
 
+  /**
+   * Synchronizes dynamically ratcheted trailing stop-loss levels OR autonomous
+   * immediate structural invalidation closes with replicated MT5 Bridge orders.
+   */
+  public async updateDynamicStructuralStopOrExit(params: {
+    symbol: CurrencyPair;
+    newStopLoss?: number;
+    closeImmediately?: boolean;
+    exitPrice?: number;
+    reason: string;
+  }): Promise<{ updatedCount: number; message: string }> {
+    let updatedCount = 0;
+    this.replicatedOrders = this.replicatedOrders.map((ord) => {
+      if (ord.symbol !== params.symbol) {
+        return ord;
+      }
+      if (params.closeImmediately) {
+        updatedCount++;
+        return {
+          ...ord,
+          stopLoss: params.exitPrice && params.exitPrice > 0 ? params.exitPrice : ord.stopLoss,
+          message: `AUTONOMOUS INVALIDATION CLOSE @ ${params.exitPrice ?? ord.stopLoss}: ${params.reason}`,
+        };
+      }
+      if (typeof params.newStopLoss === 'number' && params.newStopLoss > 0) {
+        const improved =
+          ord.side === 'BUY'
+            ? params.newStopLoss > ord.stopLoss && params.newStopLoss < ord.takeProfit
+            : params.newStopLoss < ord.stopLoss && params.newStopLoss > ord.takeProfit;
+        if (improved) {
+          updatedCount++;
+          return {
+            ...ord,
+            stopLoss: params.newStopLoss,
+            message: `DYNAMIC STRUCTURAL SL RATCHETED -> ${params.newStopLoss} (${params.reason})`,
+          };
+        }
+      }
+      return ord;
+    });
+
+    if (updatedCount > 0) {
+      await writeFirestoreDoc(FIRESTORE_COLLECTION, FIRESTORE_ORDERS_DOC, {
+        items: this.replicatedOrders,
+      });
+    }
+
+    return {
+      updatedCount,
+      message:
+        updatedCount > 0
+          ? `Synchronized ${updatedCount} MT5 order(s) for ${params.symbol}: ${params.reason}`
+          : `No active MT5 orders required update for ${params.symbol}.`,
+    };
+  }
+
   public ingestImmutableExecutionReport(report: {
     reportId: string;
     reportHash: string;

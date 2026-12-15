@@ -23,11 +23,30 @@ export interface WorkerStreamSnapshot {
   spreadPips: number;
   candles: Candle[];
   indicators: {
+    ema9?: number;
+    ema21?: number;
     ema20: number;
     ema50: number;
     ema200: number;
+    ema9Series?: number[];
+    ema21Series?: number[];
     ema20Series: number[];
     ema50Series: number[];
+    ema200Series?: number[];
+    avwap?: number;
+    avwapUpper?: number;
+    avwapLower?: number;
+    avwapSeries?: number[];
+    adx14?: number;
+    plusDi?: number;
+    minusDi?: number;
+    bbUpper?: number;
+    bbLower?: number;
+    kcUpper?: number;
+    kcLower?: number;
+    bbKcSqueeze?: boolean;
+    zScore20?: number;
+    volumeRatio?: number;
     rsi14: number;
     atr14: number;
     macdLine: number;
@@ -149,16 +168,23 @@ export class StreamWorkerBridge {
     if (candles.length === 0) return;
     const closes = candles.map((c) => c.close);
     const liveMid = packet.mid || packet.livePrice || closes[closes.length - 1];
+    const ema9Series = calculateEMA(closes, 9);
+    const ema21Series = calculateEMA(closes, 21);
     const ema20Series = calculateEMA(closes, 20);
     const ema50Series = calculateEMA(closes, 50);
     const ema200Series = calculateEMA(closes, 200);
     const rsiSeries = calculateRSI(closes, 14);
     const smcRaw = detectSmartMoneyConcepts(candles);
+    const ema9 = ema9Series[ema9Series.length - 1] ?? liveMid;
+    const ema21 = ema21Series[ema21Series.length - 1] ?? liveMid;
     const ema20 = ema20Series[ema20Series.length - 1] ?? liveMid;
     const ema50 = ema50Series[ema50Series.length - 1] ?? liveMid;
     const ema200 = ema200Series[ema200Series.length - 1] ?? liveMid;
     const rsi14 = rsiSeries[rsiSeries.length - 1] ?? 50;
     const atr14 = Math.max(...candles.slice(-14).map((c) => c.high - c.low)) || liveMid * 0.002;
+    const avgVol = candles.slice(-20).reduce((s, c) => s + Math.max(1, c.volume || 1000), 0) / Math.max(1, Math.min(20, candles.length));
+    const curVol = Math.max(1, candles[candles.length - 1]?.volume || 1000);
+    const volumeRatio = Number((curVol / Math.max(1, avgVol)).toFixed(2));
 
     let rawScore = 50;
     if (liveMid > ema20 && ema20 > ema50) rawScore += 18;
@@ -182,11 +208,17 @@ export class StreamWorkerBridge {
       spreadPips: packet.spreadPips || 0,
       candles,
       indicators: {
+        ema9,
+        ema21,
         ema20,
         ema50,
         ema200,
+        ema9Series,
+        ema21Series,
         ema20Series,
         ema50Series,
+        ema200Series,
+        volumeRatio,
         rsi14,
         atr14,
         macdLine: 0,

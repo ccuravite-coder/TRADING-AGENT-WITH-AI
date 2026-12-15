@@ -67,6 +67,67 @@
     return slice.length > 0 ? sum / slice.length : 1;
   }
 
+  function calcAdx14(candles) {
+    if (!candles || candles.length < 16) {
+      return { adx14: 24, plusDi: 22, minusDi: 20 };
+    }
+    var n = Math.min(28, candles.length);
+    var slice = candles.slice(candles.length - n);
+    var plusDm = 0, minusDm = 0, trSum = 0;
+    for (var i = 1; i < slice.length; i++) {
+      var cur = slice[i];
+      var prev = slice[i - 1];
+      var upMove = cur.high - prev.high;
+      var downMove = prev.low - cur.low;
+      plusDm += (upMove > downMove && upMove > 0) ? upMove : 0;
+      minusDm += (downMove > upMove && downMove > 0) ? downMove : 0;
+      trSum += Math.max(cur.high - cur.low, Math.abs(cur.high - prev.close), Math.abs(cur.low - prev.close));
+    }
+    if (trSum <= 1e-9) return { adx14: 18, plusDi: 20, minusDi: 20 };
+    var plusDi = Number(((plusDm / trSum) * 100).toFixed(2));
+    var minusDi = Number(((minusDm / trSum) * 100).toFixed(2));
+    var dx = (plusDi + minusDi) > 0 ? (Math.abs(plusDi - minusDi) / (plusDi + minusDi)) * 100 : 20;
+    return {
+      adx14: Number(Math.max(10, Math.min(75, dx)).toFixed(2)),
+      plusDi: plusDi,
+      minusDi: minusDi,
+    };
+  }
+
+  function calcAvwapAndBands(candles, atr14) {
+    if (!candles || candles.length === 0) {
+      return { avwap: 0, avwapUpper: 0, avwapLower: 0, avwapSeries: [] };
+    }
+    var win = candles.slice(-Math.min(48, candles.length));
+    var cumPv = 0, cumV = 0;
+    var avwapSeries = [];
+    for (var i = 0; i < candles.length; i++) {
+      var startIdx = Math.max(0, candles.length - win.length);
+      if (i < startIdx) {
+        avwapSeries.push(candles[i].close);
+        continue;
+      }
+      var bar = candles[i];
+      var v = Math.max(1, bar.volume || 1000);
+      cumPv += ((bar.high + bar.low + bar.close) / 3) * v;
+      cumV += v;
+      avwapSeries.push(cumPv / Math.max(1, cumV));
+    }
+    var lastAvwap = avwapSeries[avwapSeries.length - 1] || candles[candles.length - 1].close;
+    var varianceSum = 0;
+    for (var k = 0; k < win.length; k++) {
+      var diff = win[k].close - lastAvwap;
+      varianceSum += diff * diff;
+    }
+    var sigma = Math.max(Math.sqrt(varianceSum / Math.max(1, win.length)), atr14 * 0.65);
+    return {
+      avwap: lastAvwap,
+      avwapUpper: lastAvwap + sigma,
+      avwapLower: lastAvwap - sigma,
+      avwapSeries: avwapSeries,
+    };
+  }
+
   function detectSmcWorker(candles) {
     if (!candles || candles.length < 6) {
       return {
@@ -160,6 +221,8 @@
     var liveBid = packet.bid && packet.bid > 0 ? packet.bid : liveMid;
     var liveAsk = packet.ask && packet.ask >= liveBid ? packet.ask : liveMid;
 
+    var ema9Series = calcEmaSeries(closes, 9);
+    var ema21Series = calcEmaSeries(closes, 21);
     var ema20Series = calcEmaSeries(closes, 20);
     var ema50Series = calcEmaSeries(closes, 50);
     var ema200Series = calcEmaSeries(closes, 200);
@@ -169,6 +232,8 @@
     var macdSignalSeries = calcEmaSeries(macdLineSeries, 9);
 
     var n = closes.length - 1;
+    var ema9 = n >= 0 ? ema9Series[n] : liveMid;
+    var ema21 = n >= 0 ? ema21Series[n] : liveMid;
     var ema20 = n >= 0 ? ema20Series[n] : liveMid;
     var ema50 = n >= 0 ? ema50Series[n] : liveMid;
     var ema200 = n >= 0 ? ema200Series[n] : liveMid;
@@ -177,6 +242,24 @@
     var macdHist = macdLine - macdSignal;
     var rsi14 = calcRsi(closes, 14);
     var atr14 = calcAtr(candleBuffer, 14);
+    var adxRes = calcAdx14(candleBuffer);
+    var avwapRes = calcAvwapAndBands(candleBuffer, atr14);
+
+    // Bollinger Bands (20, 2) + Keltner Squeeze + Volume Z-Score
+    var bbSlice = closes.slice(-20);
+    var bbMid = bbSlice.length > 0 ? bbSlice.reduce(function (a, b) { return a + b; }, 0) / bbSlice.length : liveMid;
+    var bbVar = bbSlice.length > 0 ? bbSlice.reduce(function (a, b) { return a + Math.pow(b - bbMid, 2); }, 0) / bbSlice.length : 0;
+    var bbStd = Math.sqrt(bbVar);
+    var bbUpper = bbMid + bbStd * 2.0;
+    var bbLower = bbMid - bbStd * 2.0;
+    var kcUpper = ema20 + atr14 * 1.5;
+    var kcLower = ema20 - atr14 * 1.5;
+    var bbKcSqueeze = bbUpper < kcUpper && bbLower > kcLower;
+    var zScore20 = bbStd > 1e-9 ? Number(((liveMid - bbMid) / bbStd).toFixed(2)) : 0;
+    var volSlice = candleBuffer.slice(-20).map(function (c) { return Math.max(1, c.volume || 1000); });
+    var avgVol20 = volSlice.length > 0 ? volSlice.reduce(function (a, b) { return a + b; }, 0) / volSlice.length : 1000;
+    var curVol = candleBuffer.length > 0 ? Math.max(1, candleBuffer[candleBuffer.length - 1].volume || 1000) : 1000;
+    var volumeRatio = Number((curVol / Math.max(1, avgVol20)).toFixed(2));
     var smc = detectSmcWorker(candleBuffer);
 
     // Dynamic Quantum Vision Probability & 100-Point Full Matrix Calculation
@@ -243,11 +326,30 @@
       spreadPips: packet.spreadPips || 0,
       candles: candleBuffer,
       indicators: {
+        ema9: ema9,
+        ema21: ema21,
         ema20: ema20,
         ema50: ema50,
         ema200: ema200,
+        ema9Series: ema9Series,
+        ema21Series: ema21Series,
         ema20Series: ema20Series,
         ema50Series: ema50Series,
+        ema200Series: ema200Series,
+        avwap: avwapRes.avwap,
+        avwapUpper: avwapRes.avwapUpper,
+        avwapLower: avwapRes.avwapLower,
+        avwapSeries: avwapRes.avwapSeries,
+        adx14: adxRes.adx14,
+        plusDi: adxRes.plusDi,
+        minusDi: adxRes.minusDi,
+        bbUpper: bbUpper,
+        bbLower: bbLower,
+        kcUpper: kcUpper,
+        kcLower: kcLower,
+        bbKcSqueeze: bbKcSqueeze,
+        zScore20: zScore20,
+        volumeRatio: volumeRatio,
         rsi14: rsi14,
         atr14: atr14,
         macdLine: macdLine,

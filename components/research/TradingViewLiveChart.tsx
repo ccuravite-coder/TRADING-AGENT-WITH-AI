@@ -60,9 +60,23 @@ import {
 } from '@/lib/streaming/HighFrequencyStreamEngine';
 import { QuantumVisionDrawer } from '../infinity-vision/QuantumVisionDrawer';
 import { LiquidityHeatmapModal } from '../infinity-vision/LiquidityHeatmapModal';
+import { VisionErrorBoundary } from '../infinity-vision/VisionErrorBoundary';
 import { MarketDnaSidebar } from '../infinity-vision/MarketDnaSidebar';
 import { VisionAtlasLabSidebar } from '../infinity-vision/VisionAtlasLabSidebar';
 import { VisionToolsDropdown } from '../infinity-vision/VisionToolsDropdown';
+import { IndicatorEngineDropdown } from '../infinity-vision/IndicatorEngineDropdown';
+import {
+  DEFAULT_INDICATOR_STRATEGIES,
+  evaluateIndicatorEngine,
+  lockIndicatorSignal,
+  unlockIndicatorSignal,
+  type IndicatorExecutionMode,
+  type IndicatorStrategyConfig,
+} from '@/lib/indicators/IndicatorEngine';
+import {
+  DEFAULT_INSTITUTIONAL_PINE_SCRIPTS,
+  type PineScriptDefinition,
+} from '@/lib/indicators/PineScriptRuntime';
 import {
   EntryZoneCategory,
   EntryZoneSetup,
@@ -152,6 +166,7 @@ export const ChartJsResearchChart: React.FC<TradingViewLiveChartProps> = memo(({
   const primitiveRef = useRef<QriInstitutionalOverlayPrimitive | null>(null);
   const priceLineMapRef = useRef<Map<string, IPriceLine>>(new Map());
   const dataSigRef = useRef<string>('');
+  const isDisposedRef = useRef<boolean>(false);
 
   // MT5 Y-Axis manual scale state
   const [yAxisMode, setYAxisMode] = useState<'AUTO' | 'MANUAL'>('AUTO');
@@ -171,11 +186,21 @@ export const ChartJsResearchChart: React.FC<TradingViewLiveChartProps> = memo(({
   const [activeStrategies, setActiveStrategies] = useState<VisionStrategyId[]>(['ict']);
   const [unifiedStrategyMode, setUnifiedStrategyMode] = useState<boolean>(false);
   const [showEntryZoneOverlay, setShowEntryZoneOverlay] = useState<boolean>(true);
-  const [qualityFilter, setQualityFilter] = useState<SetupQualityFilter>('A+_A_B');
+  const [qualityFilter, setQualityFilter] = useState<SetupQualityFilter>('A+');
   const [rrTargetMode, setRrTargetMode] = useState<RiskRewardTargetMode>('STRUCTURAL');
   const [strategyDataScope, setStrategyDataScope] = useState<StrategyDataScope>('LIVE');
   const [activeEntryZoneTab, setActiveEntryZoneTab] = useState<EntryZoneCategory>('daily_sweep');
   const [selectedEntryZoneId, setSelectedEntryZoneId] = useState<string | null>(null);
+
+  // Independent Indicator Engine State right next to Vision Tools
+  const [indicatorEngineEnabled, setIndicatorEngineEnabled] = useState<boolean>(false);
+  const [indicatorExecMode, setIndicatorExecMode] = useState<IndicatorExecutionMode>('MANUAL');
+  const [indicatorStrategies, setIndicatorStrategies] = useState<IndicatorStrategyConfig[]>(
+    DEFAULT_INDICATOR_STRATEGIES
+  );
+  const [indicatorPineScripts, setIndicatorPineScripts] = useState<PineScriptDefinition[]>(
+    DEFAULT_INSTITUTIONAL_PINE_SCRIPTS
+  );
 
   const [activeIndicators, setActiveIndicators] = useState<string[]>([
     'RSI',
@@ -272,6 +297,29 @@ export const ChartJsResearchChart: React.FC<TradingViewLiveChartProps> = memo(({
     rrTargetMode,
     strategyDataScope,
   ]);
+
+  const indicatorSummary = useMemo(
+    () =>
+      evaluateIndicatorEngine({
+        enabled: indicatorEngineEnabled,
+        executionMode: indicatorExecMode,
+        candles: visionCandles.slice(-120),
+        symbol: canonicalSymbol,
+        timeframe: strategyDataScope === 'HISTORICAL_60D' ? '1d' : timeframe,
+        strategies: indicatorStrategies,
+        pineScripts: indicatorPineScripts,
+      }),
+    [
+      indicatorEngineEnabled,
+      indicatorExecMode,
+      visionCandles,
+      canonicalSymbol,
+      strategyDataScope,
+      timeframe,
+      indicatorStrategies,
+      indicatorPineScripts,
+    ]
+  );
 
   const activeEntryZoneSetup: EntryZoneSetup | null = useMemo(() => {
     const list = strategySummary.entryZonesByCategory?.[activeEntryZoneTab] || [];
@@ -415,6 +463,7 @@ export const ChartJsResearchChart: React.FC<TradingViewLiveChartProps> = memo(({
     const el = lwContainerRef.current;
     if (!el) return;
 
+    isDisposedRef.current = false;
     const isLight = theme === 'light';
     const minMove = Number(Math.pow(10, -priceDecimals).toFixed(priceDecimals));
     const chart = createChart(el, {
@@ -600,43 +649,47 @@ export const ChartJsResearchChart: React.FC<TradingViewLiveChartProps> = memo(({
     const mainSeries = mainSeriesRef.current;
     const primitive = primitiveRef.current;
     const currentTelemetry = telemetry;
-    if (!chart || !mainSeries || !primitive || !currentTelemetry || visionCandles.length === 0) return;
+    if (isDisposedRef.current || !chart || !mainSeries || !primitive || !currentTelemetry || visionCandles.length === 0) return;
 
     const firstSec = normalizedStream.times[0] ?? 0;
     const lastSec = normalizedStream.times[normalizedStream.times.length - 1] ?? 0;
     const sig = `${canonicalSymbol}|${timeframe}|${chartType}|${visionCandles.length}|${firstSec}`;
     const prevSig = dataSigRef.current;
 
-    if (prevSig !== sig) {
-      dataSigRef.current = sig;
-      if (chartType === 'Line') {
-        (mainSeries as ISeriesApi<'Line', Time>).setData(normalizedStream.lineData);
-      } else {
-        (mainSeries as ISeriesApi<'Candlestick', Time>).setData(normalizedStream.candlestickData);
-      }
-      const total = visionCandles.length;
-      if (total > 8) {
-        chart.timeScale().setVisibleLogicalRange({
-          from: Math.max(0, total - Math.min(55, total)),
-          to: total + Math.max(5, quantumHorizon),
-        });
-      }
-    } else if (lastSec > 0) {
-      try {
-        if (chartType === 'Line') {
-          const pt = normalizedStream.lineData[normalizedStream.lineData.length - 1];
-          if (pt) (mainSeries as ISeriesApi<'Line', Time>).update(pt);
-        } else {
-          const bar = normalizedStream.candlestickData[normalizedStream.candlestickData.length - 1];
-          if (bar) (mainSeries as ISeriesApi<'Candlestick', Time>).update(bar);
-        }
-      } catch {
+    try {
+      if (prevSig !== sig) {
+        dataSigRef.current = sig;
         if (chartType === 'Line') {
           (mainSeries as ISeriesApi<'Line', Time>).setData(normalizedStream.lineData);
         } else {
           (mainSeries as ISeriesApi<'Candlestick', Time>).setData(normalizedStream.candlestickData);
         }
+        const total = visionCandles.length;
+        if (total > 8) {
+          chart.timeScale().setVisibleLogicalRange({
+            from: Math.max(0, total - Math.min(55, total)),
+            to: total + Math.max(5, quantumHorizon),
+          });
+        }
+      } else if (lastSec > 0) {
+        try {
+          if (chartType === 'Line') {
+            const pt = normalizedStream.lineData[normalizedStream.lineData.length - 1];
+            if (pt) (mainSeries as ISeriesApi<'Line', Time>).update(pt);
+          } else {
+            const bar = normalizedStream.candlestickData[normalizedStream.candlestickData.length - 1];
+            if (bar) (mainSeries as ISeriesApi<'Candlestick', Time>).update(bar);
+          }
+        } catch {
+          if (chartType === 'Line') {
+            (mainSeries as ISeriesApi<'Line', Time>).setData(normalizedStream.lineData);
+          } else {
+            (mainSeries as ISeriesApi<'Candlestick', Time>).setData(normalizedStream.candlestickData);
+          }
+        }
       }
+    } catch {
+      return;
     }
 
     const lo = Math.min(...visionCandles.slice(-60).map((c) => c.low));
@@ -653,13 +706,21 @@ export const ChartJsResearchChart: React.FC<TradingViewLiveChartProps> = memo(({
         .filter((d) => Number.isFinite(d.value));
 
     ema20Ref.current?.setData(
-      activeIndicators.includes('EMA20') ? toLine(calculateEMA(closes, 20)) : []
+      indicatorSummary.canvasOverlays.showEma21
+        ? toLine(indicatorSummary.canvasOverlays.ema21Series)
+        : activeIndicators.includes('EMA20')
+          ? toLine(calculateEMA(closes, 20))
+          : []
     );
     ema50Ref.current?.setData(
-      activeIndicators.includes('EMA50') ? toLine(calculateEMA(closes, Math.min(50, closes.length))) : []
+      indicatorSummary.canvasOverlays.showEma50 || activeIndicators.includes('EMA50')
+        ? toLine(calculateEMA(closes, Math.min(50, closes.length)))
+        : []
     );
     ema200Ref.current?.setData(
-      activeIndicators.includes('EMA200') ? toLine(calculateEMA(closes, Math.min(200, closes.length))) : []
+      indicatorSummary.canvasOverlays.showEma200 || activeIndicators.includes('EMA200')
+        ? toLine(calculateEMA(closes, Math.min(200, closes.length)))
+        : []
     );
     if (activeIndicators.includes('BB')) {
       const bb = calculateBollingerBands(closes, 20, 2);
@@ -702,14 +763,25 @@ export const ChartJsResearchChart: React.FC<TradingViewLiveChartProps> = memo(({
         horizonCandles: quantumHorizon,
       },
       strategyOverlay: strategyOverlayState,
+      indicatorOverlay: {
+        enabled: indicatorSummary.enabled,
+        primarySignal: indicatorSummary.primarySignal,
+        avwap: indicatorSummary.canvasOverlays.avwapSeries[indicatorSummary.canvasOverlays.avwapSeries.length - 1],
+        avwapUpper: indicatorSummary.canvasOverlays.avwapUpper,
+        avwapLower: indicatorSummary.canvasOverlays.avwapLower,
+      },
       tradePlan: enableTradePlanPlugin ? tradePlanOverlay : undefined,
     };
     primitive.setData(qriContext);
 
     const priceLineSpecs = buildSetupPriceLineSpecs({
       strategyOverlay: strategyOverlayState,
+      indicatorOverlay: {
+        enabled: indicatorSummary.enabled,
+        primarySignal: indicatorSummary.primarySignal,
+      },
       tradePlan: enableTradePlanPlugin ? tradePlanOverlay : undefined,
-      showLevels: enableTradePlanPlugin || Boolean(strategyOverlayState.enabled),
+      showLevels: enableTradePlanPlugin || Boolean(strategyOverlayState.enabled) || indicatorSummary.enabled,
     });
     syncNativePriceLines(mainSeries as ISeriesApi<any, Time>, priceLineMapRef.current, priceLineSpecs);
   }, [
@@ -728,6 +800,7 @@ export const ChartJsResearchChart: React.FC<TradingViewLiveChartProps> = memo(({
     showLiquidityModal,
     activeVisionPanel,
     strategyOverlayState,
+    indicatorSummary,
     enableTradePlanPlugin,
     tradePlanOverlay,
   ]);
@@ -795,70 +868,87 @@ export const ChartJsResearchChart: React.FC<TradingViewLiveChartProps> = memo(({
   };
 
   const scaleVerticalSpan = useCallback((factor: number) => {
+    if (isDisposedRef.current || !chartRef.current) return;
     const base = manualYBoundsRef.current || lastAutoYBoundsRef.current;
     const mid = (base.min + base.max) / 2;
     const curSpan = Math.max(base.max - base.min, mid * 0.0002);
     const nextHalf = Math.max(mid * 0.0001, Math.min(mid * 2.5, (curSpan * factor) / 2));
     manualYBoundsRef.current = { min: mid - nextHalf, max: mid + nextHalf };
     setYAxisMode('MANUAL');
-    chartRef.current?.priceScale('right').applyOptions({ autoScale: true });
-    chartRef.current?.timeScale().scrollToPosition(chartRef.current.timeScale().scrollPosition(), false);
+    try {
+      chartRef.current.priceScale('right').applyOptions({ autoScale: true });
+      chartRef.current.timeScale().scrollToPosition(chartRef.current.timeScale().scrollPosition(), false);
+    } catch {}
   }, []);
 
   const handleResetYAxis = useCallback(() => {
+    if (isDisposedRef.current || !chartRef.current) return;
     manualYBoundsRef.current = null;
     setYAxisMode('AUTO');
-    chartRef.current?.priceScale('right').applyOptions({ autoScale: true });
-    chartRef.current?.timeScale().scrollToPosition(chartRef.current.timeScale().scrollPosition(), false);
+    try {
+      chartRef.current.priceScale('right').applyOptions({ autoScale: true });
+      chartRef.current.timeScale().scrollToPosition(chartRef.current.timeScale().scrollPosition(), false);
+    } catch {}
   }, []);
 
   const handleZoomIn = () => {
     const chart = chartRef.current;
-    if (!chart) return;
-    const rng = chart.timeScale().getVisibleLogicalRange();
-    if (!rng) return;
-    const span = Math.max(12, (rng.to - rng.from) * 0.78);
-    chart.timeScale().setVisibleLogicalRange({ from: rng.to - span, to: rng.to });
+    if (!chart || isDisposedRef.current) return;
+    try {
+      const rng = chart.timeScale().getVisibleLogicalRange();
+      if (!rng) return;
+      const span = Math.max(12, (rng.to - rng.from) * 0.78);
+      chart.timeScale().setVisibleLogicalRange({ from: rng.to - span, to: rng.to });
+    } catch {}
   };
 
   const handleZoomOut = () => {
     const chart = chartRef.current;
-    if (!chart) return;
-    const rng = chart.timeScale().getVisibleLogicalRange();
-    if (!rng) return;
-    const span = Math.min(Math.max(180, visionCandles.length + 20), (rng.to - rng.from) * 1.25);
-    chart.timeScale().setVisibleLogicalRange({ from: rng.to - span, to: rng.to });
+    if (!chart || isDisposedRef.current) return;
+    try {
+      const rng = chart.timeScale().getVisibleLogicalRange();
+      if (!rng) return;
+      const span = Math.min(Math.max(180, visionCandles.length + 20), (rng.to - rng.from) * 1.25);
+      chart.timeScale().setVisibleLogicalRange({ from: rng.to - span, to: rng.to });
+    } catch {}
   };
 
   const handlePanLeft = () => {
     const chart = chartRef.current;
-    if (!chart) return;
-    const rng = chart.timeScale().getVisibleLogicalRange();
-    if (!rng) return;
-    chart.timeScale().setVisibleLogicalRange({ from: rng.from - 8, to: rng.to - 8 });
+    if (!chart || isDisposedRef.current) return;
+    try {
+      const rng = chart.timeScale().getVisibleLogicalRange();
+      if (!rng) return;
+      chart.timeScale().setVisibleLogicalRange({ from: rng.from - 8, to: rng.to - 8 });
+    } catch {}
   };
 
   const handlePanRight = () => {
     const chart = chartRef.current;
-    if (!chart) return;
-    const rng = chart.timeScale().getVisibleLogicalRange();
-    if (!rng) return;
-    chart.timeScale().setVisibleLogicalRange({ from: rng.from + 8, to: rng.to + 8 });
+    if (!chart || isDisposedRef.current) return;
+    try {
+      const rng = chart.timeScale().getVisibleLogicalRange();
+      if (!rng) return;
+      chart.timeScale().setVisibleLogicalRange({ from: rng.from + 8, to: rng.to + 8 });
+    } catch {}
   };
 
   const handleAutoFit = () => {
+    if (isDisposedRef.current || !chartRef.current) return;
     manualYBoundsRef.current = null;
     setYAxisMode('AUTO');
-    chartRef.current?.priceScale('right').applyOptions({ autoScale: true });
-    const total = visionCandles.length;
-    if (total > 8) {
-      chartRef.current?.timeScale().setVisibleLogicalRange({
-        from: Math.max(0, total - Math.min(55, total)),
-        to: total + Math.max(5, quantumHorizon),
-      });
-    } else {
-      chartRef.current?.timeScale().fitContent();
-    }
+    try {
+      chartRef.current.priceScale('right').applyOptions({ autoScale: true });
+      const total = visionCandles.length;
+      if (total > 8) {
+        chartRef.current.timeScale().setVisibleLogicalRange({
+          from: Math.max(0, total - Math.min(55, total)),
+          to: total + Math.max(5, quantumHorizon),
+        });
+      } else {
+        chartRef.current.timeScale().fitContent();
+      }
+    } catch {}
   };
 
   const chartNode = (
@@ -995,6 +1085,32 @@ export const ChartJsResearchChart: React.FC<TradingViewLiveChartProps> = memo(({
               }}
               candles={visionCandles}
               timeframe={strategyDataScope === 'HISTORICAL_60D' ? '1d' : timeframe}
+            />
+
+            {/* Standalone Indicator Engine + Pine Script v5/v6 Runtime (Side-by-Side) */}
+            <IndicatorEngineDropdown
+              summary={indicatorSummary}
+              candles={visionCandles}
+              theme={theme}
+              onToggleMaster={setIndicatorEngineEnabled}
+              onChangeExecutionMode={setIndicatorExecMode}
+              onToggleStrategy={(id) =>
+                setIndicatorStrategies((prev) =>
+                  prev.map((s) => (s.id === id ? { ...s, enabled: !s.enabled } : s))
+                )
+              }
+              onTogglePineScript={(id) =>
+                setIndicatorPineScripts((prev) =>
+                  prev.map((p) => (p.id === id ? { ...p, enabled: !p.enabled } : p))
+                )
+              }
+              onUpdateCustomPineCode={(id, sourceCode) =>
+                setIndicatorPineScripts((prev) =>
+                  prev.map((p) => (p.id === id ? { ...p, sourceCode, enabled: true } : p))
+                )
+              }
+              onLockSignal={(sig) => lockIndicatorSignal(canonicalSymbol, sig)}
+              onUnlockSignal={() => unlockIndicatorSignal(canonicalSymbol)}
             />
 
             <button
@@ -1361,10 +1477,20 @@ export const ChartJsResearchChart: React.FC<TradingViewLiveChartProps> = memo(({
     </div>
   );
 
+  const safeNode = (
+    <VisionErrorBoundary
+      title={`Lightweight Live Chart (${canonicalSymbol})`}
+      theme={theme}
+      resetKey={`${canonicalSymbol}-${timeframe}-${isFullscreen ? 'fs' : 'inline'}`}
+    >
+      {chartNode}
+    </VisionErrorBoundary>
+  );
+
   if (isFullscreen && typeof document !== 'undefined') {
-    return createPortal(chartNode, document.body);
+    return createPortal(safeNode, document.body);
   }
-  return chartNode;
+  return safeNode;
 });
 
 ChartJsResearchChart.displayName = 'ChartJsResearchChart';

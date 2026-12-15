@@ -270,6 +270,23 @@ export const VisionToolsDropdown: React.FC<VisionToolsDropdownProps> = ({
                 </button>
               </div>
 
+              {/* Institutional Entry Gate Telemetry (MTF, DXY/US10Y, Event Blackout, >=85% WR) */}
+              {summary.institutionalGateTelemetry && (
+                <div className="px-2.5 py-1.5 rounded-lg border border-slate-500/20 bg-slate-500/5 text-[9.5px] font-mono space-y-1">
+                  <div className="flex items-center justify-between gap-1.5 flex-wrap">
+                    <span className={summary.institutionalGateTelemetry.mtfAligned ? 'text-emerald-400 font-bold' : 'text-amber-400 font-bold'}>
+                      MTF: {summary.institutionalGateTelemetry.htfBias}/{summary.institutionalGateTelemetry.ltfBias}
+                    </span>
+                    <span className={summary.institutionalGateTelemetry.macroCorrelationAligned ? 'text-cyan-400' : 'text-rose-400 font-bold'}>
+                      DXY:{summary.institutionalGateTelemetry.dxyStance} • US10Y:{summary.institutionalGateTelemetry.us10yStance}
+                    </span>
+                    <span className={summary.institutionalGateTelemetry.eventBlackoutActive ? 'text-rose-400 font-bold' : 'text-emerald-400 font-bold'}>
+                      {summary.institutionalGateTelemetry.eventBlackoutActive ? 'EVENT BLACKOUT' : 'GATE: >=85% WR'}
+                    </span>
+                  </div>
+                </div>
+              )}
+
               {/* Active Setup Interactive Click-to-Expand Entry Card */}
               {summary.primarySetup ? (
                 <InteractiveEntryCard
@@ -298,8 +315,14 @@ export const VisionToolsDropdown: React.FC<VisionToolsDropdownProps> = ({
                   onUnlockSetup={onUnlockSetup ? () => onUnlockSetup(summary.primarySetup!.strategyId) : undefined}
                 />
               ) : (
-                <div className="px-3 py-2 rounded-lg text-[10px] font-mono text-slate-400 bg-slate-500/5 border border-slate-500/15">
-                  Activate a strategy inside Strategies to plot single-price entries &amp; targets.
+                <div className="px-3 py-2 rounded-lg text-[10px] font-mono text-slate-400 bg-slate-500/5 border border-slate-500/15 space-y-1">
+                  <div>
+                    {summary.institutionalGateTelemetry?.eventBlackoutActive
+                      ? `Suppressed during ${summary.institutionalGateTelemetry.blackoutEventName || 'CPI/NFP/FOMC'} blackout window.`
+                      : summary.institutionalGateTelemetry?.suppressedReasons?.length
+                        ? `Institutional Entry Gate withheld setup: ${summary.institutionalGateTelemetry.suppressedReasons[0]}`
+                        : 'Activate a strategy inside Strategies to plot single-price entries & targets.'}
+                  </div>
                 </div>
               )}
             </div>

@@ -20,6 +20,7 @@ import {
 import { CurrencyPair, TimeFrame } from '@/lib/types';
 import { FOREX_PAIRS, METALS_COMMODITIES, INDIAN_MARKET_ASSETS } from '@/lib/marketData';
 import { VisionToolsDropdown, VisionToolsDropdownProps } from './VisionToolsDropdown';
+import { IndicatorEngineDropdown, IndicatorEngineDropdownProps } from './IndicatorEngineDropdown';
 
 export type ChartViewMode = 'Clean' | 'Standard' | 'Advanced';
 
@@ -46,6 +47,7 @@ export interface InfinityVisionToolbarProps {
   onToggleWorkspaceFullscreen?: () => void;
   onOpenMatrix?: () => void;
   visionToolsProps?: VisionToolsDropdownProps;
+  indicatorEngineProps?: IndicatorEngineDropdownProps;
   theme?: 'light' | 'dark';
   onToggleTheme?: () => void;
   onTakeScreenshot?: () => void;
@@ -76,6 +78,7 @@ export const InfinityVisionToolbar: React.FC<InfinityVisionToolbarProps> = ({
   onToggleWorkspaceFullscreen,
   onOpenMatrix,
   visionToolsProps,
+  indicatorEngineProps,
   theme = 'light',
   onToggleTheme,
   onTakeScreenshot,
@@ -201,6 +204,9 @@ export const InfinityVisionToolbar: React.FC<InfinityVisionToolbarProps> = ({
 
         {/* Vision Tools: Strategies (ICT, SMC, Price Action, Elliott Wave, Fusion) + Entry Zone */}
         {visionToolsProps && <VisionToolsDropdown {...visionToolsProps} />}
+
+        {/* Standalone Indicator Engine & Pine v5/v6 Runtime (Isolated Side-by-Side) */}
+        {indicatorEngineProps && <IndicatorEngineDropdown {...indicatorEngineProps} />}
 
         {/* QUANTUM VISION (Blue Pill Button) */}
         <button

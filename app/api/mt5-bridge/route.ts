@@ -107,6 +107,25 @@ export async function POST(req: NextRequest) {
       });
     }
 
+    if (action === 'UPDATE_STRUCTURAL_SL' || action === 'AUTONOMOUS_INVALIDATION_EXIT') {
+      const symbol = body?.symbol as CurrencyPair;
+      if (!symbol) {
+        return NextResponse.json({ success: false, error: 'Missing symbol' }, { status: 400 });
+      }
+      const res = await mt5BridgeEngine.updateDynamicStructuralStopOrExit({
+        symbol,
+        newStopLoss: typeof body?.newStopLoss === 'number' ? body.newStopLoss : undefined,
+        closeImmediately: action === 'AUTONOMOUS_INVALIDATION_EXIT' || Boolean(body?.closeImmediately),
+        exitPrice: typeof body?.exitPrice === 'number' ? body.exitPrice : undefined,
+        reason: String(body?.reason || action),
+      });
+      return NextResponse.json({
+        success: true,
+        ...res,
+        orders: mt5BridgeEngine.getReplicatedOrders(40),
+      });
+    }
+
     return NextResponse.json({ success: false, error: `Unknown action: ${action}` }, { status: 400 });
   } catch (err: any) {
     return NextResponse.json(

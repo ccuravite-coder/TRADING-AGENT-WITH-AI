@@ -44,6 +44,10 @@ import type {
   QriChartJsPluginData,
   VisionStrategyChartOverlayState,
 } from '@/lib/chartjs/types';
+import type {
+  IndicatorCanvasOverlayData,
+  IndicatorSignalPayload,
+} from '@/lib/indicators/IndicatorEngine';
 import {
   buildSetupPriceLineSpecs,
   normalizeCandlesForLwCharts,
@@ -72,6 +76,8 @@ export interface InfinityVisionChartProps {
   workerEma20Series?: number[];
   workerEma50Series?: number[];
   strategyOverlay?: VisionStrategyChartOverlayState;
+  indicatorOverlay?: IndicatorCanvasOverlayData;
+  indicatorSignal?: IndicatorSignalPayload | null;
   isWorkspaceFullscreen?: boolean;
   onToggleWorkspaceFullscreen?: () => void;
   onReconnect?: () => void;
@@ -100,6 +106,8 @@ export const InfinityVisionChart: React.FC<InfinityVisionChartProps> = ({
   workerEma20Series,
   workerEma50Series,
   strategyOverlay,
+  indicatorOverlay,
+  indicatorSignal,
   isWorkspaceFullscreen = false,
   onToggleWorkspaceFullscreen,
   onReconnect,
@@ -112,8 +120,12 @@ export const InfinityVisionChart: React.FC<InfinityVisionChartProps> = ({
 
   const chartRef = useRef<IChartApi | null>(null);
   const mainSeriesRef = useRef<ISeriesApi<'Candlestick', Time> | ISeriesApi<'Line', Time> | null>(null);
+  const ema9SeriesRef = useRef<ISeriesApi<'Line', Time> | null>(null);
+  const ema21SeriesRef = useRef<ISeriesApi<'Line', Time> | null>(null);
   const ema20SeriesRef = useRef<ISeriesApi<'Line', Time> | null>(null);
   const ema50SeriesRef = useRef<ISeriesApi<'Line', Time> | null>(null);
+  const ema200SeriesRef = useRef<ISeriesApi<'Line', Time> | null>(null);
+  const avwapSeriesRef = useRef<ISeriesApi<'Line', Time> | null>(null);
   const primitiveRef = useRef<QriInstitutionalOverlayPrimitive | null>(null);
   const priceLineMapRef = useRef<Map<string, IPriceLine>>(new Map());
   const dataSigRef = useRef<string>('');
@@ -121,6 +133,7 @@ export const InfinityVisionChart: React.FC<InfinityVisionChartProps> = ({
   const [yAxisMode, setYAxisMode] = useState<'AUTO' | 'MANUAL'>('AUTO');
   const manualYBoundsRef = useRef<{ min: number; max: number } | null>(null);
   const lastAutoYBoundsRef = useRef<{ min: number; max: number }>({ min: 0, max: 100 });
+  const isDisposedRef = useRef<boolean>(false);
 
   const [activeTool, setActiveTool] = useState<DrawingTool>('crosshair');
   const [hoveredCandle, setHoveredCandle] = useState<Candle | null>(null);
@@ -195,6 +208,9 @@ export const InfinityVisionChart: React.FC<InfinityVisionChartProps> = ({
   useEffect(() => {
     const el = lwContainerRef.current;
     if (!el) return;
+
+    isDisposedRef.current = false;
+    let disposed = false;
 
     const minMove = Number(Math.pow(10, -priceDecimals).toFixed(priceDecimals));
     const chart = createChart(el, {
@@ -273,6 +289,20 @@ export const InfinityVisionChart: React.FC<InfinityVisionChartProps> = ({
             autoscaleInfoProvider: autoscaleProvider,
           });
 
+    const ema9 = chart.addLineSeries({
+      color: '#22d3ee',
+      lineWidth: 1,
+      priceLineVisible: false,
+      lastValueVisible: false,
+      crosshairMarkerVisible: false,
+    });
+    const ema21 = chart.addLineSeries({
+      color: '#a855f7',
+      lineWidth: 1,
+      priceLineVisible: false,
+      lastValueVisible: false,
+      crosshairMarkerVisible: false,
+    });
     const ema20 = chart.addLineSeries({
       color: '#f59e0b',
       lineWidth: 1,
@@ -287,14 +317,32 @@ export const InfinityVisionChart: React.FC<InfinityVisionChartProps> = ({
       lastValueVisible: false,
       crosshairMarkerVisible: false,
     });
+    const ema200 = chart.addLineSeries({
+      color: '#f43f5e',
+      lineWidth: 1,
+      priceLineVisible: false,
+      lastValueVisible: false,
+      crosshairMarkerVisible: false,
+    });
+    const avwapS = chart.addLineSeries({
+      color: '#10b981',
+      lineWidth: 2,
+      priceLineVisible: false,
+      lastValueVisible: false,
+      crosshairMarkerVisible: false,
+    });
 
     const primitive = new QriInstitutionalOverlayPrimitive();
     mainSeries.attachPrimitive(primitive);
 
     chartRef.current = chart;
     mainSeriesRef.current = mainSeries;
+    ema9SeriesRef.current = ema9;
+    ema21SeriesRef.current = ema21;
     ema20SeriesRef.current = ema20;
     ema50SeriesRef.current = ema50;
+    ema200SeriesRef.current = ema200;
+    avwapSeriesRef.current = avwapS;
     primitiveRef.current = primitive;
     priceLineMapRef.current.clear();
     dataSigRef.current = '';
@@ -335,10 +383,13 @@ export const InfinityVisionChart: React.FC<InfinityVisionChartProps> = ({
     const ro =
       typeof ResizeObserver !== 'undefined'
         ? new ResizeObserver((entries) => {
+            if (disposed || isDisposedRef.current) return;
             for (const entry of entries) {
               const { width, height } = entry.contentRect;
               if (width > 10 && height > 10) {
-                chart.applyOptions({ width: Math.floor(width), height: Math.floor(height) });
+                try {
+                  chart.applyOptions({ width: Math.floor(width), height: Math.floor(height) });
+                } catch {}
               }
             }
           })
@@ -346,6 +397,8 @@ export const InfinityVisionChart: React.FC<InfinityVisionChartProps> = ({
     ro?.observe(el);
 
     return () => {
+      disposed = true;
+      isDisposedRef.current = true;
       ro?.disconnect();
       priceLineMapRef.current.clear();
       try {
@@ -383,6 +436,10 @@ export const InfinityVisionChart: React.FC<InfinityVisionChartProps> = ({
     const mainSeries = mainSeriesRef.current;
     const ema20Series = ema20SeriesRef.current;
     const ema50Series = ema50SeriesRef.current;
+    const ema9Series = ema9SeriesRef.current;
+    const ema21Series = ema21SeriesRef.current;
+    const ema200Series = ema200SeriesRef.current;
+    const avwapSeries = avwapSeriesRef.current;
     const primitive = primitiveRef.current;
     if (!chart || !mainSeries || !primitive || candlesList.length === 0) return;
 
@@ -429,8 +486,26 @@ export const InfinityVisionChart: React.FC<InfinityVisionChartProps> = ({
     const pad = Math.max((hi - lo) * 0.14, lo * 0.0018);
     lastAutoYBoundsRef.current = { min: lo - pad, max: hi + pad };
 
-    // Synchronize EMA20 / EMA50 series
-    if (isEmaActive) {
+    // Synchronize EMA20 / EMA50 + Standalone Indicator Engine EMA 9/21/50/200 & AVWAP overlays
+    const toAlignedLine = (vals?: number[]): LineData<Time>[] => {
+      if (!vals || vals.length === 0) return [];
+      const offset = vals.length - safeCandles.times.length;
+      return safeCandles.times
+        .map((t, i) => ({
+          time: t as Time,
+          value: vals[i + Math.max(0, offset)],
+        }))
+        .filter((d) => Number.isFinite(d.value));
+    };
+
+    if (indicatorOverlay?.enabled) {
+      ema9Series?.setData(indicatorOverlay.showEma9 ? toAlignedLine(indicatorOverlay.ema9Series) : []);
+      ema21Series?.setData(indicatorOverlay.showEma21 ? toAlignedLine(indicatorOverlay.ema21Series) : []);
+      ema50Series?.setData(indicatorOverlay.showEma50 ? toAlignedLine(indicatorOverlay.ema50Series) : []);
+      ema200Series?.setData(indicatorOverlay.showEma200 ? toAlignedLine(indicatorOverlay.ema200Series) : []);
+      avwapSeries?.setData(indicatorOverlay.showAvwap ? toAlignedLine(indicatorOverlay.avwapSeries) : []);
+      ema20Series?.setData([]);
+    } else if (isEmaActive) {
       const closes = candlesList.map((c) => c.close);
       const computed20 =
         workerEma20Series && workerEma20Series.length >= candlesList.length
@@ -449,9 +524,17 @@ export const InfinityVisionChart: React.FC<InfinityVisionChartProps> = ({
         .filter((d) => Number.isFinite(d.value));
       ema20Series?.setData(ema20Data);
       ema50Series?.setData(ema50Data);
+      ema9Series?.setData([]);
+      ema21Series?.setData([]);
+      ema200Series?.setData([]);
+      avwapSeries?.setData([]);
     } else {
       ema20Series?.setData([]);
       ema50Series?.setData([]);
+      ema9Series?.setData([]);
+      ema21Series?.setData([]);
+      ema200Series?.setData([]);
+      avwapSeries?.setData([]);
     }
 
     const qriContext: QriChartJsPluginData = {
@@ -479,18 +562,31 @@ export const InfinityVisionChart: React.FC<InfinityVisionChartProps> = ({
         horizonCandles,
       },
       strategyOverlay,
+      indicatorOverlay: {
+        enabled: Boolean(indicatorOverlay?.enabled),
+        primarySignal: indicatorSignal,
+        avwap: indicatorOverlay?.avwapSeries?.[indicatorOverlay.avwapSeries.length - 1],
+        avwapUpper: indicatorOverlay?.avwapUpper,
+        avwapLower: indicatorOverlay?.avwapLower,
+      },
       drawings: drawnElements,
       inProgressDrawing,
     };
-    primitive.setData(qriContext);
+    try {
+      primitive.setData(qriContext);
 
-    const priceLineSpecs = buildSetupPriceLineSpecs({
-      strategyOverlay,
-      showLevels: Boolean(strategyOverlay?.enabled),
-      liveBid,
-      liveAsk,
-    });
-    syncNativePriceLines(mainSeries as ISeriesApi<any, Time>, priceLineMapRef.current, priceLineSpecs);
+      const priceLineSpecs = buildSetupPriceLineSpecs({
+        strategyOverlay,
+        indicatorOverlay: {
+          enabled: Boolean(indicatorOverlay?.enabled),
+          primarySignal: indicatorSignal,
+        },
+        showLevels: Boolean(strategyOverlay?.enabled || indicatorOverlay?.enabled),
+        liveBid,
+        liveAsk,
+      });
+      syncNativePriceLines(mainSeries as ISeriesApi<any, Time>, priceLineMapRef.current, priceLineSpecs);
+    } catch {}
   }, [
     candlesList,
     safeCandles,
@@ -514,6 +610,8 @@ export const InfinityVisionChart: React.FC<InfinityVisionChartProps> = ({
     showMarketDna,
     showLiquidityHeatmap,
     strategyOverlay,
+    indicatorOverlay,
+    indicatorSignal,
     drawnElements,
     inProgressDrawing,
   ]);
@@ -523,87 +621,108 @@ export const InfinityVisionChart: React.FC<InfinityVisionChartProps> = ({
       const chart = chartRef.current;
       const series = mainSeriesRef.current;
       const el = lwContainerRef.current;
-      if (!chart || !series || !el || candlesList.length === 0) return null;
-      const rect = el.getBoundingClientRect();
-      const px = clientX - rect.left;
-      const py = clientY - rect.top;
-      const logical = chart.timeScale().coordinateToLogical(px);
-      const price = series.coordinateToPrice(py);
-      if (price === null || !Number.isFinite(price)) return null;
-      const clampedIdx =
-        logical !== null && Number.isFinite(logical)
-          ? Math.max(0, Math.min(candlesList.length - 1, Math.round(logical)))
-          : candlesList.length - 1;
-      return { idx: clampedIdx, price: Number(price) };
+      if (isDisposedRef.current || !chart || !series || !el || candlesList.length === 0) return null;
+      try {
+        const rect = el.getBoundingClientRect();
+        const px = clientX - rect.left;
+        const py = clientY - rect.top;
+        const logical = chart.timeScale().coordinateToLogical(px);
+        const price = series.coordinateToPrice(py);
+        if (price === null || !Number.isFinite(price)) return null;
+        const clampedIdx =
+          logical !== null && Number.isFinite(logical)
+            ? Math.max(0, Math.min(candlesList.length - 1, Math.round(logical)))
+            : candlesList.length - 1;
+        return { idx: clampedIdx, price: Number(price) };
+      } catch {
+        return null;
+      }
     },
     [candlesList.length]
   );
 
   const handleZoomIn = () => {
     const chart = chartRef.current;
-    if (!chart) return;
-    const rng = chart.timeScale().getVisibleLogicalRange();
-    if (!rng) return;
-    const span = Math.max(10, (rng.to - rng.from) * 0.78);
-    chart.timeScale().setVisibleLogicalRange({ from: rng.to - span, to: rng.to });
+    if (!chart || isDisposedRef.current) return;
+    try {
+      const rng = chart.timeScale().getVisibleLogicalRange();
+      if (!rng) return;
+      const span = Math.max(10, (rng.to - rng.from) * 0.78);
+      chart.timeScale().setVisibleLogicalRange({ from: rng.to - span, to: rng.to });
+    } catch {}
   };
 
   const handleZoomOut = () => {
     const chart = chartRef.current;
-    if (!chart) return;
-    const rng = chart.timeScale().getVisibleLogicalRange();
-    if (!rng) return;
-    const span = Math.min(Math.max(180, candlesList.length + 20), (rng.to - rng.from) * 1.25);
-    chart.timeScale().setVisibleLogicalRange({ from: rng.to - span, to: rng.to });
+    if (!chart || isDisposedRef.current) return;
+    try {
+      const rng = chart.timeScale().getVisibleLogicalRange();
+      if (!rng) return;
+      const span = Math.min(Math.max(180, candlesList.length + 20), (rng.to - rng.from) * 1.25);
+      chart.timeScale().setVisibleLogicalRange({ from: rng.to - span, to: rng.to });
+    } catch {}
   };
 
   const handlePanLeft = () => {
     const chart = chartRef.current;
-    if (!chart) return;
-    const rng = chart.timeScale().getVisibleLogicalRange();
-    if (!rng) return;
-    chart.timeScale().setVisibleLogicalRange({ from: rng.from - 8, to: rng.to - 8 });
+    if (!chart || isDisposedRef.current) return;
+    try {
+      const rng = chart.timeScale().getVisibleLogicalRange();
+      if (!rng) return;
+      chart.timeScale().setVisibleLogicalRange({ from: rng.from - 8, to: rng.to - 8 });
+    } catch {}
   };
 
   const handlePanRight = () => {
     const chart = chartRef.current;
-    if (!chart) return;
-    const rng = chart.timeScale().getVisibleLogicalRange();
-    if (!rng) return;
-    chart.timeScale().setVisibleLogicalRange({ from: rng.from + 8, to: rng.to + 8 });
+    if (!chart || isDisposedRef.current) return;
+    try {
+      const rng = chart.timeScale().getVisibleLogicalRange();
+      if (!rng) return;
+      chart.timeScale().setVisibleLogicalRange({ from: rng.from + 8, to: rng.to + 8 });
+    } catch {}
   };
 
   const scaleVerticalSpan = useCallback((factor: number) => {
+    if (isDisposedRef.current || !chartRef.current) return;
     const base = manualYBoundsRef.current || lastAutoYBoundsRef.current;
     const mid = (base.min + base.max) / 2;
     const curSpan = Math.max(base.max - base.min, mid * 0.0002);
     const nextHalf = Math.max(mid * 0.0001, Math.min(mid * 2.5, (curSpan * factor) / 2));
     manualYBoundsRef.current = { min: mid - nextHalf, max: mid + nextHalf };
     setYAxisMode('MANUAL');
-    chartRef.current?.priceScale('right').applyOptions({ autoScale: true });
-    chartRef.current?.timeScale().scrollToPosition(chartRef.current.timeScale().scrollPosition(), false);
+    try {
+      chartRef.current.priceScale('right').applyOptions({ autoScale: true });
+      chartRef.current.timeScale().scrollToPosition(chartRef.current.timeScale().scrollPosition(), false);
+    } catch {}
   }, []);
 
   const handleResetYAxis = useCallback(() => {
+    if (isDisposedRef.current || !chartRef.current) return;
     manualYBoundsRef.current = null;
     setYAxisMode('AUTO');
-    chartRef.current?.priceScale('right').applyOptions({ autoScale: true });
-    chartRef.current?.timeScale().scrollToPosition(chartRef.current.timeScale().scrollPosition(), false);
+    try {
+      chartRef.current.priceScale('right').applyOptions({ autoScale: true });
+      chartRef.current.timeScale().scrollToPosition(chartRef.current.timeScale().scrollPosition(), false);
+    } catch {}
   }, []);
 
   const handleFitContent = () => {
+    if (isDisposedRef.current || !chartRef.current) return;
     manualYBoundsRef.current = null;
     setYAxisMode('AUTO');
-    chartRef.current?.priceScale('right').applyOptions({ autoScale: true });
-    const total = candlesList.length;
-    if (total > 8) {
-      chartRef.current?.timeScale().setVisibleLogicalRange({
-        from: Math.max(0, total - Math.min(60, total)),
-        to: total + Math.max(4, horizonCandles || 5),
-      });
-    } else {
-      chartRef.current?.timeScale().fitContent();
-    }
+    try {
+      chartRef.current.priceScale('right').applyOptions({ autoScale: true });
+      const total = candlesList.length;
+      if (total > 8) {
+        chartRef.current.timeScale().setVisibleLogicalRange({
+          from: Math.max(0, total - Math.min(60, total)),
+          to: total + Math.max(4, horizonCandles || 5),
+        });
+      } else {
+        chartRef.current.timeScale().fitContent();
+      }
+    } catch {}
   };
 
   const clearAllDrawings = () => {
