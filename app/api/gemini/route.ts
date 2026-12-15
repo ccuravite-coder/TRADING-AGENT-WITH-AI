@@ -1,16 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { geminiBackendClient } from '@/lib/ai/GeminiBackendClient';
-import { liveChartTelemetryService } from '@/lib/research/LiveChartTelemetryService';
-import { orderFlowEngine } from '@/lib/orderFlowEngine';
-import { RealMarketDataService } from '@/lib/realMarketDataService';
-import { LiveMarketFeedManager } from '@/lib/liveMarketFeed';
-import { BASE_PRICES } from '@/lib/marketData';
-import type { CurrencyPair, TimeFrame } from '@/lib/types';
+import { resolveGeminiOrderFlowContext } from '@/lib/ai/resolveGeminiOrderFlowContext';
+import { realTimeNewsEngine } from '@/lib/newsEngine';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
-
-const VALID_TF: TimeFrame[] = ['1m', '5m', '15m', '1h', '4h', '1d'];
 
 function extractMentionedTicker(prompt: string, fallbackSymbol: string): string {
   const upper = prompt.toUpperCase();
@@ -96,69 +90,34 @@ export async function POST(req: NextRequest) {
 
       const rawTicker = typeof body?.symbol === 'string' && body.symbol.trim() ? body.symbol.trim() : 'XAU/USD';
       const inferredTicker = extractMentionedTicker(question, rawTicker);
-      const resolved = liveChartTelemetryService.resolveSymbol(inferredTicker);
-      const sym = resolved.symbol;
-      const rawTf = String(body?.timeframe || '1h').toLowerCase();
-      const tf: TimeFrame = VALID_TF.includes(rawTf as TimeFrame) ? (rawTf as TimeFrame) : '1h';
-
-      let candles = Array.isArray(body?.chartContext?.recentCandles) ? body.chartContext.recentCandles : [];
-      let livePrice = Number(body?.chartContext?.livePrice || 0);
-      if (sym in BASE_PRICES && (candles.length < 5 || livePrice <= 0)) {
-        try {
-          const fetched = await RealMarketDataService.fetchRealLiveCandles(sym as CurrencyPair, tf, 60);
-          if (fetched.candles.length > 0) {
-            LiveMarketFeedManager.setCanonicalFeed(sym as CurrencyPair, tf, fetched.candles);
-            candles = fetched.candles;
-            livePrice = fetched.livePrice;
-          }
-        } catch {}
-      }
-
-      const telemetry =
-        body?.chartContext && body.chartContext.livePrice > 0
-          ? body.chartContext
-          : await liveChartTelemetryService.fetchLiveChartTelemetry(sym, tf);
-
-      const spot = livePrice > 0 ? livePrice : telemetry.livePrice;
-      const rsi14 = telemetry.indicatorReadings?.rsi14 ?? 54.0;
-      const ema20 = telemetry.indicatorReadings?.ema20 ?? spot;
-      const atr14 =
-        telemetry.indicatorReadings?.atr14 && telemetry.indicatorReadings.atr14 > 0
-          ? telemetry.indicatorReadings.atr14
-          : Number((spot * 0.0045).toFixed(spot < 10 ? 5 : 2));
-
-      const ofPair = (sym in BASE_PRICES ? sym : 'XAU/USD') as CurrencyPair;
-      const ofDir = rsi14 >= 52 ? 'BUY' : 'SELL';
-      const ofCreds = orderFlowEngine.deriveOrderFlowTradeCredentials({
-        symbol: ofPair,
-        direction: ofDir,
-        livePrice: spot,
-        timeframe: tf,
-        candles,
+      const ctx = await resolveGeminiOrderFlowContext({
+        rawSymbol: inferredTicker,
+        timeframe: body?.timeframe,
+        chartContext: body?.chartContext,
       });
 
       const geminiRes = await geminiBackendClient.synthesizeNaturalLanguageResearch({
-        symbol: sym,
-        timeframe: tf,
-        livePrice: spot,
+        symbol: ctx.symbol,
+        timeframe: ctx.timeframe,
+        livePrice: ctx.livePrice,
         question,
-        orderFlowEntry: ofCreds.entryPrice,
-        stopLoss: ofCreds.stopLoss,
-        singleTarget: ofCreds.takeProfit,
-        riskReward: ofCreds.riskRewardRatio,
-        orderFlowBasis: ofCreds.orderFlowBasis,
-        rsi14,
-        ema20,
-        atr14,
+        orderFlowEntry: ctx.orderFlowCredentials.entryPrice,
+        stopLoss: ctx.orderFlowCredentials.stopLoss,
+        singleTarget: ctx.orderFlowCredentials.takeProfit,
+        riskReward: ctx.orderFlowCredentials.riskRewardRatio,
+        orderFlowBasis: ctx.orderFlowCredentials.orderFlowBasis,
+        rsi14: ctx.rsi14,
+        ema20: ctx.ema20,
+        atr14: ctx.atr14,
       });
 
       return NextResponse.json({
         success: true,
-        symbol: sym,
-        timeframe: tf,
-        livePrice: spot,
-        indicators: { rsi14, ema20, atr14 },
-        orderFlowCredentials: ofCreds,
+        symbol: ctx.symbol,
+        timeframe: ctx.timeframe,
+        livePrice: ctx.livePrice,
+        indicators: { rsi14: ctx.rsi14, ema20: ctx.ema20, atr14: ctx.atr14 },
+        orderFlowCredentials: ctx.orderFlowCredentials,
         data: geminiRes.data,
         geminiTelemetry: {
           geminiPowered: geminiRes.geminiPowered,
@@ -167,6 +126,55 @@ export async function POST(req: NextRequest) {
           latencyMs: geminiRes.latencyMs,
           usage: geminiRes.usage,
           error: geminiRes.error,
+        },
+      });
+    }
+
+    if (action === 'SETUP_DECISION_AUDIT') {
+      const ctx = await resolveGeminiOrderFlowContext({
+        rawSymbol: typeof body?.symbol === 'string' && body.symbol.trim() ? body.symbol.trim() : 'XAU/USD',
+        timeframe: body?.timeframe,
+        chartContext: body?.chartContext,
+      });
+      const articles = await realTimeNewsEngine.fetchLiveRssForSymbol(ctx.ofPair, 'HIGH_TO_LOW', 'ALL', 'ALL');
+      const synthesis = realTimeNewsEngine.synthesizeSentiment(articles);
+      const newsSummary = articles
+        .slice(0, 3)
+        .map((a) => `${a.source}: ${a.title} (${a.sentiment})`)
+        .join(' | ') || 'Quiet macro tape';
+
+      const decisionRes = await geminiBackendClient.evaluateCalibratedSetupDecision({
+        symbol: ctx.symbol,
+        timeframe: ctx.timeframe,
+        livePrice: ctx.livePrice,
+        proposedDirection: ctx.proposedDirection,
+        orderFlowEntry: ctx.orderFlowCredentials.entryPrice,
+        stopLoss: ctx.orderFlowCredentials.stopLoss,
+        singleTarget: ctx.orderFlowCredentials.takeProfit,
+        riskReward: ctx.orderFlowCredentials.riskRewardRatio,
+        orderFlowBasis: ctx.orderFlowCredentials.orderFlowBasis,
+        rsi14: ctx.rsi14,
+        ema20: ctx.ema20,
+        atr14: ctx.atr14,
+        newsSentimentScore: synthesis.sentimentScore,
+        newsSummary,
+      });
+
+      return NextResponse.json({
+        success: true,
+        symbol: ctx.symbol,
+        timeframe: ctx.timeframe,
+        livePrice: ctx.livePrice,
+        indicators: { rsi14: ctx.rsi14, ema20: ctx.ema20, atr14: ctx.atr14 },
+        orderFlowCredentials: ctx.orderFlowCredentials,
+        data: decisionRes.data,
+        geminiTelemetry: {
+          geminiPowered: decisionRes.geminiPowered,
+          model: decisionRes.model,
+          interactionId: decisionRes.interactionId,
+          latencyMs: decisionRes.latencyMs,
+          usage: decisionRes.usage,
+          error: decisionRes.error,
         },
       });
     }

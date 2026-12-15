@@ -80,7 +80,7 @@ export const SevenStagePipelineVisualizer: React.FC<SevenStagePipelineVisualizer
   const { stage1, stage2, stage3, stage4, stage5, stage6, stage7 } = pipeline;
 
   const stageTabs = [
-    { num: 1, name: '2,100+ Strategies', badge: '2,100+ Models', status: stage1.status },
+    { num: 1, name: '1,454 Strategies', badge: '1,454 Verified', status: stage1.status },
     { num: 2, name: 'Congress & Order Flow', badge: `Grade ${stage2.orderFlowGovernance.selectedSetupGrade}`, status: stage2.status },
     { num: 3, name: 'Live Data & MT5', badge: `${stage3.exactLiveQuotes.spreadPips} pips`, status: stage3.status },
     { num: 4, name: 'Intermarket & News', badge: `${stage4.nlpSentimentScoring.sentimentScore > 0 ? '+' : ''}${stage4.nlpSentimentScoring.sentimentScore}`, status: stage4.status },
@@ -218,7 +218,7 @@ export const SevenStagePipelineVisualizer: React.FC<SevenStagePipelineVisualizer
       {/* 3. Detailed Stage Deep-Dive Inspection Card */}
       {isExpanded && (
         <div className="p-4 sm:p-5 space-y-4">
-          {/* Stage 1: 1,050+ Strategies Analysis */}
+          {/* Stage 1: 1,454 Verified Strategies Analysis */}
           {activeStageTab === 1 && (
             <div className="space-y-3 animate-fade-in">
               <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-terminal-border/50">
@@ -227,7 +227,7 @@ export const SevenStagePipelineVisualizer: React.FC<SevenStagePipelineVisualizer
                     STAGE 1 OF 7
                   </span>
                   <h4 className="font-extrabold text-sm text-cyan-300 uppercase">
-                    1,454+ Verified Execution Strategies Exhaustive Analysis (2,240 Audited)
+                    1,454 Verified Execution Strategies Exhaustive Analysis (2,240 Audited / 786 Pruned)
                   </h4>
                 </div>
                 <span className="text-[10px] text-slate-400">Execution Latency: {stage1.latencyMs}ms</span>

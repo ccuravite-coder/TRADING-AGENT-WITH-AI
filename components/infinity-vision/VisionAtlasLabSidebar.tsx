@@ -73,7 +73,7 @@ export const VisionAtlasLabSidebar: React.FC<VisionAtlasLabSidebarProps> = ({
   const entryZone = vaSnapshot.zones.find(z => z.id === 'entry')!;
   const dangerZone = vaSnapshot.zones.find(z => z.id === 'danger')!;
   const entryMin = entryZone.min.toFixed(decimals);
-  const entryMax = entryZone.max.toFixed(decimals);
+  const entryMax = entryZone.min.toFixed(decimals);
   const stopThreshold = dangerZone.max.toFixed(decimals);
 
   const liveScenarioProjection = evaluateLiveScenarioProjection({

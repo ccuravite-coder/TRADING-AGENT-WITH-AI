@@ -133,7 +133,7 @@ export class HardwareKillSwitch {
           side: pos.side === 'BUY' ? 'SELL' : 'BUY',
           orderType: 'MARKET',
           quantityUnits: pos.currentUnits,
-          protocol: 'FIX_5_0_SP2',
+          protocol: 'MT5_EA_BRIDGE',
           timeInForce: 'IOC',
         });
       } catch (err) {

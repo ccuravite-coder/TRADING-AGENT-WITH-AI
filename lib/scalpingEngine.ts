@@ -9,7 +9,7 @@ import {
   ScalpBacktestResult, 
   ScalpCopyTraderProfile 
 } from './types';
-import { BASE_PRICES, FOREX_PAIRS, METALS_COMMODITIES, INDIAN_MARKET_ASSETS, PIP_VALUES } from './marketData';
+import { BASE_PRICES, FOREX_PAIRS, METALS_COMMODITIES, INDIAN_MARKET_ASSETS, PIP_VALUES, computeInstrumentPnlUsd, getPipDollarPerStdLot } from './marketData';
 import { LiveMarketFeedManager } from './liveMarketFeed';
 import { canonicalMarketStore, validateDirectionalInvariants } from './canonicalMarketStore';
 import { ssotPriceSyncEngine } from './ssotPriceSyncEngine';
@@ -116,73 +116,8 @@ export class ScalpingEngine {
       },
     ];
 
-    // 2. Seed Historical Scalp Logs (showing granular spread and fee deductions)
-    this.tradeHistory = [
-      {
-        id: 'hist-1',
-        timestamp: now - 180000,
-        pair: 'XAU/USD',
-        direction: 'BUY',
-        entryPrice: 3784.20,
-        exitPrice: 3788.70,
-        lots: 0.05,
-        durationSeconds: 46,
-        grossPnlUsd: 22.50,
-        spreadCostUsd: 1.25,
-        commissionFeeUsd: 0.50,
-        netPnlUsd: 20.75,
-        slippagePips: 0.08,
-        outcome: 'TP_HIT',
-      },
-      {
-        id: 'hist-2',
-        timestamp: now - 420000,
-        pair: 'EUR/USD',
-        direction: 'SELL',
-        entryPrice: 1.08640,
-        exitPrice: 1.08585,
-        lots: 0.10,
-        durationSeconds: 32,
-        grossPnlUsd: 55.00,
-        spreadCostUsd: 8.00,
-        commissionFeeUsd: 1.00,
-        netPnlUsd: 46.00,
-        slippagePips: 0.05,
-        outcome: 'TP_HIT',
-      },
-      {
-        id: 'hist-3',
-        timestamp: now - 950000,
-        pair: 'GBP/USD',
-        direction: 'BUY',
-        entryPrice: 1.29820,
-        exitPrice: 1.29780,
-        lots: 0.08,
-        durationSeconds: 28,
-        grossPnlUsd: -32.00,
-        spreadCostUsd: 7.20,
-        commissionFeeUsd: 0.80,
-        netPnlUsd: -40.00,
-        slippagePips: 0.12,
-        outcome: 'SL_HIT',
-      },
-      {
-        id: 'hist-4',
-        timestamp: now - 1400000,
-        pair: 'USD/JPY',
-        direction: 'SELL',
-        entryPrice: 154.220,
-        exitPrice: 154.140,
-        lots: 0.06,
-        durationSeconds: 61,
-        grossPnlUsd: 31.12,
-        spreadCostUsd: 3.88,
-        commissionFeeUsd: 0.60,
-        netPnlUsd: 26.64,
-        slippagePips: 0.04,
-        outcome: 'TP_HIT',
-      },
-    ];
+    // 2. Trade execution history starts clean and records only verified executed scalps
+    this.tradeHistory = [];
 
     // 3. Seed Initial Invalidated Setups Container (Detailed exact reasons)
     this.invalidatedSetups = [
@@ -498,9 +433,13 @@ export class ScalpingEngine {
     // Remove from active radar
     this.activeOpportunities = this.activeOpportunities.filter(o => o.id !== opportunityId);
 
+    const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
     const now = Date.now();
-    const isGold = opp.pair === 'XAU/USD';
-    const lots = isGold ? 0.05 : 0.10;
+    const riskBudgetUsd = 50; // 0.5% of $10,000 institutional account equity
+    const pipDollarPerStdLot = getPipDollarPerStdLot(opp.pair, opp.entryPrice);
+    const rawLots = riskBudgetUsd / Math.max(0.01, Math.max(1.0, opp.slPips) * pipDollarPerStdLot);
+    const lots = Number(Math.max(0.01, Math.min(2.0, rawLots)).toFixed(2));
+    const fillLatencyMs = Math.max(1, Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0));
 
     const newPosition: InFlightScalp = {
       id: `inflight-${Date.now()}`,
@@ -518,7 +457,7 @@ export class ScalpingEngine {
       pnlUsd: 0,
       pnlPips: 0,
       slippagePips: 0.08,
-      fillLatencyMs: 11,
+      fillLatencyMs,
       openTimestamp: now,
       elapsedSeconds: 0,
       progressPercent: 50,
@@ -561,7 +500,7 @@ export class ScalpingEngine {
           : (pos.entryPrice - pos.currentPrice) / pipVal;
 
         pos.pnlPips = Number(pipsDelta.toFixed(1));
-        pos.pnlUsd = Number((pipsDelta * pos.lots * 10).toFixed(2));
+        pos.pnlUsd = computeInstrumentPnlUsd(pos.pair, pos.direction, pos.lots, pos.entryPrice, pos.currentPrice);
 
         // Dynamic Trailing Stop Ratchet:
         // When profit reaches 1.8 pips, lock stop loss to Breakeven +0.5 pip spread defense
@@ -592,8 +531,11 @@ export class ScalpingEngine {
           // Close position and log to trade history
           const outcome = (tpHit || pos.pnlUsd > 0) ? 'TP_HIT' : 'SL_HIT';
           const grossPnl = pos.pnlUsd;
-          const spreadCost = Number((pos.lots * 8.5).toFixed(2));
-          const fee = Number((pos.lots * 1.5).toFixed(2));
+          const liveBa = LiveMarketFeedManager.getCanonicalBidAsk(pos.pair);
+          const spreadPips = liveBa.spreadPips > 0 ? liveBa.spreadPips : 1.0;
+          const pipDollar = getPipDollarPerStdLot(pos.pair, pos.currentPrice);
+          const spreadCost = Number((spreadPips * pipDollar * pos.lots).toFixed(2));
+          const fee = Number((pos.lots * 3.0).toFixed(2));
           const netPnl = Number((grossPnl - spreadCost - fee).toFixed(2));
 
           this.tradeHistory.unshift({
@@ -688,24 +630,23 @@ export class ScalpingEngine {
       candles = LiveMarketFeedManager.getCanonicalCandles(config.pair, '15m');
     }
 
-    // Build deterministic historical candle sequence anchored on canonical price if cache has few bars
-    const anchor = LiveMarketFeedManager.getCanonicalPrice(config.pair) || BASE_PRICES[config.pair] || 1.1;
+    // Require real canonical OHLCV history (no synthetic Math.sin/Math.cos fabrication)
     const replayCandles = candles && candles.length >= 25
       ? candles
-      : Array.from({ length: 120 }, (_, idx) => {
-          const prev = anchor + Math.sin(idx * 0.27) * pipVal * (config.tpPips * 1.4);
-          const next = anchor + Math.sin((idx + 1) * 0.27) * pipVal * (config.tpPips * 1.4);
-          const wick = Math.abs(Math.cos(idx * 0.41)) * pipVal * Math.max(config.tpPips, config.slPips) * 0.9;
-          return {
-            time: `${idx}`,
-            timestamp: Date.now() - (120 - idx) * 60000,
-            open: prev,
-            high: Math.max(prev, next) + wick,
-            low: Math.min(prev, next) - wick,
-            close: next,
-            volume: 1500 + (idx % 10) * 180,
-          };
-        });
+      : (LiveMarketFeedManager.getCanonicalCandles(config.pair, '1h') || []);
+    if (replayCandles.length < 10) {
+      return {
+        totalTrades: 0,
+        winRatePercent: 0,
+        profitFactor: 0,
+        grossPnlUsd: 0,
+        totalSpreadAndFeesUsd: 0,
+        netPnlUsd: 0,
+        maxDrawdownPercent: 0,
+        avgTradeDurationSeconds: 0,
+        sampleTrades: [],
+      };
+    }
 
     let wins = 0;
     let grossWin = 0;
@@ -718,7 +659,9 @@ export class ScalpingEngine {
     let totalDuration = 0;
     let totalTrades = 0;
     const sampleTrades: ScalpBacktestResult['sampleTrades'] = [];
-    const lots = 0.05;
+    const anchor = replayCandles[replayCandles.length - 1]?.close || LiveMarketFeedManager.getCanonicalPrice(config.pair) || BASE_PRICES[config.pair] || 1.1;
+    const pipDollarPerStdLot = getPipDollarPerStdLot(config.pair, anchor);
+    const lots = Number(Math.max(0.01, Math.min(2.0, 50 / Math.max(0.01, Math.max(1.0, config.slPips) * pipDollarPerStdLot))).toFixed(2));
     const spreadCostPips = Math.min(config.maxSpread, Math.max(0.3, LiveMarketFeedManager.getCanonicalBidAsk(config.pair).spreadPips));
 
     for (let i = 3; i < replayCandles.length - 2; i++) {
@@ -764,10 +707,9 @@ export class ScalpingEngine {
       totalTrades++;
       const duration = exitBars * 25;
       totalDuration += duration;
-      const pnl = outcome === 'TP_HIT'
-        ? Number((config.tpPips * lots * 10).toFixed(2))
-        : Number((-config.slPips * lots * 10).toFixed(2));
-      const spreadFee = Number((spreadCostPips * lots * 4 + 0.5).toFixed(2));
+      const exitPrice = outcome === 'TP_HIT' ? tpLevel : slLevel;
+      const pnl = computeInstrumentPnlUsd(config.pair, direction, lots, entry, exitPrice);
+      const spreadFee = Number((spreadCostPips * getPipDollarPerStdLot(config.pair, entry) * lots + lots * 3.0).toFixed(2));
       const net = Number((pnl - spreadFee).toFixed(2));
 
       if (net > 0) {

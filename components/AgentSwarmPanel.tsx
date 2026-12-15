@@ -145,7 +145,7 @@ export const AgentSwarmPanel: React.FC<AgentSwarmPanelProps> = ({
             Continuous Loop Active {telemetry?.cycleNumber ? `(Cycle #${telemetry.cycleNumber})` : ''}
           </span>
           <span>• 15s Multi-Desk Recalibration Loop</span>
-          <span>• 720 Technical + 627 Fundamental + 107 Candlestick (1,454+ Verified / 786 Pruned)</span>
+          <span>• 720 Technical + 627 Fundamental + 107 Candlestick (1,454 Verified / 786 Pruned)</span>
           <span>• 38 Wires Streamed</span>
           <span className="text-cyan-600 font-bold">
             {telemetry?.latencyMs ? `${telemetry.latencyMs}ms Latency` : 'Zero Human Latency'}
@@ -817,7 +817,7 @@ export const AgentSwarmPanel: React.FC<AgentSwarmPanelProps> = ({
             <div className="space-y-3 text-sm">
               <div className="bg-terminal-950/80 p-3 rounded-lg border border-indigo-500/20">
                 <span className="text-indigo-400 text-xs uppercase font-bold block mb-1.5">
-                  2,100+ Strategies Synchronous Corpus Verification
+                  1,454 Verified Strategies Synchronous Corpus Verification
                 </span>
                 <div className="grid grid-cols-2 gap-2 text-xs">
                   <div>
@@ -825,8 +825,8 @@ export const AgentSwarmPanel: React.FC<AgentSwarmPanelProps> = ({
                     <span className="text-emerald-400 font-bold">100% Synchronous</span>
                   </div>
                   <div>
-                    <span className="text-slate-400">Heuristic Pruning: </span>
-                    <span className="text-cyan-300 font-bold">0 Pruned (Exhaustive)</span>
+                    <span className="text-slate-400">Corpus Audit: </span>
+                    <span className="text-cyan-300 font-bold">786 Pruned / 2,240 Audited</span>
                   </div>
                   <div>
                     <span className="text-slate-400">Consensus Integrity: </span>

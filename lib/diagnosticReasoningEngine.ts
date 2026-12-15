@@ -112,10 +112,8 @@ export class DiagnosticReasoningEngine {
   private static instance: DiagnosticReasoningEngine;
 
   private entrySnapshots: Map<string, EntryConfluenceSnapshot> = new Map();
-  private dynamicRules: FailureConstraintRule[] = [INITIAL_SYNTHESIZED_RULE_1051];
-  private diagnosticAudits: DiagnosticFailureAudit[] = INITIAL_SYNTHESIZED_RULE_1051.failureAudit
-    ? [INITIAL_SYNTHESIZED_RULE_1051.failureAudit]
-    : [];
+  private dynamicRules: FailureConstraintRule[] = [];
+  private diagnosticAudits: DiagnosticFailureAudit[] = [];
 
   private constructor() {
     if (isBrowser) {
@@ -131,10 +129,8 @@ export class DiagnosticReasoningEngine {
   }
 
   private loadStorage(): void {
-    this.dynamicRules = [INITIAL_SYNTHESIZED_RULE_1051];
-    if (INITIAL_SYNTHESIZED_RULE_1051.failureAudit) {
-      this.diagnosticAudits = [INITIAL_SYNTHESIZED_RULE_1051.failureAudit];
-    }
+    this.dynamicRules = [];
+    this.diagnosticAudits = [];
     import('./firebaseStore')
       .then(async ({ readFirestoreDoc }) => {
         const [snapshotsDoc, rulesDoc, auditsDoc] = await Promise.all([

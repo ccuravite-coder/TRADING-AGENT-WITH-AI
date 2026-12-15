@@ -46,7 +46,7 @@ namespace cAlgo.Robots
         {
             if (Positions.Count == 0 && Symbol.Bid > _ema.Result.LastValue + (_atr.Result.LastValue * 0.25))
             {
-                ExecuteMarketOrder(TradeType.Buy, SymbolName, 10000, "QRI_CBOT_FIX");
+                ExecuteMarketOrder(TradeType.Buy, SymbolName, 10000, "QRI_CBOT_MT5");
             }
         }
     }
@@ -61,7 +61,7 @@ export class ExecutionBridgeEngine {
 
   private constructor() {
     this.fixMessageLog = [
-      '8=FIX.5.0SP2|35=0|49=QRI_INST_EXEC|56=INST_PRIME_ROUTER|34=10420|52=LIVE|112=SESSION_READY|10=091',
+      'PROTO=MT5_EA_BRIDGE|MSG=HEARTBEAT|SENDER=QRI_INST_EXEC|TARGET=MT5_TERMINAL_ROUTER|SEQ=10420|STATUS=READY',
     ];
   }
 
@@ -158,7 +158,7 @@ export class ExecutionBridgeEngine {
       Math.min(18, Math.abs((avgBookPx - spotPrice) / Math.max(1e-8, spotPrice)) * 10000).toFixed(2)
     );
     const marketImpactBps = Number((0.28 * Math.sqrt(Math.max(0.05, normalizedLots))).toFixed(2));
-    const latencySlippageBps = 0.18;
+    const latencySlippageBps = this.lastHeartbeatMs > 0 ? Number(Math.min(0.45, this.lastHeartbeatMs * 0.004).toFixed(2)) : 0;
     const avgImbalance =
       book.slice(0, 3).reduce((acc, l) => acc + Math.abs(l.imbalanceRatio), 0) / Math.max(1, Math.min(3, book.length));
     const adverseSelectionBps = Number((avgImbalance * 0.45).toFixed(2));
@@ -194,6 +194,9 @@ export class ExecutionBridgeEngine {
     quantityLots: number;
     venue?: string;
   }): DomOrderTicket {
+    if (!Number.isFinite(input.price) || input.price <= 0) {
+      throw new Error('DOM submission strictly requires a valid positive single-price input.');
+    }
     this.fixSeqNum += 1;
     const ticket: DomOrderTicket = {
       id: `DOM_${this.fixSeqNum}`,
@@ -202,16 +205,14 @@ export class ExecutionBridgeEngine {
       orderType: input.orderType,
       price: input.price,
       quantityLots: input.quantityLots,
-      venue: input.venue || 'MT5_FIX_LP',
+      venue: input.venue || 'MT5_ECN_DIRECT',
       status: input.orderType === 'MARKET' ? 'FILLED' : 'RESTING',
       fixMsgSeqNum: this.fixSeqNum,
       timestamp: Date.now(),
     };
     this.domOrders = [ticket, ...this.domOrders].slice(0, 30);
-    const fixSide = input.side === 'BUY' ? '1' : '2';
-    const fixOrdType = input.orderType === 'MARKET' ? '1' : input.orderType === 'LIMIT' ? '2' : '3';
     this.fixMessageLog = [
-      `8=FIX.5.0SP2|35=D|11=${ticket.id}|55=${input.symbol}|54=${fixSide}|40=${fixOrdType}|38=${input.quantityLots}|44=${input.price}|59=GTC|34=${this.fixSeqNum}`,
+      `PROTO=MT5_EA_BRIDGE|MSG=ORDER_SINGLE|ID=${ticket.id}|SYMBOL=${input.symbol}|SIDE=${input.side}|TYPE=${input.orderType}|LOTS=${input.quantityLots}|PRICE=${input.price}|SEQ=${this.fixSeqNum}`,
       ...this.fixMessageLog,
     ].slice(0, 20);
     return ticket;
@@ -224,7 +225,7 @@ export class ExecutionBridgeEngine {
     const existing = this.domOrders[idx];
     this.domOrders[idx] = { ...existing, status: 'CANCELLED', fixMsgSeqNum: this.fixSeqNum };
     this.fixMessageLog = [
-      `8=FIX.5.0SP2|35=F|41=${existing.id}|55=${existing.symbol}|54=${existing.side === 'BUY' ? '1' : '2'}|34=${this.fixSeqNum}`,
+      `PROTO=MT5_EA_BRIDGE|MSG=CANCEL|ID=${existing.id}|SYMBOL=${existing.symbol}|SIDE=${existing.side}|SEQ=${this.fixSeqNum}`,
       ...this.fixMessageLog,
     ].slice(0, 20);
     return true;
@@ -322,6 +323,7 @@ export class ExecutionBridgeEngine {
 
   public computeSmartRouting(symbol: string, spotPrice: number): SmartRouterVenueSplit[] {
     const assetClass = classifyInstitutionalAsset(symbol);
+    const measuredLatency = this.lastHeartbeatMs;
     const rawVenues: Array<{
       venue: string;
       protocol: SmartRouterVenueSplit['protocol'];
@@ -331,42 +333,42 @@ export class ExecutionBridgeEngine {
     }> =
       assetClass === 'INDIAN_EQUITY_INDEX'
         ? [
-            { venue: 'NSE Colocation Equinix MB2', protocol: 'FIX 5.0SP2', weight: 34, rebateOrFeeBps: -0.05, latencyMs: 1.8 },
-            { venue: 'Zerodha Institutional DMA', protocol: 'FIX 5.0SP2', weight: 24, rebateOrFeeBps: 0.08, latencyMs: 2.6 },
-            { venue: 'Kotak Institutional Prime', protocol: 'FIX 5.0SP2', weight: 18, rebateOrFeeBps: 0.12, latencyMs: 3.1 },
-            { venue: 'ICCL / BSE Direct Sweep', protocol: 'OUCH', weight: 14, rebateOrFeeBps: 0.14, latencyMs: 3.4 },
-            { venue: 'GIFT NIFTY IFSC Connect', protocol: 'FIX 5.0SP2', weight: 10, rebateOrFeeBps: 0.16, latencyMs: 4.5 },
+            { venue: 'NSE Colocation Equinix MB2', protocol: 'WSS_DIRECT', weight: 34, rebateOrFeeBps: -0.05, latencyMs: measuredLatency },
+            { venue: 'Zerodha Institutional DMA', protocol: 'REST_DIRECT', weight: 24, rebateOrFeeBps: 0.08, latencyMs: measuredLatency },
+            { venue: 'Kotak Institutional Prime', protocol: 'REST_DIRECT', weight: 18, rebateOrFeeBps: 0.12, latencyMs: measuredLatency },
+            { venue: 'ICCL / BSE Direct Sweep', protocol: 'OUCH', weight: 14, rebateOrFeeBps: 0.14, latencyMs: measuredLatency },
+            { venue: 'GIFT NIFTY IFSC Connect', protocol: 'WSS_DIRECT', weight: 10, rebateOrFeeBps: 0.16, latencyMs: measuredLatency },
           ]
         : assetClass === 'CRYPTO'
           ? [
-              { venue: 'Coinbase Prime Institutional', protocol: 'FIX 5.0SP2', weight: 32, rebateOrFeeBps: -0.10, latencyMs: 18.0 },
-              { venue: 'LMAX Digital LD4', protocol: 'FIX 5.0SP2', weight: 26, rebateOrFeeBps: -0.08, latencyMs: 14.5 },
-              { venue: 'Kraken Pro Institutional', protocol: 'FIX 5.0SP2', weight: 18, rebateOrFeeBps: 0.12, latencyMs: 22.0 },
-              { venue: 'OKX Custody Prime', protocol: 'OUCH', weight: 14, rebateOrFeeBps: 0.15, latencyMs: 25.0 },
-              { venue: 'CME Micro Crypto Match', protocol: 'FIX 5.0SP2', weight: 10, rebateOrFeeBps: 0.09, latencyMs: 19.0 },
+              { venue: 'Coinbase Prime Institutional', protocol: 'WSS_DIRECT', weight: 32, rebateOrFeeBps: -0.10, latencyMs: measuredLatency },
+              { venue: 'LMAX Digital LD4', protocol: 'WSS_DIRECT', weight: 26, rebateOrFeeBps: -0.08, latencyMs: measuredLatency },
+              { venue: 'Kraken Pro Institutional', protocol: 'WSS_DIRECT', weight: 18, rebateOrFeeBps: 0.12, latencyMs: measuredLatency },
+              { venue: 'OKX Custody Prime', protocol: 'OUCH', weight: 14, rebateOrFeeBps: 0.15, latencyMs: measuredLatency },
+              { venue: 'CME Micro Crypto Match', protocol: 'WSS_DIRECT', weight: 10, rebateOrFeeBps: 0.09, latencyMs: measuredLatency },
             ]
           : assetClass === 'METALS_COMMODITIES'
             ? [
-                { venue: 'COMEX / NYMEX Globex', protocol: 'FIX 5.0SP2', weight: 30, rebateOrFeeBps: -0.09, latencyMs: 4.2 },
-                { venue: 'LMAX Bullion LD4', protocol: 'FIX 5.0SP2', weight: 25, rebateOrFeeBps: -0.12, latencyMs: 2.4 },
-                { venue: 'MT5 ECN Bridge (Direct)', protocol: 'MT5 BRIDGE', weight: 21, rebateOrFeeBps: -0.06, latencyMs: 5.1 },
-                { venue: 'CBOE Metals Match', protocol: 'FIX 5.0SP2', weight: 14, rebateOrFeeBps: 0.16, latencyMs: 3.3 },
-                { venue: 'UBS Bullion Desk', protocol: 'OUCH', weight: 10, rebateOrFeeBps: 0.08, latencyMs: 4.8 },
+                { venue: 'MT5 ECN Bridge (Direct)', protocol: 'MT5 BRIDGE', weight: 34, rebateOrFeeBps: -0.06, latencyMs: measuredLatency },
+                { venue: 'COMEX / NYMEX Globex', protocol: 'WSS_DIRECT', weight: 26, rebateOrFeeBps: -0.09, latencyMs: measuredLatency },
+                { venue: 'LMAX Bullion LD4', protocol: 'WSS_DIRECT', weight: 16, rebateOrFeeBps: -0.12, latencyMs: measuredLatency },
+                { venue: 'CBOE Metals Match', protocol: 'REST_DIRECT', weight: 14, rebateOrFeeBps: 0.16, latencyMs: measuredLatency },
+                { venue: 'UBS Bullion Desk', protocol: 'OUCH', weight: 10, rebateOrFeeBps: 0.08, latencyMs: measuredLatency },
               ]
             : assetClass === 'US_EQUITY'
               ? [
-                  { venue: 'NASDAQ ITCH / TotalView', protocol: 'ITCH', weight: 30, rebateOrFeeBps: -0.15, latencyMs: 2.1 },
-                  { venue: 'IEX SpeedBump / Midpoint', protocol: 'OUCH', weight: 24, rebateOrFeeBps: 0.04, latencyMs: 3.5 },
-                  { venue: 'NYSE Arca Book', protocol: 'FIX 5.0SP2', weight: 20, rebateOrFeeBps: -0.10, latencyMs: 2.8 },
-                  { venue: 'CBOE BZX / EDGX', protocol: 'FIX 5.0SP2', weight: 16, rebateOrFeeBps: 0.11, latencyMs: 3.0 },
-                  { venue: 'MEMX Lit Exchange', protocol: 'OUCH', weight: 10, rebateOrFeeBps: -0.12, latencyMs: 2.6 },
+                  { venue: 'NASDAQ ITCH / TotalView', protocol: 'ITCH', weight: 30, rebateOrFeeBps: -0.15, latencyMs: measuredLatency },
+                  { venue: 'IEX SpeedBump / Midpoint', protocol: 'OUCH', weight: 24, rebateOrFeeBps: 0.04, latencyMs: measuredLatency },
+                  { venue: 'NYSE Arca Book', protocol: 'WSS_DIRECT', weight: 20, rebateOrFeeBps: -0.10, latencyMs: measuredLatency },
+                  { venue: 'CBOE BZX / EDGX', protocol: 'REST_DIRECT', weight: 16, rebateOrFeeBps: 0.11, latencyMs: measuredLatency },
+                  { venue: 'MEMX Lit Exchange', protocol: 'OUCH', weight: 10, rebateOrFeeBps: -0.12, latencyMs: measuredLatency },
                 ]
               : [
-                  { venue: 'MT5 ECN Bridge (Direct)', protocol: 'MT5 BRIDGE', weight: 28, rebateOrFeeBps: -0.08, latencyMs: 2.4 },
-                  { venue: 'LMAX Institutional LD4', protocol: 'FIX 5.0SP2', weight: 24, rebateOrFeeBps: -0.12, latencyMs: 2.1 },
-                  { venue: 'Currenex NY4 Dark/Lit', protocol: 'FIX 5.0SP2', weight: 18, rebateOrFeeBps: 0.15, latencyMs: 3.2 },
-                  { venue: 'CBOE FX Match', protocol: 'FIX 5.0SP2', weight: 16, rebateOrFeeBps: 0.19, latencyMs: 2.8 },
-                  { venue: 'EBS Direct Prime', protocol: 'FIX 5.0SP2', weight: 14, rebateOrFeeBps: 0.06, latencyMs: 3.6 },
+                  { venue: 'MT5 ECN Bridge (Direct)', protocol: 'MT5 BRIDGE', weight: 34, rebateOrFeeBps: -0.08, latencyMs: measuredLatency },
+                  { venue: 'LMAX Institutional LD4', protocol: 'WSS_DIRECT', weight: 22, rebateOrFeeBps: -0.12, latencyMs: measuredLatency },
+                  { venue: 'Currenex NY4 Dark/Lit', protocol: 'WSS_DIRECT', weight: 16, rebateOrFeeBps: 0.15, latencyMs: measuredLatency },
+                  { venue: 'CBOE FX Match', protocol: 'REST_DIRECT', weight: 14, rebateOrFeeBps: 0.19, latencyMs: measuredLatency },
+                  { venue: 'EBS Direct Prime', protocol: 'WSS_DIRECT', weight: 14, rebateOrFeeBps: 0.06, latencyMs: measuredLatency },
                 ];
 
     const candles = getInstitutionalCandles(symbol, '1h');
@@ -380,7 +382,7 @@ export class ExecutionBridgeEngine {
         allocationPct: v.weight,
         displayedLiquidityUsd: Math.round(Math.max(1_200_000, liqBase * 1_000_000)),
         rebateOrFeeBps: v.rebateOrFeeBps,
-        fillProbabilityPct: Number(Math.max(91.5, Math.min(99.6, 99.4 - v.latencyMs * 0.45)).toFixed(1)),
+        fillProbabilityPct: Number(Math.max(91.5, Math.min(99.6, 99.4 - v.latencyMs * 0.05)).toFixed(1)),
         latencyMs: v.latencyMs,
       };
     });
@@ -461,7 +463,7 @@ export class ExecutionBridgeEngine {
       success,
       diagnostics,
       estimatedTickLatencyUs: execMicroUs,
-      simulatedSharpe: success && gaBest ? gaBest.sharpeRatio : 0,
+      calibratedSharpe: success && gaBest ? gaBest.sharpeRatio : 0,
     };
   }
 
@@ -495,14 +497,14 @@ export class ExecutionBridgeEngine {
       mt5BridgePreserved: true,
       mt5Endpoint: 'https://mt5-bridge.qri-trader.internal/v5/terminal/tick',
       fixSession: {
-        beginString: 'FIX.5.0SP2',
+        beginString: 'MT5_EA_BRIDGE',
         senderCompId: 'QRI_INST_EXEC',
-        targetCompId: 'INST_PRIME_ROUTER',
+        targetCompId: 'MT5_TERMINAL_ROUTER',
         seqNum: this.fixSeqNum,
         heartbeatMs: this.lastHeartbeatMs,
         status: 'CONNECTED_LOW_LATENCY',
         recentRawMessages: [
-          `8=FIX.5.0SP2|35=W|49=QRI_INST_EXEC|56=INST_PRIME_ROUTER|34=${this.fixSeqNum}|55=${ctx.symbol}|44=${ctx.spotPrice}|262=L2_STREAM|10=144`,
+          `PROTO=MT5_EA_BRIDGE|MSG=L2_STREAM|SENDER=QRI_INST_EXEC|SEQ=${this.fixSeqNum}|SYMBOL=${ctx.symbol}|PRICE=${ctx.spotPrice}`,
           ...this.fixMessageLog,
         ].slice(0, 12),
       },

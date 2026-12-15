@@ -67,7 +67,7 @@ const DEFAULT_CLIENT_MT5_CONFIG: FullAutopilotModule25Config = {
   maxConcurrentPositions: 5,
   whatsapp: {
     enabled: true,
-    recipientPhone: '8940712139',
+    recipientPhone: '',
     provider: 'AUTO',
     webhookUrl: '',
     notifyOnNotificationOnly: true,
@@ -301,7 +301,7 @@ export const MT5BridgeAutopilotDesk: React.FC<MT5BridgeAutopilotDeskProps> = ({
           direction: dir,
           grade: consensus?.confluenceGrade || 'A+',
           operationMode: config.operationMode,
-          recipientPhone: config.whatsapp.recipientPhone || '8940712139',
+          recipientPhone: config.whatsapp.recipientPhone.trim(),
           webhookUrl: config.whatsapp.webhookUrl,
           provider: config.whatsapp.provider,
           entryPrice: mtfData?.lockedEntryPrice ?? consensus?.executionSignal?.entry ?? consensus?.currentPrice ?? 0,
@@ -659,19 +659,19 @@ export const MT5BridgeAutopilotDesk: React.FC<MT5BridgeAutopilotDeskProps> = ({
             </label>
           </div>
 
-          {/* Right Card: Real-Time WhatsApp Notifications (8940712139) */}
+          {/* Right Card: Real-Time WhatsApp Notifications */}
           <div className={`p-4 rounded-xl border space-y-3.5 ${subCardBg}`}>
             <div className="flex items-center justify-between gap-2 border-b pb-2.5 border-terminal-border/40">
               <div className="flex items-center gap-2">
                 <MessageCircle className="w-4 h-4 text-emerald-400" />
                 <h3 className="text-xs font-mono font-bold uppercase tracking-wider">
-                  WhatsApp Live Alerts (8940712139)
+                  WhatsApp Live Alerts
                 </h3>
               </div>
               <button
                 type="button"
                 onClick={() => void handleSendTestWhatsApp()}
-                disabled={busyAction === 'TEST_WA'}
+                disabled={busyAction === 'TEST_WA' || !config.whatsapp.recipientPhone.trim()}
                 className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-mono font-bold flex items-center gap-1 cursor-pointer disabled:opacity-50"
               >
                 <Bell className="w-3 h-3" />
@@ -693,7 +693,7 @@ export const MT5BridgeAutopilotDesk: React.FC<MT5BridgeAutopilotDeskProps> = ({
                       whatsapp: { ...config.whatsapp, recipientPhone: e.target.value },
                     })
                   }
-                  placeholder="8940712139"
+                  placeholder="+1 555 010 9999"
                   className={inputCls}
                 />
               </div>
@@ -782,7 +782,7 @@ export const MT5BridgeAutopilotDesk: React.FC<MT5BridgeAutopilotDeskProps> = ({
                       target="_blank"
                       rel="noopener noreferrer"
                       className="px-2 py-1 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 shrink-0 flex items-center gap-1 hover:bg-emerald-500/30"
-                      title="Open pre-filled WhatsApp Web/App message to +91 8940712139"
+                      title={`Open pre-filled WhatsApp Web/App message to ${log.recipientPhone}`}
                     >
                       <span>wa.me</span>
                       <ExternalLink className="w-2.5 h-2.5" />

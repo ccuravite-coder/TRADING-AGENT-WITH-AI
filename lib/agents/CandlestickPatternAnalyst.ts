@@ -68,6 +68,7 @@ export class CandlestickPatternAnalystAgent extends BaseAgent {
     const c2IsBull = c2.close >= c2.open;
     const c3IsBull = c3.close >= c3.open;
     const c2Body = Math.abs(c2.close - c2.open);
+    const c3Range = Math.max(c3.high - c3.low, 0.00001);
 
     // 3. Pattern Recognition Engine
     let detectedPattern = 'CONSOLIDATION_DOJI';
@@ -110,16 +111,16 @@ export class CandlestickPatternAnalystAgent extends BaseAgent {
       confidenceScore = volumeConfirmed ? 87 : 83;
       location = 'LIQUIDITY_SWEEP';
     }
-    // Check 5: Morning Star
-    else if (!c3IsBull && c1IsBull && c2Body <= c3.high - c3.low * 0.35 && c1.close >= c3.open - (c3.open - c3.close) * 0.4) {
+    // Check 5: Morning Star (strict 3-bar geometry + >=1.25x institutional volume confirmation)
+    else if (!c3IsBull && c1IsBull && c3Range >= pipMultiplier * 4.0 && c1Body >= pipMultiplier * 2.0 && c2Body <= (c3.high - c3.low) * 0.35 && c1.close >= c3.open - (c3.open - c3.close) * 0.4 && volumeConfirmed) {
       detectedPattern = 'MORNING_STAR';
       patternCategory = 'REVERSAL';
       bias = 'STRONG_BUY';
       confidenceScore = 85;
       location = 'FAIR_VALUE_GAP';
     }
-    // Check 6: Evening Star
-    else if (c3IsBull && !c1IsBull && c2Body <= c3.high - c3.low * 0.35 && c1.close <= c3.open + (c3.close - c3.open) * 0.4) {
+    // Check 6: Evening Star (strict 3-bar geometry + >=1.25x institutional volume confirmation)
+    else if (c3IsBull && !c1IsBull && c3Range >= pipMultiplier * 4.0 && c1Body >= pipMultiplier * 2.0 && c2Body <= (c3.high - c3.low) * 0.35 && c1.close <= c3.open + (c3.close - c3.open) * 0.4 && volumeConfirmed) {
       detectedPattern = 'EVENING_STAR';
       patternCategory = 'REVERSAL';
       bias = 'STRONG_SELL';
@@ -200,7 +201,7 @@ export class CandlestickPatternAnalystAgent extends BaseAgent {
     // 4. Structural Noise Filter: Reject false breakouts, malformed shapes, & zero-volume signals
     const isTinyRange = c1Range < pipMultiplier * 4.0;
     const isZeroVolume = currentVolume <= 0 || volumeMultiplier <= 0;
-    const isAnomalousDivergence = volumeMultiplier < 0.65;
+    const isAnomalousDivergence = volumeMultiplier < 0.85;
     if (isZeroVolume && detectedPattern !== 'CONSOLIDATION_DOJI') {
       isRejectedNoise = true;
       rejectionReason = `REJECTED ZERO VOLUME (0x SMA): Insufficient volume telemetry to validate ${detectedPattern.replace(/_/g, ' ')}.`;
@@ -209,7 +210,7 @@ export class CandlestickPatternAnalystAgent extends BaseAgent {
     } else if (isTinyRange && detectedPattern === 'CONSOLIDATION_DOJI') {
       isRejectedNoise = true;
       rejectionReason = `REJECTED NOISE: Candle range (${(c1Range / pipMultiplier).toFixed(1)}p) below minimal 4.0-pip threshold. False breakout filter triggered.`;
-    } else if (isAnomalousDivergence && (detectedPattern.includes('ENGULFING') || detectedPattern.includes('MARUBOZU'))) {
+    } else if (isAnomalousDivergence && (detectedPattern.includes('ENGULFING') || detectedPattern.includes('MARUBOZU') || detectedPattern.includes('STAR'))) {
       isRejectedNoise = true;
       rejectionReason = `REJECTED ANOMALY: Low volume (${volumeMultiplier}x) fails to corroborate expansion formation.`;
       bias = 'NEUTRAL';
@@ -266,7 +267,7 @@ export class CandlestickPatternAnalystAgent extends BaseAgent {
       topMatchedRules: matchedRules.length > 0 ? matchedRules : allCandleRules.slice(0, 2),
       reasoning: isRejectedNoise 
         ? `Noise Rejection: ${rejectionReason}`
-        : `${detectedPattern.replace(/_/g, ' ')} formation verified against 120+ institutional pattern rules. Volume confirmed at ${volumeMultiplier}x 20-period SMA. Stop loss anchored dynamically to defining candle extreme wick structure point (${suggestedStopLoss}) without fixed buffer.`,
+        : `${detectedPattern.replace(/_/g, ' ')} formation verified against 107 pruned institutional pattern rules. Volume confirmed at ${volumeMultiplier}x 20-period SMA. Stop loss anchored dynamically to defining candle extreme wick structure point (${suggestedStopLoss}) without fixed buffer.`,
       historicalCredibilityScore: matchedRules[0]?.expectedWinRate || 82.5,
       timestamp: new Date().toISOString()
     };

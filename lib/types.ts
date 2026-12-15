@@ -2275,7 +2275,7 @@ export interface MultiAssetNormalizedTick {
   pipMultiplier: number;
   decimals: number;
   timestamp: number;
-  protocol: 'FIX_5_0_SP2' | 'WSS_DIRECT';
+  protocol: 'MT5_EA_BRIDGE' | 'WSS_DIRECT';
   ingestionLatencyMs: number;
   volume24h: number;
   vwap: number;
@@ -2284,7 +2284,7 @@ export interface MultiAssetNormalizedTick {
 export interface IngestionEngineTelemetry {
   status: 'ACTIVE_INGESTING' | 'RECONNECTING' | 'STANDBY';
   totalInstrumentsMonitored: number;
-  activeProtocols: ('WSS_SECURE' | 'FIX_5_0_SP2')[];
+  activeProtocols: ('WSS_SECURE' | 'MT5_EA_BRIDGE')[];
   ticksPerSecond: number;
   averageIngestionLatencyMs: number;
   inMemoryTimeSeriesRecords: number;
@@ -2903,9 +2903,9 @@ export interface HighImpactEventRiskProtocols {
     sweepAbsorptionCapacity: string;
   };
   multiTierTakeProfitScaling: {
-    tp1: { price: number; pips: number; riskMultiplier: 1.5; scaleOutPercent: 50; breakevenArmed: boolean };
-    tp2: { price: number; pips: number; riskMultiplier: 3.0; scaleOutPercent: 30 };
-    tp3: { price: number; pips: number; riskMultiplier: 5.0; scaleOutPercent: 20; runnerMode: boolean };
+    tp1: { price: number; pips: number; riskMultiplier: number; scaleOutPercent: number; breakevenArmed: boolean };
+    tp2: { price: number; pips: number; riskMultiplier: number; scaleOutPercent: number };
+    tp3: { price: number; pips: number; riskMultiplier: number; scaleOutPercent: number; runnerMode: boolean };
     breakevenStopLockedAtTp1: boolean;
   };
   reflectionTimeTracker: {

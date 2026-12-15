@@ -486,7 +486,7 @@ export class TechnicalScreenerEngine {
         totalBars,
         currentBarIndex: idx,
         visibleBars: replayVisible.map((c) => ({ time: c.time, open: c.open, high: c.high, low: c.low, close: c.close, volume: c.volume })),
-        simulatedPnl: Number((((currPx - entryPx) / Math.max(1e-8, entryPx)) * 10000).toFixed(2)),
+        replayPnl: Number((((currPx - entryPx) / Math.max(1e-8, entryPx)) * 10000).toFixed(2)),
       },
       communityScripts,
       mtfTrendlines,

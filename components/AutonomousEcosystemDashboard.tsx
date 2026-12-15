@@ -700,15 +700,15 @@ export const AutonomousEcosystemDashboard: React.FC<AutonomousEcosystemDashboard
               <span>Layer 3 // Autonomous Institutional Execution Bridge & Active Lifecycle Engine</span>
             </h3>
             <p className="text-xs text-slate-400 font-mono">
-              Direct FIX Protocol (Tag 35=D) and REST execution bridge. Dynamically sizes positions via Fractional Kelly Criterion and Volatility-adjusted Risk Parity, actively managing trailing stops and structural invalidations.
+              Direct MT5 EA Bridge and WebSocket/REST execution routing. Dynamically sizes positions via Fractional Kelly Criterion and Volatility-adjusted Risk Parity, actively managing trailing stops and structural invalidations.
             </p>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div className="p-4 rounded-xl bg-terminal-950 border border-terminal-border space-y-1 font-mono text-xs">
               <span className="text-slate-400">Institutional Protocol</span>
-              <div className="text-base font-bold text-teal-400">FIX.5.0SP2 / IOC Routing</div>
-              <span className="text-[11px] text-slate-300">Tag 35=D NewOrderSingle</span>
+              <div className="text-base font-bold text-teal-400">MT5 EA / WSS Routing</div>
+              <span className="text-[11px] text-slate-300">Single-Price Atomic IOC</span>
             </div>
 
             <div className="p-4 rounded-xl bg-terminal-950 border border-terminal-border space-y-1 font-mono text-xs">

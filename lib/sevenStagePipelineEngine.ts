@@ -7,7 +7,7 @@
  * consumes ONLY the validated output of the preceding stage for the currently
  * selected instrument.
  *
- * Stage 1: 1,050+ Execution Strategies Analysis
+ * Stage 1: 1,454 Verified Execution Strategies Analysis (2,240 Audited / 786 Pruned)
  * Stage 2: Institutional Strategies Congress and Order Flow Governance
  * Stage 3: Real-Time Market Data Integration (WebSocket & MT5 REST API)
  * Stage 4: Intermarket and Forex Market News and Correlations
@@ -130,9 +130,8 @@ export class SevenStagePipelineEngine {
     const currentPrice = candles[candles.length - 1]?.close || expectedBasePrice;
 
     // ========================================================================
-    // STAGE 1: 2,100+ QUANTITATIVE EXECUTION STRATEGIES ANALYSIS
-    // Evaluates the complete knowledge base of 2,100+ strategies (1,050+ technical
-    // heuristics and 1,050+ fundamental models across 8 orthogonal families) with zero heuristic pruning.
+    // STAGE 1: 1,454 VERIFIED QUANTITATIVE EXECUTION STRATEGIES ANALYSIS
+    // Evaluates the pruned verified corpus (720 technical + 627 fundamental + 107 candlestick = 1,454 verified out of 2,240 audited).
     // Generates raw, unfiltered directional scores and pattern detections.
     // ========================================================================
     const stage1Start = performance.now();
@@ -304,7 +303,7 @@ export class SevenStagePipelineEngine {
       timestamp: Date.now(),
       symbol,
       timeframe,
-      totalStrategiesEvaluated: stats.totalCount || 1455,
+      totalStrategiesEvaluated: stats.totalCount || 1454,
       technicalStrategiesEvaluated: stats.technicalCount || 720,
       fundamentalStrategiesEvaluated: stats.fundamentalCount || 627,
       rawTechnicalScore: technical.confidenceScore,
@@ -670,7 +669,7 @@ export class SevenStagePipelineEngine {
       timestamp: Date.now(),
       symbol,
       inputStages1Through4: {
-        stage1Summary: `1,454+ Verified Strategies: ${stage1.totalStrategiesEvaluated} active rules evaluated. Raw Bias: ${rawBias} (Net: ${stage1.rawDirectionalScores.netScore}).`,
+        stage1Summary: `1,454 Verified Strategies: ${stage1.totalStrategiesEvaluated} active rules evaluated. Raw Bias: ${rawBias} (Net: ${stage1.rawDirectionalScores.netScore}).`,
         stage2Summary: `Congress & Order Flow: Grade ${grade} Setup (${stage2.orderFlowGovernance.governanceVerdict}). POC @ ${stage2.institutionalVolumeProfile.pointOfControl}.`,
         stage3Summary: `Live Data & MT5: Exact Quote Bid ${stage3.exactLiveQuotes.bidPrice} / Ask ${stage3.exactLiveQuotes.askPrice}. Spread: ${stage3.exactLiveQuotes.spreadPips} pips.`,
         stage4Summary: `Intermarket & News: Sentiment ${stage4.nlpSentimentScoring.sentimentScore}. Catalyst: ${stage4.nlpSentimentScoring.catalystRelationship}.`,

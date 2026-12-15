@@ -821,7 +821,7 @@ export const VisionAtlasWorkspace: React.FC<VisionAtlasWorkspaceProps> = ({
                       {/* Dynamic Institutional Calibration Rationale Banner */}
                       <div className="p-2 bg-cyan-950/30 border border-cyan-500/20 rounded-lg text-[11px] text-cyan-200/90 font-mono flex items-start gap-2">
                         <Sparkles className="w-3.5 h-3.5 text-cyan-400 shrink-0 mt-0.5" />
-                        <span>{payload?.multiFactorConfluence?.dynamicWeights.rationale || 'Weights dynamically allocated across 1,050+ technical heuristics and 1,050+ fundamental models (2,100+ total) based on real-time asset class and market regime.'}</span>
+                        <span>{payload?.multiFactorConfluence?.dynamicWeights.rationale || 'Weights dynamically allocated across 720 verified technical heuristics, 627 fundamental models, and 107 candlestick setups (1,454 total after 786 pruned) based on live asset class and market regime.'}</span>
                       </div>
                     </div>
                   </div>
@@ -879,7 +879,7 @@ export const VisionAtlasWorkspace: React.FC<VisionAtlasWorkspaceProps> = ({
                             Macro-Fundamental Stream
                           </h4>
                           <span className="text-[10px] text-slate-400 font-mono">
-                            1,050+ Institutional Models across 8 Orthogonal Families • Central Banks • Indian Market Flow
+                            627 Verified Macro Models across 8 Orthogonal Families • Central Banks • Indian Market Flow
                           </span>
                         </div>
                       </div>
@@ -1003,7 +1003,7 @@ export const VisionAtlasWorkspace: React.FC<VisionAtlasWorkspaceProps> = ({
                     <div className="space-y-1.5 font-mono">
                       <div className="text-[11px] font-bold text-slate-300 flex items-center justify-between">
                         <span>TOP ACTIVE FUNDAMENTAL RULES ({payload?.multiFactorConfluence?.fundamentalStream.topMatchedRules.length || 0})</span>
-                        <span className="text-[10px] text-slate-400">Citations from 1,050+ Models</span>
+                        <span className="text-[10px] text-slate-400">Citations from 627 Verified Models</span>
                       </div>
                       <div className="space-y-1.5">
                         {payload?.multiFactorConfluence?.fundamentalStream.topMatchedRules.slice(0, 3).map(rule => (
@@ -1040,7 +1040,7 @@ export const VisionAtlasWorkspace: React.FC<VisionAtlasWorkspaceProps> = ({
                             High-Accuracy Technical Setups
                           </h4>
                           <span className="text-[10px] text-slate-400 font-mono">
-                            1,050+ Technical Heuristics across 8 Orthogonal Families
+                            720 Verified Technical Rules across 8 Orthogonal Families
                           </span>
                         </div>
                       </div>
@@ -1056,7 +1056,7 @@ export const VisionAtlasWorkspace: React.FC<VisionAtlasWorkspaceProps> = ({
                           <BarChart3 className="w-3.5 h-3.5 text-cyan-400" />
                           <span>8-FAMILY TECHNICAL QUANTITATIVE HEATMAP</span>
                         </span>
-                        <span className="text-[10px] text-cyan-300 font-bold">1,050+ TOTAL RULES</span>
+                        <span className="text-[10px] text-cyan-300 font-bold">720 VERIFIED RULES</span>
                       </div>
 
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1.5 pt-1">
@@ -1162,7 +1162,7 @@ export const VisionAtlasWorkspace: React.FC<VisionAtlasWorkspaceProps> = ({
                     <div className="space-y-1.5 font-mono">
                       <div className="text-[11px] font-bold text-slate-300 flex items-center justify-between">
                         <span>TOP ACTIVE TECHNICAL HEURISTICS ({payload?.multiFactorConfluence?.technicalStream.topMatchedRules.length || 0})</span>
-                        <span className="text-[10px] text-slate-400">Citations from 1,050+ Rules</span>
+                        <span className="text-[10px] text-slate-400">Citations from 720 Verified Rules</span>
                       </div>
                       <div className="space-y-1.5">
                         {payload?.multiFactorConfluence?.technicalStream.topMatchedRules.slice(0, 3).map(rule => (
@@ -1196,7 +1196,7 @@ export const VisionAtlasWorkspace: React.FC<VisionAtlasWorkspaceProps> = ({
                       </h4>
                     </div>
                     <span className="text-[10px] text-slate-400">
-                      Synthesized Across 1,050+ Knowledge Rules
+                      Synthesized Across 1,454 Verified Rules (2,240 Audited)
                     </span>
                   </div>
 
@@ -1273,7 +1273,7 @@ export const VisionAtlasWorkspace: React.FC<VisionAtlasWorkspaceProps> = ({
                         Institutional 10-Factor Confluence Matrix & Correlation Weights
                       </h3>
                       <p className="text-xs text-slate-400">
-                        Multi-layered quantitative alignment across 1,050+ Technical Heuristics and 1,050+ Macro-Fundamental Models (2,100+ Total)
+                        Multi-layered quantitative alignment across 720 Verified Technical Rules, 627 Fundamental Models, and 107 Candlestick Patterns (1,454 Total Verified)
                       </p>
                     </div>
                   </div>
@@ -1324,7 +1324,7 @@ export const VisionAtlasWorkspace: React.FC<VisionAtlasWorkspaceProps> = ({
             )}
 
             {/* ========================================================================= */}
-            {/* VIEW 3: 1,050+ INSTITUTIONAL STRATEGY KNOWLEDGE EXPLORER */}
+            {/* VIEW 3: 1,454 VERIFIED STRATEGY KNOWLEDGE EXPLORER */}
             {/* ========================================================================= */}
             {activeDashboardView === 'knowledge-explorer' && (
               <div className="p-5 bg-terminal-900/90 border border-terminal-border rounded-xl shadow-xl space-y-4 font-mono">
@@ -1346,7 +1346,7 @@ export const VisionAtlasWorkspace: React.FC<VisionAtlasWorkspaceProps> = ({
                     <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
                     <input
                       type="text"
-                      placeholder="Search 2,100+ rules by ID, keyword..."
+                      placeholder="Search 1,454 verified rules by ID, keyword..."
                       value={strategySearchQuery}
                       onChange={(e) => setStrategySearchQuery(e.target.value)}
                       className="w-full pl-9 pr-3 py-1.5 bg-terminal-950 border border-terminal-border rounded-lg text-xs text-white placeholder-slate-500 focus:outline-none focus:border-cyan-500"
@@ -1367,7 +1367,7 @@ export const VisionAtlasWorkspace: React.FC<VisionAtlasWorkspaceProps> = ({
                           : 'bg-terminal-950 text-slate-400 hover:text-white border border-terminal-border'
                       }`}
                     >
-                      {cat === 'OPERATIVE_RULES' ? `OPERATIVE RULES (1455+)` : cat.replace('_', ' ')}
+                      {cat === 'OPERATIVE_RULES' ? `OPERATIVE RULES (1,454 BASE)` : cat.replace('_', ' ')}
                     </button>
                   ))}
                 </div>
@@ -1728,10 +1728,10 @@ export const VisionAtlasWorkspace: React.FC<VisionAtlasWorkspaceProps> = ({
                 FOUR SPECIALIZED BACKEND ENGINES
               </span>
 
-              {/* Technical 1,050+ */}
+              {/* Technical 720 */}
               <div className="p-2 rounded bg-terminal-900 border border-terminal-border text-[10px] space-y-0.5">
                 <div className="flex items-center justify-between text-cyan-300 font-bold">
-                  <span>1. TECHNICAL ENGINE (1,050+ INDICATORS)</span>
+                  <span>1. TECHNICAL ENGINE (720 VERIFIED RULES)</span>
                   <span className="text-emerald-400">{payload?.strategyEngines.technical.activeBullishSetups} Bullish</span>
                 </div>
                 <p className="text-slate-400 text-[9px] truncate">
@@ -1739,10 +1739,10 @@ export const VisionAtlasWorkspace: React.FC<VisionAtlasWorkspaceProps> = ({
                 </p>
               </div>
 
-              {/* Fundamental 1,050+ */}
+              {/* Fundamental 627 */}
               <div className="p-2 rounded bg-terminal-900 border border-terminal-border text-[10px] space-y-0.5">
                 <div className="flex items-center justify-between text-indigo-300 font-bold">
-                  <span>2. FUNDAMENTAL ENGINE (1,050+ MODELS)</span>
+                  <span>2. FUNDAMENTAL ENGINE (627 VERIFIED MODELS)</span>
                   <span className="text-cyan-400">Taylor Model</span>
                 </div>
                 <p className="text-slate-400 text-[9px] truncate">
@@ -1826,26 +1826,26 @@ export const VisionAtlasWorkspace: React.FC<VisionAtlasWorkspaceProps> = ({
                 </span>
               </div>
 
-              {/* 1,050+ Technical Pipeline Stats */}
+              {/* 720 Technical Pipeline Stats */}
               <div className="p-2 rounded bg-terminal-900 border border-terminal-border text-[10px] space-y-1">
                 <div className="flex items-center justify-between text-cyan-300 font-bold">
-                  <span>1,050+ TECHNICAL INDICATORS PIPELINE</span>
-                  <span className="text-emerald-400">{payload?.parallelTelemetry?.technicalPipeline.bullishCount || 497} Passing</span>
+                  <span>720 TECHNICAL INDICATORS PIPELINE</span>
+                  <span className="text-emerald-400">{payload?.parallelTelemetry?.technicalPipeline.bullishCount || 0} Passing</span>
                 </div>
                 <div className="flex items-center justify-between text-[9px] text-slate-400 font-mono">
-                  <span>Execution: {payload?.parallelTelemetry?.technicalPipeline.executionTimeMs || 8.2}ms</span>
-                  <span>5 Dedicated Parallel Channels (210 ea)</span>
+                  <span>Execution: {payload?.parallelTelemetry?.technicalPipeline.executionTimeMs ?? 0}ms</span>
+                  <span>5 Dedicated Parallel Channels (144 ea)</span>
                 </div>
               </div>
 
-              {/* 1,050+ Fundamental Pipeline Stats */}
+              {/* 627 Fundamental Pipeline Stats */}
               <div className="p-2 rounded bg-terminal-900 border border-terminal-border text-[10px] space-y-1">
                 <div className="flex items-center justify-between text-indigo-300 font-bold">
-                  <span>1,050+ FUNDAMENTAL MODELS PIPELINE</span>
-                  <span className="text-cyan-400">{payload?.parallelTelemetry?.fundamentalPipeline.supportiveCount || 499} Supportive</span>
+                  <span>627 FUNDAMENTAL MODELS PIPELINE</span>
+                  <span className="text-cyan-400">{payload?.parallelTelemetry?.fundamentalPipeline.supportiveCount || 0} Supportive</span>
                 </div>
                 <div className="flex items-center justify-between text-[9px] text-slate-400 font-mono">
-                  <span>Execution: {payload?.parallelTelemetry?.fundamentalPipeline.executionTimeMs || 6.4}ms</span>
+                  <span>Execution: {payload?.parallelTelemetry?.fundamentalPipeline.executionTimeMs ?? 0}ms</span>
                   <span>Macro Real Yields & Central Bank Regimes</span>
                 </div>
               </div>

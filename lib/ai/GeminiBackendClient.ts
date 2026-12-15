@@ -64,6 +64,41 @@ export interface GeminiStructuredResult<T> {
   error?: string;
 }
 
+export interface CalibratedSetupAuditResult {
+  decisionModel: 'gemini-decision-1' | 'deterministic-fallback';
+  recommendedAction: 'BUY' | 'SELL' | 'WAIT';
+  setupGrade: 'A+' | 'A' | 'B' | 'REJECTED';
+  calibratedWinProbabilityPct: number;
+  directionalProbabilities: {
+    buy: number;
+    sell: number;
+    wait: number;
+  };
+  criteriaScores: {
+    orderFlowAbsorptionProb: number;
+    structureDisplacementProb: number;
+    macroRiskClearProb: number;
+    qualityRubricScore: number;
+    qualityRubricMax: number;
+  };
+  gatingReason: string;
+}
+
+export interface GeminiStreamChunk {
+  type: 'thought' | 'text' | 'complete' | 'error';
+  delta?: string;
+  model: string;
+  geminiPowered: boolean;
+  interactionId?: string;
+  latencyMs?: number;
+  usage?: {
+    inputTokens: number;
+    outputTokens: number;
+    totalTokens: number;
+  };
+  error?: string;
+}
+
 function loadEnvLocalIfNeeded(): void {
   if (typeof window !== 'undefined') return;
   if ((process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY) && process.env.QRI_GEMINI_MODEL) return;
@@ -109,6 +144,7 @@ function safeJsonParse<T>(rawText: string | undefined, fallback: T): T {
 class GeminiBackendClient {
   private static instance: GeminiBackendClient;
   private client: GoogleGenAI | null = null;
+  private betaClient: GoogleGenAI | null = null;
   private cachedKey: string | null = null;
 
   private totalRequests = 0;
@@ -142,15 +178,17 @@ class GeminiBackendClient {
     return process.env.QRI_GEMINI_MODEL || 'gemini-3.5-flash-lite';
   }
 
-  private getClient(): { client: GoogleGenAI; model: string; key: string } | null {
+  private getClient(): { client: GoogleGenAI; betaClient: GoogleGenAI; model: string; key: string } | null {
     const key = this.getApiKey();
     if (!key) return null;
-    if (!this.client || this.cachedKey !== key) {
+    if (!this.client || !this.betaClient || this.cachedKey !== key) {
       this.client = new GoogleGenAI({ apiKey: key });
+      this.betaClient = new GoogleGenAI({ apiKey: key, apiVersion: 'v1beta' });
       this.cachedKey = key;
     }
     return {
       client: this.client,
+      betaClient: this.betaClient,
       model: this.getModelName(),
       key,
     };
@@ -857,6 +895,397 @@ class GeminiBackendClient {
       },
       timeoutMs: 12000,
     });
+  }
+
+  /**
+   * Calibrated Zero-Output-Token Institutional Trade Audit via Gemini Decisions API (`gemini-decision-1` on `v1beta`).
+   * Evaluates 5 independent criteria (`noul`, `choice`, `score`) over a single shared market snapshot and enforces
+   * the strict >=60% calibrated conviction gate before permitting an active BUY or SELL setup.
+   */
+  public async evaluateCalibratedSetupDecision(params: {
+    symbol: string;
+    timeframe: string;
+    livePrice: number;
+    proposedDirection: 'BUY' | 'SELL';
+    orderFlowEntry: number;
+    stopLoss: number;
+    singleTarget: number;
+    riskReward: number;
+    orderFlowBasis: string;
+    rsi14: number;
+    ema20: number;
+    atr14: number;
+    newsSentimentScore: number;
+    newsSummary: string;
+  }): Promise<GeminiStructuredResult<CalibratedSetupAuditResult>> {
+    const t0 = Date.now();
+    const resolved = this.getClient();
+
+    // Deterministic canonical calibration mirror when GEMINI_API_KEY is absent or remote call fails
+    const computeFallback = (): CalibratedSetupAuditResult => {
+      const emaSpreadAtr = (params.livePrice - params.ema20) / Math.max(1e-8, params.atr14);
+      const rsiAlign =
+        params.proposedDirection === 'BUY'
+          ? Math.max(0.35, Math.min(0.92, 0.55 + (params.rsi14 - 50) * 0.012 + emaSpreadAtr * 0.08))
+          : Math.max(0.35, Math.min(0.92, 0.55 + (50 - params.rsi14) * 0.012 - emaSpreadAtr * 0.08));
+      const rrValid = params.riskReward >= 3.0 ? 0.82 : 0.48;
+      const absProb = Number(((rsiAlign * 0.55 + rrValid * 0.45)).toFixed(2));
+      const dispProb = Number(rsiAlign.toFixed(2));
+      const macroProb = Number(Math.max(0.35, Math.min(0.92, 0.65 + (params.proposedDirection === 'BUY' ? params.newsSentimentScore : -params.newsSentimentScore) * 0.25)).toFixed(2));
+      const compositePct = Number((Math.max(1, Math.min(99, (absProb * 0.4 + dispProb * 0.35 + macroProb * 0.25) * 100))).toFixed(1));
+      const buyProb = params.proposedDirection === 'BUY' ? Number((compositePct / 100).toFixed(2)) : Number(((100 - compositePct) / 200).toFixed(2));
+      const sellProb = params.proposedDirection === 'SELL' ? Number((compositePct / 100).toFixed(2)) : Number(((100 - compositePct) / 200).toFixed(2));
+      const waitProb = Number(Math.max(0.02, 1 - buyProb - sellProb).toFixed(2));
+      const rubricScore = Number(((compositePct / 100) * 3.0).toFixed(2));
+      const action: 'BUY' | 'SELL' | 'WAIT' = compositePct >= 60 && params.riskReward >= 2.95 ? params.proposedDirection : 'WAIT';
+      const setupGrade: CalibratedSetupAuditResult['setupGrade'] =
+        action === 'WAIT' ? 'REJECTED' : compositePct >= 82 ? 'A+' : compositePct >= 70 ? 'A' : 'B';
+      return {
+        decisionModel: 'deterministic-fallback',
+        recommendedAction: action,
+        setupGrade,
+        calibratedWinProbabilityPct: compositePct,
+        directionalProbabilities: { buy: buyProb, sell: sellProb, wait: waitProb },
+        criteriaScores: {
+          orderFlowAbsorptionProb: absProb,
+          structureDisplacementProb: dispProb,
+          macroRiskClearProb: macroProb,
+          qualityRubricScore: rubricScore,
+          qualityRubricMax: 3,
+        },
+        gatingReason:
+          action === 'WAIT'
+            ? `Suppressed (${compositePct}% < 60% conviction gate or <3:1 R:R). Set GEMINI_API_KEY for calibrated gemini-decision-1 scoring.`
+            : `Order Flow geometry aligned (${compositePct}%, ${params.riskReward}:1 R:R); set GEMINI_API_KEY to enable calibrated gemini-decision-1 inference.`,
+      };
+    };
+
+    const fallbackData = computeFallback();
+    if (!resolved) {
+      return {
+        geminiPowered: false,
+        model: 'gemini-decision-1',
+        latencyMs: 0,
+        usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 },
+        data: fallbackData,
+        error: 'GEMINI_API_KEY not configured in server environment',
+      };
+    }
+
+    const sharedInput = [
+      `Instrument: ${params.symbol} (${params.timeframe})`,
+      `Live Spot: ${params.livePrice} | EMA20: ${params.ema20} | RSI14: ${params.rsi14} | ATR14: ${params.atr14}`,
+      `Order Flow Candidate (${params.proposedDirection}): Entry=${params.orderFlowEntry}, Structural SL=${params.stopLoss}, Single Target=${params.singleTarget} (R:R ${params.riskReward}:1)`,
+      `Order Flow Basis: ${params.orderFlowBasis}`,
+      `Macro Sentiment Score: ${params.newsSentimentScore} | News Context: ${params.newsSummary}`,
+    ].join('\n');
+
+    const ac = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const decisionPromise = resolved.betaClient.decisions.create(
+        {
+          model: 'gemini-decision-1',
+          input: sharedInput,
+          questions: {
+            order_flow_absorption_aligned: {
+              type: 'noul',
+              instructions: 'Does the Order Flow basis and live spot distance confirm clean entry absorption with >= 1:3 R:R?',
+              criteria: {
+                true_description: 'Order Flow basis is tight to live spot and supports >= 1:3 asymmetric target.',
+                false_description: 'Price is chasing extended volatility, misaligned with Value Area/POC, or < 1:3 R:R.',
+              },
+            },
+            structure_displacement_valid: {
+              type: 'noul',
+              instructions: 'Do EMA20 alignment, RSI14 momentum, and ATR volatility support directional continuation without immediate stop-out risk?',
+              criteria: {
+                true_description: 'Momentum and trend alignment support directional expansion away from structural SL.',
+                false_description: 'Choppy, exhausted, or counter-trend structure threatening immediate stop hunt.',
+              },
+            },
+            macro_event_risk_clear: {
+              type: 'noul',
+              instructions: 'Is the active macro news sentiment supportive or neutral (non-blocking) for this trade direction?',
+              criteria: {
+                true_description: 'Macro headlines align with or do not contradict the technical trade bias.',
+                false_description: 'Contrarian high-impact macro catalyst directly opposes the setup.',
+              },
+            },
+            directional_bias: {
+              type: 'choice',
+              instructions: 'Select the optimal calibrated execution stance given all technical, order-flow, and macro evidence.',
+              criteria: {
+                buy: 'Execute bullish Order Flow long setup.',
+                sell: 'Execute bearish Order Flow short setup.',
+                wait: 'Hold capital in cash due to mixed signals, weak edge, or macro conflict.',
+              },
+            },
+            setup_quality_rubric: {
+              type: 'score',
+              instructions: 'Rate institutional setup quality on the 4-tier execution rubric from rejected noise to Grade A+ institutional confluence.',
+              criteria: [
+                'Tier 0 (Rejected Noise): Conflicting timeframes, poor Order Flow location, or macro contradiction.',
+                'Tier 1 (Grade B Caution): Marginal edge; wait for tighter pullback or confirmation.',
+                'Tier 2 (Grade A Validated): Strong technical + Order Flow alignment meeting >= 1:3 R:R.',
+                'Tier 3 (Grade A+ Institutional): Unanimous technical, Order Flow absorption, and supportive macro catalyst.',
+              ],
+            },
+          },
+          api_version: 'v1beta',
+        },
+        { signal: ac.signal }
+      );
+      decisionPromise.catch(() => {});
+
+      const timeoutPromise = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          ac.abort();
+          reject(new Error('Gemini Decisions API deadline exceeded (8000ms)'));
+        }, 8000);
+      });
+
+      const decisionResp = await Promise.race([decisionPromise, timeoutPromise]);
+      const latencyMs = Math.max(1, Date.now() - t0);
+      const ans = decisionResp.answers || {};
+
+      const absAns = ans.order_flow_absorption_aligned;
+      const dispAns = ans.structure_displacement_valid;
+      const macAns = ans.macro_event_risk_clear;
+      const dirAns = ans.directional_bias;
+      const rubAns = ans.setup_quality_rubric;
+
+      const absProb = absAns?.type === 'noul' ? Number(absAns.noul.toFixed(2)) : fallbackData.criteriaScores.orderFlowAbsorptionProb;
+      const dispProb = dispAns?.type === 'noul' ? Number(dispAns.noul.toFixed(2)) : fallbackData.criteriaScores.structureDisplacementProb;
+      const macProb = macAns?.type === 'noul' ? Number(macAns.noul.toFixed(2)) : fallbackData.criteriaScores.macroRiskClearProb;
+      const rubScore = rubAns?.type === 'score' ? Number(rubAns.score.toFixed(2)) : fallbackData.criteriaScores.qualityRubricScore;
+
+      const dirProbs = dirAns?.type === 'choice' ? dirAns.probabilities : { buy: 0.34, sell: 0.33, wait: 0.33 };
+      const buyProb = Number((dirProbs.buy ?? 0).toFixed(2));
+      const sellProb = Number((dirProbs.sell ?? 0).toFixed(2));
+      const waitProb = Number((dirProbs.wait ?? 0).toFixed(2));
+
+      const normalizedRubricPct = (rubScore / 3.0) * 100;
+      const calibratedWinProbabilityPct = Number(
+        Math.min(99, Math.max(1, ((absProb * 0.4 + dispProb * 0.3 + macProb * 0.3) * 100) * 0.55 + normalizedRubricPct * 0.45)).toFixed(1)
+      );
+
+      const rawChoice = dirAns?.type === 'choice' ? dirAns.choice : 'wait';
+      const recommendedAction: 'BUY' | 'SELL' | 'WAIT' =
+        calibratedWinProbabilityPct < 60 || rawChoice === 'wait' || params.riskReward < 2.95
+          ? 'WAIT'
+          : rawChoice === 'buy'
+          ? 'BUY'
+          : 'SELL';
+
+      const setupGrade: CalibratedSetupAuditResult['setupGrade'] =
+        recommendedAction === 'WAIT'
+          ? 'REJECTED'
+          : rubScore >= 2.4 && calibratedWinProbabilityPct >= 82
+          ? 'A+'
+          : rubScore >= 1.65 && calibratedWinProbabilityPct >= 70
+          ? 'A'
+          : 'B';
+
+      const inputTokens = decisionResp.usage?.total_input_tokens ?? 0;
+      const totalTokens = decisionResp.usage?.total_tokens ?? inputTokens;
+
+      this.recordUsage({
+        interactionId: `dec-${Date.now()}`,
+        module: 'SETUP_DECISION_AUDIT',
+        symbol: params.symbol,
+        model: 'gemini-decision-1',
+        latencyMs,
+        inputTokens,
+        outputTokens: 0,
+        totalTokens,
+        status: 'SUCCESS',
+        timestamp: new Date().toISOString(),
+      });
+
+      return {
+        geminiPowered: true,
+        model: 'gemini-decision-1',
+        latencyMs,
+        usage: { inputTokens, outputTokens: 0, totalTokens },
+        data: {
+          decisionModel: 'gemini-decision-1',
+          recommendedAction,
+          setupGrade,
+          calibratedWinProbabilityPct,
+          directionalProbabilities: { buy: buyProb, sell: sellProb, wait: waitProb },
+          criteriaScores: {
+            orderFlowAbsorptionProb: absProb,
+            structureDisplacementProb: dispProb,
+            macroRiskClearProb: macProb,
+            qualityRubricScore: rubScore,
+            qualityRubricMax: 3,
+          },
+          gatingReason:
+            recommendedAction === 'WAIT'
+              ? `Suppressed by calibrated <60% gate (Score=${rubScore}/3, P(win)=${calibratedWinProbabilityPct}%, Choice=${rawChoice.toUpperCase()}).`
+              : `Validated by gemini-decision-1 (${setupGrade}, P(win)=${calibratedWinProbabilityPct}%, Choice=${recommendedAction}, 0 output tokens).`,
+        },
+      };
+    } catch (err: any) {
+      const latencyMs = Math.max(1, Date.now() - t0);
+      const errMsg = err?.message || 'Gemini Decisions API unavailable';
+      this.recordUsage({
+        interactionId: `dec-err-${Date.now()}`,
+        module: 'SETUP_DECISION_AUDIT',
+        symbol: params.symbol,
+        model: 'gemini-decision-1',
+        latencyMs,
+        inputTokens: 0,
+        outputTokens: 0,
+        totalTokens: 0,
+        status: 'FALLBACK_ERROR',
+        error: errMsg,
+        timestamp: new Date().toISOString(),
+      });
+      return {
+        geminiPowered: false,
+        model: 'gemini-decision-1',
+        latencyMs,
+        usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 },
+        data: fallbackData,
+        error: errMsg,
+      };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /**
+   * Real-time Streaming Interactions API with Thinking Summaries & Optional Google Search Grounding.
+   */
+  public async *streamResearchThoughtTrace(params: {
+    symbol: string;
+    timeframe: string;
+    livePrice: number;
+    question: string;
+    orderFlowEntry: number;
+    stopLoss: number;
+    singleTarget: number;
+    riskReward: number;
+    orderFlowBasis: string;
+    rsi14?: number;
+    ema20?: number;
+    atr14?: number;
+    useSearchGrounding?: boolean;
+  }): AsyncGenerator<GeminiStreamChunk> {
+    const t0 = Date.now();
+    const resolved = this.getClient();
+    const model = this.getModelName();
+
+    if (!resolved) {
+      yield {
+        type: 'thought',
+        delta: `Evaluating canonical Order Flow structure for ${params.symbol} @ ${params.livePrice} (server GEMINI_API_KEY not configured; emitting deterministic Order Flow summary).`,
+        model,
+        geminiPowered: false,
+      };
+      yield {
+        type: 'text',
+        delta: `${params.symbol} (${params.timeframe}) live spot: ${params.livePrice}. ${params.orderFlowBasis}. Exact Order Flow Entry: ${params.orderFlowEntry} | Structural SL: ${params.stopLoss} | Single Target: ${params.singleTarget} (R:R ${params.riskReward}:1). Set GEMINI_API_KEY in server env for live streamed LLM reasoning.`,
+        model,
+        geminiPowered: false,
+      };
+      yield {
+        type: 'complete',
+        model,
+        geminiPowered: false,
+        latencyMs: Math.max(1, Date.now() - t0),
+        usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 },
+        error: 'GEMINI_API_KEY not configured in server environment',
+      };
+      return;
+    }
+
+    try {
+      const stream = await resolved.client.interactions.create({
+        model,
+        system_instruction:
+          'You are QRI Trader Institutional AI Analyst. Cite ONLY the provided live spot, Order Flow exact single-price entry, hard Stop Loss, and single target. Never output entry ranges or TP2 targets.',
+        input: `Asset=${params.symbol} (${params.timeframe}) LiveSpot=${params.livePrice}, RSI14=${params.rsi14 ?? 50}, EMA20=${params.ema20 ?? params.livePrice}, ATR14=${params.atr14 ?? 0}. ${params.orderFlowBasis}. OrderFlowEntry=${params.orderFlowEntry}, StructuralSL=${params.stopLoss}, SingleTarget=${params.singleTarget} (${params.riskReward}:1 R:R). User Question: ${params.question}`,
+        tools: params.useSearchGrounding ? [{ type: 'google_search' }] : undefined,
+        generation_config: {
+          thinking_level: 'low',
+          max_output_tokens: 700,
+        },
+        stream: true,
+      });
+
+      let interactionId: string | undefined;
+      let inputTokens = 0;
+      let outputTokens = 0;
+      let totalTokens = 0;
+
+      for await (const event of stream) {
+        if (event.event_type === 'step.delta') {
+          if (event.delta.type === 'thought_summary') {
+            const thoughtText =
+              event.delta.content && 'text' in event.delta.content ? String(event.delta.content.text || '') : '';
+            if (thoughtText) {
+              yield { type: 'thought', delta: thoughtText, model, geminiPowered: true };
+            }
+          } else if (event.delta.type === 'text' && event.delta.text) {
+            yield { type: 'text', delta: event.delta.text, model, geminiPowered: true };
+          }
+        } else if (event.event_type === 'interaction.completed') {
+          interactionId = event.interaction?.id;
+          inputTokens = event.interaction?.usage?.total_input_tokens ?? 0;
+          outputTokens = event.interaction?.usage?.total_output_tokens ?? 0;
+          totalTokens = event.interaction?.usage?.total_tokens ?? inputTokens + outputTokens;
+        }
+      }
+
+      const latencyMs = Math.max(1, Date.now() - t0);
+      this.recordUsage({
+        interactionId: interactionId || `stream-${Date.now()}`,
+        module: 'RESEARCH_STREAM_SSE',
+        symbol: params.symbol,
+        model,
+        latencyMs,
+        inputTokens,
+        outputTokens,
+        totalTokens,
+        status: 'SUCCESS',
+        timestamp: new Date().toISOString(),
+      });
+
+      yield {
+        type: 'complete',
+        model,
+        geminiPowered: true,
+        interactionId,
+        latencyMs,
+        usage: { inputTokens, outputTokens, totalTokens },
+      };
+    } catch (err: any) {
+      const latencyMs = Math.max(1, Date.now() - t0);
+      const errMsg = err?.message || 'Gemini stream interrupted';
+      this.recordUsage({
+        interactionId: `stream-err-${Date.now()}`,
+        module: 'RESEARCH_STREAM_SSE',
+        symbol: params.symbol,
+        model,
+        latencyMs,
+        inputTokens: 0,
+        outputTokens: 0,
+        totalTokens: 0,
+        status: 'FALLBACK_ERROR',
+        error: errMsg,
+        timestamp: new Date().toISOString(),
+      });
+      yield {
+        type: 'error',
+        model,
+        geminiPowered: false,
+        latencyMs,
+        error: errMsg,
+      };
+    }
   }
 }
 

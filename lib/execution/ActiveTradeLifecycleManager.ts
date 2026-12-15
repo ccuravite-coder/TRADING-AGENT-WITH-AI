@@ -79,7 +79,7 @@ export class ActiveTradeLifecycleManager {
   }
 
   /**
-   * Register a freshly filled institutional order into the active lifecycle manager
+   * Register a freshly filled single-price order with strict single-target lifecycle tracking
    */
   public registerNewPosition(
     tradeId: string,
@@ -91,12 +91,9 @@ export class ActiveTradeLifecycleManager {
     targetPrice: number,
     structuralAnchor: number
   ): ActiveTradeLifecyclePosition {
-    const pipScale = symbol.includes('JPY') ? 0.01 : symbol.includes('XAU') ? 0.1 : 0.0001;
-    const distanceToTarget = Math.abs(targetPrice - entryPrice);
-
-    // Three liquidity pool targets
-    const tp1Price = side === 'BUY' ? entryPrice + distanceToTarget * 0.40 : entryPrice - distanceToTarget * 0.40;
-    const tp2Price = side === 'BUY' ? entryPrice + distanceToTarget * 0.75 : entryPrice - distanceToTarget * 0.75;
+    // Enforce unified single-target invariant (no multi-target TP1/TP2/TP3 runner splitting)
+    const tp1Price = targetPrice;
+    const tp2Price = targetPrice;
     const tp3RunnerPrice = targetPrice;
 
     const position: ActiveTradeLifecyclePosition = {
@@ -128,7 +125,7 @@ export class ActiveTradeLifecycleManager {
     };
 
     this.activeTrades.set(tradeId, position);
-    this.logAction(tradeId, symbol, 'HOLD_MONITORING', `Registered trade lifecycle. Entry: ${entryPrice.toFixed(4)}, TP1: ${tp1Price.toFixed(4)}, TP2: ${tp2Price.toFixed(4)}, SL: ${stopLossPrice.toFixed(4)}.`);
+    this.logAction(tradeId, symbol, 'HOLD_MONITORING', `Registered single-target lifecycle. Entry: ${entryPrice.toFixed(4)}, Target: ${targetPrice.toFixed(4)}, SL: ${stopLossPrice.toFixed(4)}.`);
     return position;
   }
 
@@ -208,8 +205,9 @@ export class ActiveTradeLifecycleManager {
         symbol: pos.symbol,
         side: pos.side === 'BUY' ? 'SELL' : 'BUY',
         orderType: 'MARKET',
+        price: currentPrice,
         quantityUnits: pos.currentUnits,
-        protocol: 'FIX_5_0_SP2',
+        protocol: 'MT5_EA_BRIDGE',
         timeInForce: 'IOC',
       });
       this.activeTrades.delete(tradeId);
@@ -217,61 +215,38 @@ export class ActiveTradeLifecycleManager {
       return { action: 'IMMEDIATE_THESIS_EXIT', position: pos, message: invReason };
     }
 
-    // 3. CHECK PARTIAL TAKE PROFIT 1 (TP1 @ 33% Pool)
+    // 3. CHECK UNIFIED SINGLE TAKE-PROFIT TARGET (100% Full Exit, No Multi-Target Splitting)
     if (!pos.takeProfitPools.tp1Executed) {
-      const tp1Hit = pos.side === 'BUY' ? currentPrice >= pos.takeProfitPools.tp1Price : currentPrice <= pos.takeProfitPools.tp1Price;
-      if (tp1Hit) {
-        const unitsToClose = Math.floor(pos.initialUnits * 0.33);
-        pos.currentUnits -= unitsToClose;
+      const targetPrice = pos.takeProfitPools.tp3RunnerPrice;
+      const targetHit = pos.side === 'BUY' ? currentPrice >= targetPrice : currentPrice <= targetPrice;
+      if (targetHit) {
+        const unitsToClose = pos.currentUnits;
+        pos.currentUnits = 0;
         pos.takeProfitPools.tp1Executed = true;
-        pos.thesisStatus = 'PARTIALLY_DERISKED';
-
-        // Move Stop Loss to Break-Even (plus 0.5 pip spread buffer)
-        pos.stopLossPrice = pos.side === 'BUY' ? pos.entryPrice + pipScale * 0.5 : pos.entryPrice - pipScale * 0.5;
-
-        await institutionalBrokerBridge.routeOrder({
-          clOrdId: `tp1_${tradeId}_${Date.now()}`,
-          symbol: pos.symbol,
-          side: pos.side === 'BUY' ? 'SELL' : 'BUY',
-          orderType: 'MARKET',
-          quantityUnits: unitsToClose,
-          protocol: 'FIX_5_0_SP2',
-          timeInForce: 'IOC',
-        });
-
-        this.logAction(tradeId, pos.symbol, 'PARTIAL_TAKE_PROFIT', `TP1 executed (33% closed at ${currentPrice.toFixed(4)}). Stop-Loss shifted to Break-Even at ${pos.stopLossPrice.toFixed(4)}.`);
-        return { action: 'PARTIAL_TAKE_PROFIT', position: pos, message: 'TP1 Hit: 33% scaled out, SL moved to Break-Even' };
-      }
-    }
-
-    // 4. CHECK PARTIAL TAKE PROFIT 2 (TP2 @ 33% Pool)
-    if (pos.takeProfitPools.tp1Executed && !pos.takeProfitPools.tp2Executed) {
-      const tp2Hit = pos.side === 'BUY' ? currentPrice >= pos.takeProfitPools.tp2Price : currentPrice <= pos.takeProfitPools.tp2Price;
-      if (tp2Hit) {
-        const unitsToClose = Math.floor(pos.initialUnits * 0.33);
-        pos.currentUnits -= unitsToClose;
         pos.takeProfitPools.tp2Executed = true;
-
-        // Trail Stop Loss to TP1 price
-        pos.stopLossPrice = pos.takeProfitPools.tp1Price;
+        pos.thesisStatus = 'TARGET_REACHED';
 
         await institutionalBrokerBridge.routeOrder({
-          clOrdId: `tp2_${tradeId}_${Date.now()}`,
+          clOrdId: `tp_single_${tradeId}_${Date.now()}`,
           symbol: pos.symbol,
           side: pos.side === 'BUY' ? 'SELL' : 'BUY',
           orderType: 'MARKET',
+          price: targetPrice,
           quantityUnits: unitsToClose,
-          protocol: 'FIX_5_0_SP2',
+          protocol: 'MT5_EA_BRIDGE',
           timeInForce: 'IOC',
         });
 
-        this.logAction(tradeId, pos.symbol, 'PARTIAL_TAKE_PROFIT', `TP2 executed (33% closed at ${currentPrice.toFixed(4)}). Stop-Loss locked to TP1 at ${pos.stopLossPrice.toFixed(4)}.`);
-        return { action: 'PARTIAL_TAKE_PROFIT', position: pos, message: 'TP2 Hit: 33% scaled out, SL locked at TP1 level' };
+        this.activeTrades.delete(tradeId);
+        this.logAction(tradeId, pos.symbol, 'PARTIAL_TAKE_PROFIT', `Single target reached (${targetPrice.toFixed(4)}): 100% closed atomically.`);
+        return { action: 'PARTIAL_TAKE_PROFIT', position: pos, message: 'Single Target Hit: 100% position closed atomically' };
       }
     }
 
-    // 5. DYNAMIC TRAILING STOP (Chandelier ATR Trail for Runner)
-    if (pos.takeProfitPools.tp1Executed) {
+    // 4. DYNAMIC TRAILING STOP (Chandelier ATR Trail after +1.5R favorable excursion)
+    const riskDist = Math.max(pipScale, Math.abs(pos.entryPrice - pos.stopLossPrice));
+    const favorableDist = pos.side === 'BUY' ? currentPrice - pos.entryPrice : pos.entryPrice - currentPrice;
+    if (favorableDist >= riskDist * 1.5) {
       const chandelierDist = atr14 * 1.8;
       if (pos.side === 'BUY') {
         const newTrailStop = pos.highestPriceReached - chandelierDist;

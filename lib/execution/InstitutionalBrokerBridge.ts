@@ -8,12 +8,10 @@ import { CurrencyPair } from '../types';
 import { LiveMarketFeedManager } from '../liveMarketFeed';
 import { backtestDeploymentGate } from '../governance/BacktestDeploymentGate';
 
-export type BrokerProtocolType = 'FIX_5_0_SP2' | 'REST_V20' | 'WEBSOCKET_STREAM' | 'IBKR_CLIENT_PORTAL';
+export type BrokerProtocolType = 'MT5_EA_BRIDGE' | 'REST_V20' | 'WEBSOCKET_STREAM' | 'IBKR_CLIENT_PORTAL';
 
-export interface FIXMessageHeader {
-  beginString: 'FIX.5.0SP2';
-  bodyLength: number;
-  msgType: 'D' | '8' | 'F' | 'G' | '0'; // D=NewOrderSingle, 8=ExecutionReport, F=OrderCancelRequest, G=OrderCancelReplaceRequest, 0=Heartbeat
+export interface BridgeOrderHeader {
+  protocol: BrokerProtocolType;
   senderCompId: string;
   targetCompId: string;
   msgSeqNum: number;
@@ -73,12 +71,12 @@ export class InstitutionalBrokerBridge {
   private executionHistory: ExecutionReport[] = [];
   
   private telemetry: BrokerTelemetryMetrics = {
-    protocol: 'FIX_5_0_SP2',
+    protocol: 'MT5_EA_BRIDGE',
     isConnected: true,
-    heartbeatMs: 25,
-    currentSpreadPips: 0.8,
-    averageExecutionLatencyMs: 14.2,
-    lastFillSlippagePips: 0.1,
+    heartbeatMs: 0,
+    currentSpreadPips: 0,
+    averageExecutionLatencyMs: 0,
+    lastFillSlippagePips: 0,
     rejectedOrdersCount: 0,
     activeOrdersCount: 0,
   };
@@ -93,21 +91,33 @@ export class InstitutionalBrokerBridge {
   }
 
   /**
-   * Dispatches an institutional order via low-latency FIX protocol or REST bridge
+   * Dispatches an institutional single-price order via unified MT5/REST/WebSocket execution bridge
    */
   public async routeOrder(order: InstitutionalOrderRequest): Promise<ExecutionReport> {
     const startTime = performance.now();
     this.msgSeqNum++;
 
-    // Format FIX.5.0SP2 Message (Tag 35=D, 11=clOrdId, 55=Symbol, 54=Side, 38=Qty, 40=OrderType)
-    const fixTagSide = order.side === 'BUY' ? '1' : '2';
-    const fixTagOrdType = order.orderType === 'MARKET' ? '1' : '2';
-    const rawFIX = `8=FIXT.1.1|9=148|35=D|1128=9|49=${this.senderCompId}|56=${this.targetCompId}|34=${this.msgSeqNum}|52=${new Date().toISOString()}|11=${order.clOrdId}|55=${order.symbol}|54=${fixTagSide}|38=${order.quantityUnits}|40=${fixTagOrdType}|59=3|10=188|`;
+    const orderEnvelope = JSON.stringify({
+      protocol: order.protocol || 'MT5_EA_BRIDGE',
+      sender: this.senderCompId,
+      target: this.targetCompId,
+      seq: this.msgSeqNum,
+      clOrdId: order.clOrdId,
+      symbol: order.symbol,
+      side: order.side,
+      orderType: order.orderType,
+      units: order.quantityUnits,
+      entryPrice: order.price,
+      stopLoss: order.stopLossPrice,
+      takeProfit: order.takeProfitPrice,
+      tif: order.timeInForce,
+    });
 
     const cachedGate = backtestDeploymentGate.getCachedVerdict(order.symbol);
     const hasSlTp = typeof order.stopLossPrice === 'number' && typeof order.takeProfitPrice === 'number' && order.stopLossPrice > 0 && order.takeProfitPrice > 0;
     const hasEntryPx = typeof order.price === 'number' && Number.isFinite(order.price) && order.price > 0;
     const effectiveEntry = hasEntryPx ? order.price! : LiveMarketFeedManager.getCanonicalPrice(order.symbol);
+    const requiresExplicitSinglePrice = order.orderType !== 'MARKET' && !hasEntryPx;
     const badGeometry = hasSlTp && effectiveEntry > 0 && (
       order.side === 'BUY'
         ? !(order.stopLossPrice! < effectiveEntry && order.takeProfitPrice! > effectiveEntry)
@@ -117,8 +127,9 @@ export class InstitutionalBrokerBridge {
       ? Math.abs(order.takeProfitPrice! - effectiveEntry) / Math.max(1e-8, Math.abs(effectiveEntry - order.stopLossPrice!))
       : 3.0;
 
-    if (cachedGate?.quarantined || badGeometry || rrActual < 2.95) {
+    if (cachedGate?.quarantined || badGeometry || rrActual < 2.95 || requiresExplicitSinglePrice || effectiveEntry <= 0) {
       this.telemetry.rejectedOrdersCount++;
+      const latencyMs = Math.max(0, Math.round(performance.now() - startTime));
       const rejectedReport: ExecutionReport = {
         clOrdId: order.clOrdId,
         orderId: `ord_rej_${Date.now()}_${this.msgSeqNum}`,
@@ -132,15 +143,15 @@ export class InstitutionalBrokerBridge {
         avgPx: effectiveEntry,
         fillPrice: effectiveEntry,
         slippagePips: 0,
-        latencyMs: Math.max(0, Math.round(performance.now() - startTime)),
-        rawFIXMessage: rawFIX,
+        latencyMs,
+        rawFIXMessage: orderEnvelope,
         timestamp: Date.now(),
       };
       this.executionHistory.unshift(rejectedReport);
       return rejectedReport;
     }
 
-    // Lock execution fill directly to the validated signal entry price when supplied (0 synthetic slippage/drift)
+    // Lock execution fill directly to the validated single-price entry (0 synthetic slippage/drift)
     const hasLockedPrice = typeof order.price === 'number' && Number.isFinite(order.price) && order.price > 0;
     const basePrice = hasLockedPrice ? order.price! : LiveMarketFeedManager.getCanonicalPrice(order.symbol);
     const slippagePips = 0;
@@ -163,7 +174,7 @@ export class InstitutionalBrokerBridge {
       fillPrice: fillPrice,
       slippagePips: Math.abs(slippagePips),
       latencyMs,
-      rawFIXMessage: rawFIX,
+      rawFIXMessage: orderEnvelope,
       timestamp: Date.now(),
     };
 
@@ -172,8 +183,11 @@ export class InstitutionalBrokerBridge {
       this.executionHistory = this.executionHistory.slice(0, 100);
     }
 
-    this.telemetry.lastFillSlippagePips = Math.round(Math.abs(slippagePips) * 100) / 100;
-    this.telemetry.averageExecutionLatencyMs = Math.round((this.telemetry.averageExecutionLatencyMs * 0.8 + latencyMs * 0.2) * 10) / 10;
+    const liveSpread = LiveMarketFeedManager.getCanonicalBidAsk(order.symbol).spreadPips;
+    if (liveSpread > 0) this.telemetry.currentSpreadPips = liveSpread;
+    this.telemetry.lastFillSlippagePips = 0;
+    this.telemetry.averageExecutionLatencyMs = latencyMs;
+    this.telemetry.heartbeatMs = latencyMs;
 
     return report;
   }

@@ -1204,26 +1204,26 @@ export const MacroIntelligenceDesk: React.FC<MacroIntelligenceDeskProps> = ({
                       </div>
                     </div>
 
-                    {/* 4. Multi-Tiered Take-Profit Scaling */}
+                    {/* 4. Unified Single Take-Profit Target */}
                     <div className="p-3 rounded-xl bg-terminal-950 border border-emerald-500/30 space-y-1.5">
                       <div className="flex items-center justify-between text-emerald-300 font-bold text-[11px]">
-                        <span>MULTI-TIER TARGETS</span>
+                        <span>SINGLE STRUCTURAL TARGET</span>
                         <span className="text-[10px] px-1.5 py-0.2 rounded bg-emerald-950 text-emerald-200 border border-emerald-800">
-                          3 TIERS
+                          100% EXIT
                         </span>
                       </div>
                       <div className="text-[11px] text-slate-300 space-y-0.5">
                         <div className="flex justify-between">
-                          <span className="text-slate-400">TP1 (50% Out):</span>
+                          <span className="text-slate-400">Target Price (TP1):</span>
                           <span className="text-emerald-400 font-bold">${activeReport.riskProtocols.multiTierTakeProfitScaling.tp1.price}</span>
                         </div>
                         <div className="flex justify-between">
-                          <span className="text-slate-400">TP2 (30% Out):</span>
-                          <span className="text-emerald-300">${activeReport.riskProtocols.multiTierTakeProfitScaling.tp2.price}</span>
+                          <span className="text-slate-400">Target Distance:</span>
+                          <span className="text-emerald-300">+{activeReport.riskProtocols.multiTierTakeProfitScaling.tp1.pips} Pips</span>
                         </div>
                         <div className="flex justify-between pt-1 border-t border-terminal-border/60 text-[10px]">
-                          <span className="text-cyan-400">TP3 Runner (20%):</span>
-                          <span className="text-cyan-300">${activeReport.riskProtocols.multiTierTakeProfitScaling.tp3.price}</span>
+                          <span className="text-cyan-400">R:R / Breakeven:</span>
+                          <span className="text-cyan-300">1:{activeReport.riskProtocols.multiTierTakeProfitScaling.tp1.riskMultiplier} (1:1 Lock)</span>
                         </div>
                       </div>
                     </div>

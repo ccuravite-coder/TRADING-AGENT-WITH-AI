@@ -126,10 +126,13 @@ export const TradingResearchEngineDashboard: React.FC<TradingResearchEngineDashb
     error?: string;
   } | null>(null);
   const [promptInput, setPromptInput] = useState<string>('');
+  const [useSearchGrounding, setUseSearchGrounding] = useState<boolean>(false);
   const [isAskingGemini, setIsAskingGemini] = useState<boolean>(false);
+  const [isRunningDecisionAudit, setIsRunningDecisionAudit] = useState<boolean>(false);
   const [geminiPromptResult, setGeminiPromptResult] = useState<{
     symbol: string;
     livePrice: number;
+    thoughtSummary?: string;
     data: {
       answer: string;
       directionalBias: string;
@@ -148,6 +151,40 @@ export const TradingResearchEngineDashboard: React.FC<TradingResearchEngineDashb
       model: string;
       latencyMs: number;
       usage?: { totalTokens?: number };
+      error?: string;
+    };
+  } | null>(null);
+  const [geminiDecisionResult, setGeminiDecisionResult] = useState<{
+    symbol: string;
+    timeframe: string;
+    livePrice: number;
+    data: {
+      decisionModel: string;
+      recommendedAction: 'BUY' | 'SELL' | 'WAIT';
+      setupGrade: 'A+' | 'A' | 'B' | 'REJECTED';
+      calibratedWinProbabilityPct: number;
+      directionalProbabilities: { buy: number; sell: number; wait: number };
+      criteriaScores: {
+        orderFlowAbsorptionProb: number;
+        structureDisplacementProb: number;
+        macroRiskClearProb: number;
+        qualityRubricScore: number;
+        qualityRubricMax: number;
+      };
+      gatingReason: string;
+    };
+    orderFlowCredentials: {
+      entryPrice: number;
+      stopLoss: number;
+      takeProfit: number;
+      riskRewardRatio: number;
+      orderFlowBasis: string;
+    };
+    geminiTelemetry: {
+      geminiPowered: boolean;
+      model: string;
+      latencyMs: number;
+      usage?: { inputTokens?: number; outputTokens?: number; totalTokens?: number };
       error?: string;
     };
   } | null>(null);
@@ -368,58 +405,120 @@ export const TradingResearchEngineDashboard: React.FC<TradingResearchEngineDashb
           activeSymbolRef.current
           ? activeChartTelemetryRef.current
           : undefined;
-      const res = await fetch('/api/gemini', {
+
+      const streamRes = await fetch('/api/gemini/stream', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          action: 'RESEARCH_PROMPT',
           prompt: q,
           symbol: activeSymbolRef.current,
           timeframe: activeTimeframeRef.current,
+          useSearchGrounding,
           chartContext: currentTel,
         }),
       });
-      const json = await res.json();
-      if (json?.success) {
+
+      if (!streamRes.ok || !streamRes.body) {
+        throw new Error(`HTTP ${streamRes.status}`);
+      }
+
+      const reader = streamRes.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      let currentSymbol = activeSymbolRef.current;
+      let currentLive = currentTel?.livePrice || 0;
+      let currentOrderFlow = {
+        entryPrice: currentLive,
+        stopLoss: currentLive,
+        takeProfit: currentLive,
+        riskRewardRatio: 3.0,
+        orderFlowBasis: 'Order Flow POC/Value Area',
+      };
+      let accumulatedThought = '';
+      let accumulatedText = '';
+
+      const pushState = (telemetryPatch?: Partial<{
+        geminiPowered: boolean;
+        model: string;
+        latencyMs: number;
+        usage?: { totalTokens?: number };
+        error?: string;
+      }>) => {
+        const bias = currentOrderFlow.takeProfit >= currentOrderFlow.entryPrice ? 'BUY' : 'SELL';
         setGeminiPromptResult({
-          symbol: json.symbol,
-          livePrice: json.livePrice,
-          data: json.data,
-          orderFlowCredentials: json.orderFlowCredentials,
-          geminiTelemetry: json.geminiTelemetry,
-        });
-        if (json.geminiTelemetry) setReportGeminiTelemetry(json.geminiTelemetry);
-      } else {
-        setGeminiPromptResult({
-          symbol: activeSymbolRef.current,
-          livePrice: currentTel?.livePrice || 0,
+          symbol: currentSymbol,
+          livePrice: currentLive,
+          thoughtSummary: accumulatedThought || undefined,
           data: {
-            answer: json?.error || 'Gemini prompt request failed.',
-            directionalBias: 'HOLD',
-            keyLiquidityNote: 'Server error',
-            invalidationRule: 'Retry request',
+            answer: accumulatedText || 'Streaming Gemini reasoning...',
+            directionalBias: bias,
+            keyLiquidityNote: currentOrderFlow.orderFlowBasis,
+            invalidationRule: `Hard structural invalidation beyond ${currentOrderFlow.stopLoss}.`,
           },
-          orderFlowCredentials: {
-            entryPrice: currentTel?.livePrice || 0,
-            stopLoss: currentTel?.livePrice || 0,
-            takeProfit: currentTel?.livePrice || 0,
-            riskRewardRatio: 3.0,
-            orderFlowBasis: 'Fallback',
-          },
+          orderFlowCredentials: currentOrderFlow,
           geminiTelemetry: {
-            geminiPowered: false,
-            model: 'gemini-3.5-flash-lite',
-            latencyMs: 0,
-            error: json?.error || 'Request failed',
+            geminiPowered: telemetryPatch?.geminiPowered ?? true,
+            model: telemetryPatch?.model || 'gemini-3.5-flash-lite',
+            latencyMs: telemetryPatch?.latencyMs ?? 0,
+            usage: telemetryPatch?.usage,
+            error: telemetryPatch?.error,
           },
         });
+        if (telemetryPatch?.latencyMs !== undefined) {
+          setReportGeminiTelemetry({
+            geminiPowered: telemetryPatch.geminiPowered ?? true,
+            model: telemetryPatch.model || 'gemini-3.5-flash-lite',
+            latencyMs: telemetryPatch.latencyMs,
+            usage: telemetryPatch.usage,
+            error: telemetryPatch.error,
+          });
+        }
+      };
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const events = buffer.split('\n\n');
+        buffer = events.pop() || '';
+        for (const evt of events) {
+          const lines = evt.split('\n');
+          const eventLine = lines.find((l) => l.startsWith('event:'))?.slice(6).trim();
+          const dataLine = lines.find((l) => l.startsWith('data:'))?.slice(5).trim();
+          if (!dataLine) continue;
+          try {
+            const payload = JSON.parse(dataLine);
+            if (eventLine === 'init') {
+              currentSymbol = payload.symbol || currentSymbol;
+              currentLive = Number(payload.livePrice || currentLive);
+              if (payload.orderFlowCredentials) currentOrderFlow = payload.orderFlowCredentials;
+              pushState({ geminiPowered: true, latencyMs: 0 });
+            } else if (eventLine === 'thought' && payload.delta) {
+              accumulatedThought += payload.delta;
+              pushState({ geminiPowered: payload.geminiPowered, model: payload.model });
+            } else if (eventLine === 'text' && payload.delta) {
+              accumulatedText += payload.delta;
+              pushState({ geminiPowered: payload.geminiPowered, model: payload.model });
+            } else if (eventLine === 'complete' || eventLine === 'error') {
+              pushState({
+                geminiPowered: Boolean(payload.geminiPowered),
+                model: payload.model,
+                latencyMs: Number(payload.latencyMs || 0),
+                usage: payload.usage,
+                error: payload.error,
+              });
+            }
+          } catch {
+            // Skip partial chunk
+          }
+        }
       }
     } catch (err: any) {
       setGeminiPromptResult({
         symbol: activeSymbolRef.current,
         livePrice: 0,
         data: {
-          answer: `Gemini API network error: ${err?.message || 'Unavailable'}`,
+          answer: `Gemini API stream error: ${err?.message || 'Unavailable'}`,
           directionalBias: 'HOLD',
           keyLiquidityNote: 'Error',
           invalidationRule: 'Check server connectivity',
@@ -440,6 +539,42 @@ export const TradingResearchEngineDashboard: React.FC<TradingResearchEngineDashb
       });
     } finally {
       setIsAskingGemini(false);
+    }
+  };
+
+  const handleRunGeminiDecisionAudit = async () => {
+    if (isRunningDecisionAudit) return;
+    setIsRunningDecisionAudit(true);
+    try {
+      const currentTel =
+        activeChartTelemetryRef.current &&
+        liveChartTelemetryService.resolveSymbol(activeChartTelemetryRef.current.symbol).symbol ===
+          activeSymbolRef.current
+          ? activeChartTelemetryRef.current
+          : undefined;
+      const res = await fetch('/api/gemini', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'SETUP_DECISION_AUDIT',
+          symbol: activeSymbolRef.current,
+          timeframe: activeTimeframeRef.current,
+          chartContext: currentTel,
+        }),
+      });
+      const json = await res.json();
+      if (json?.success) {
+        setGeminiDecisionResult({
+          symbol: json.symbol,
+          timeframe: json.timeframe,
+          livePrice: json.livePrice,
+          data: json.data,
+          orderFlowCredentials: json.orderFlowCredentials,
+          geminiTelemetry: json.geminiTelemetry,
+        });
+      }
+    } finally {
+      setIsRunningDecisionAudit(false);
     }
   };
 
@@ -928,9 +1063,9 @@ export const TradingResearchEngineDashboard: React.FC<TradingResearchEngineDashb
             </button>
           </div>
 
-          {/* Dedicated Natural-Language Gemini AI Research Prompt Box */}
-          <div className="lg:col-span-7 flex items-stretch gap-2">
-            <div className="relative flex-1">
+          {/* Dedicated Natural-Language Gemini AI Research Stream & Decisions API Audit Bar */}
+          <div className="lg:col-span-7 flex flex-wrap sm:flex-nowrap items-stretch gap-2">
+            <div className="relative flex-1 min-w-[180px]">
               <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400">
                 <Bot className="w-4 h-4 text-indigo-400" />
               </div>
@@ -942,28 +1077,52 @@ export const TradingResearchEngineDashboard: React.FC<TradingResearchEngineDashb
                   if (e.key === 'Enter') void handleGeminiPromptSubmit(promptInput);
                 }}
                 aria-label="Natural language Gemini research prompt"
-                placeholder={`Ask Gemini AI a research question on ${activeSymbol} (e.g. What is the exact liquidity sweep setup today?)...`}
+                placeholder={`Stream Gemini AI thoughts on ${activeSymbol} (Order Flow & catalyst)...`}
                 className="w-full pl-9 pr-3 py-2 bg-terminal-950 border border-indigo-500/40 rounded-lg text-xs font-sans text-white focus:outline-none focus:border-indigo-400"
               />
             </div>
             <button
+              type="button"
+              onClick={() => setUseSearchGrounding((v) => !v)}
+              className={`px-2.5 py-2 rounded-lg border font-mono text-[10px] font-bold flex items-center gap-1 transition-all shrink-0 ${
+                useSearchGrounding
+                  ? 'bg-emerald-500/20 border-emerald-500/50 text-emerald-300'
+                  : 'bg-terminal-950 border-terminal-border text-slate-400 hover:text-white'
+              }`}
+              title="Toggle Gemini Google Search grounding for live macro verification"
+            >
+              <Globe className="w-3 h-3" />
+              <span>WEB</span>
+            </button>
+            <button
+              type="button"
               onClick={() => void handleGeminiPromptSubmit(promptInput)}
               disabled={isAskingGemini || !promptInput.trim()}
-              className="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-mono text-xs font-bold flex items-center justify-center gap-1.5 transition-all shadow-md disabled:opacity-50 shrink-0"
+              className="px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-mono text-xs font-bold flex items-center justify-center gap-1.5 transition-all shadow-md disabled:opacity-50 shrink-0"
             >
               <Sparkles className={`w-3.5 h-3.5 ${isAskingGemini ? 'animate-spin' : ''}`} />
-              <span>{isAskingGemini ? 'QUERYING GEMINI...' : 'ASK GEMINI'}</span>
+              <span>{isAskingGemini ? 'STREAMING...' : 'ASK GEMINI'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleRunGeminiDecisionAudit()}
+              disabled={isRunningDecisionAudit}
+              className="px-3.5 py-2 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white font-mono text-xs font-bold flex items-center justify-center gap-1.5 transition-all shadow-md disabled:opacity-50 shrink-0"
+              title="Run calibrated 0-output-token Gemini Decisions API (gemini-decision-1) setup audit"
+            >
+              <Scale className={`w-3.5 h-3.5 ${isRunningDecisionAudit ? 'animate-spin' : ''}`} />
+              <span>{isRunningDecisionAudit ? 'AUDITING...' : 'DECISION AUDIT'}</span>
             </button>
           </div>
         </div>
 
-        {/* Dedicated Gemini Natural-Language Response Card */}
+        {/* Dedicated Gemini Natural-Language Streaming Response Card */}
         {geminiPromptResult && (
           <div className="p-3.5 rounded-xl bg-indigo-950/35 border border-indigo-500/40 space-y-2 text-xs font-mono">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <span className="px-2 py-0.5 rounded bg-indigo-600 text-white font-bold text-[10px]">
-                  GEMINI RESEARCH RESPONSE • {geminiPromptResult.symbol} @ {geminiPromptResult.livePrice}
+                  GEMINI STREAM • {geminiPromptResult.symbol} @ {geminiPromptResult.livePrice}
                 </span>
                 <span className={`px-2 py-0.5 rounded text-[10px] font-bold border ${
                   geminiPromptResult.data.directionalBias === 'BUY'
@@ -980,7 +1139,7 @@ export const TradingResearchEngineDashboard: React.FC<TradingResearchEngineDashb
                 <span>•</span>
                 <span>Latency: <strong className="text-emerald-300">{geminiPromptResult.geminiTelemetry.latencyMs}ms</strong></span>
                 {geminiPromptResult.geminiTelemetry.error && (
-                  <span className="text-rose-400 font-bold">• Err: {geminiPromptResult.geminiTelemetry.error}</span>
+                  <span className="text-rose-400 font-bold">• {geminiPromptResult.geminiTelemetry.error}</span>
                 )}
                 <button
                   onClick={() => setGeminiPromptResult(null)}
@@ -991,13 +1150,19 @@ export const TradingResearchEngineDashboard: React.FC<TradingResearchEngineDashb
                 </button>
               </div>
             </div>
+            {geminiPromptResult.thoughtSummary && (
+              <div className="p-2 rounded bg-black/35 border border-indigo-500/25 text-[11px] text-indigo-200/85 font-sans italic">
+                <span className="font-mono text-[10px] text-indigo-400 not-italic font-bold mr-1.5">THINKING TRACE:</span>
+                {geminiPromptResult.thoughtSummary}
+              </div>
+            )}
             <p className="text-slate-100 font-sans text-xs leading-relaxed">{geminiPromptResult.data.answer}</p>
             <InteractiveEntryCard
               symbol={activeSymbol}
               timeframe={activeTimeframe}
               direction={geminiPromptResult.data.directionalBias === 'SELL' ? 'SELL' : 'BUY'}
               grade="A+"
-              strategyLabel="Gemini Server Order Flow Synthesis"
+              strategyLabel="Gemini Streaming Order Flow Synthesis"
               modeBadge={selectedStrategyMode === 'fusion' ? 'UNIFIED_COMBINATION' : 'SINGLE_STRATEGY'}
               entryPrice={geminiPromptResult.orderFlowCredentials.entryPrice}
               stopLoss={geminiPromptResult.orderFlowCredentials.stopLoss}
@@ -1010,6 +1175,88 @@ export const TradingResearchEngineDashboard: React.FC<TradingResearchEngineDashb
                 geminiPromptResult.data.invalidationRule,
               ]}
               rationale={geminiPromptResult.data.answer}
+              theme="dark"
+              compact={true}
+            />
+          </div>
+        )}
+
+        {/* Calibrated Zero-Output-Token Gemini Decisions API (`gemini-decision-1`) Setup Audit Card */}
+        {geminiDecisionResult && (
+          <div className="p-3.5 rounded-xl bg-cyan-950/30 border border-cyan-500/40 space-y-2.5 text-xs font-mono">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="px-2 py-0.5 rounded bg-cyan-600 text-white font-bold text-[10px] flex items-center gap-1">
+                  <Scale className="w-3 h-3" />
+                  GEMINI DECISIONS AUDIT ({geminiDecisionResult.data.decisionModel})
+                </span>
+                <span className={`px-2 py-0.5 rounded text-[10px] font-bold border ${
+                  geminiDecisionResult.data.recommendedAction === 'BUY'
+                    ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                    : geminiDecisionResult.data.recommendedAction === 'SELL'
+                    ? 'bg-rose-500/20 text-rose-300 border-rose-500/40'
+                    : 'bg-amber-500/20 text-amber-300 border-amber-500/40'
+                }`}>
+                  {geminiDecisionResult.data.recommendedAction} • GRADE {geminiDecisionResult.data.setupGrade} ({geminiDecisionResult.data.calibratedWinProbabilityPct}%)
+                </span>
+              </div>
+              <div className="flex items-center gap-2 text-[10px] text-slate-300">
+                <span>Output Tokens: <strong className="text-emerald-300">{geminiDecisionResult.geminiTelemetry.usage?.outputTokens ?? 0}</strong></span>
+                <span>•</span>
+                <span>{geminiDecisionResult.geminiTelemetry.latencyMs}ms</span>
+                {geminiDecisionResult.geminiTelemetry.error && (
+                  <span className="text-amber-300 font-bold">• {geminiDecisionResult.geminiTelemetry.error}</span>
+                )}
+                <button
+                  onClick={() => setGeminiDecisionResult(null)}
+                  className="text-slate-400 hover:text-white ml-1"
+                  aria-label="Dismiss Gemini Decision Audit"
+                >
+                  ✕
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <div className="p-2 rounded bg-terminal-950 border border-terminal-border/80">
+                <div className="text-[10px] text-slate-400">ORDER FLOW ABSORPTION P(yes)</div>
+                <div className="text-sm font-bold text-cyan-300">
+                  {Math.round(geminiDecisionResult.data.criteriaScores.orderFlowAbsorptionProb * 100)}%
+                </div>
+              </div>
+              <div className="p-2 rounded bg-terminal-950 border border-terminal-border/80">
+                <div className="text-[10px] text-slate-400">STRUCTURE DISPLACEMENT P(yes)</div>
+                <div className="text-sm font-bold text-indigo-300">
+                  {Math.round(geminiDecisionResult.data.criteriaScores.structureDisplacementProb * 100)}%
+                </div>
+              </div>
+              <div className="p-2 rounded bg-terminal-950 border border-terminal-border/80">
+                <div className="text-[10px] text-slate-400">RUBRIC GRADE ({geminiDecisionResult.data.criteriaScores.qualityRubricScore}/{geminiDecisionResult.data.criteriaScores.qualityRubricMax})</div>
+                <div className="text-sm font-bold text-emerald-300">
+                  BUY {Math.round(geminiDecisionResult.data.directionalProbabilities.buy * 100)}% / SELL {Math.round(geminiDecisionResult.data.directionalProbabilities.sell * 100)}% / WAIT {Math.round(geminiDecisionResult.data.directionalProbabilities.wait * 100)}%
+                </div>
+              </div>
+            </div>
+
+            <p className="text-[11px] font-sans text-slate-300">{geminiDecisionResult.data.gatingReason}</p>
+            <InteractiveEntryCard
+              symbol={activeSymbol}
+              timeframe={activeTimeframe}
+              direction={geminiDecisionResult.data.recommendedAction === 'SELL' ? 'SELL' : 'BUY'}
+              grade={geminiDecisionResult.data.setupGrade === 'A+' ? 'A+' : 'A'}
+              strategyLabel="Gemini Decision-1 Calibrated Setup"
+              modeBadge={selectedStrategyMode === 'fusion' ? 'UNIFIED_COMBINATION' : 'SINGLE_STRATEGY'}
+              entryPrice={geminiDecisionResult.orderFlowCredentials.entryPrice}
+              stopLoss={geminiDecisionResult.orderFlowCredentials.stopLoss}
+              takeProfit={geminiDecisionResult.orderFlowCredentials.takeProfit}
+              riskReward={geminiDecisionResult.orderFlowCredentials.riskRewardRatio}
+              priceDecimals={activeSymbol.includes('JPY') ? 3 : activeSymbol.includes('XAU') ? 2 : 5}
+              candles={(activeChartTelemetry?.recentCandles || []) as any}
+              factors={[
+                geminiDecisionResult.orderFlowCredentials.orderFlowBasis,
+                `Macro Risk Clear: ${Math.round(geminiDecisionResult.data.criteriaScores.macroRiskClearProb * 100)}%`,
+              ]}
+              rationale={geminiDecisionResult.data.gatingReason}
               theme="dark"
               compact={true}
             />

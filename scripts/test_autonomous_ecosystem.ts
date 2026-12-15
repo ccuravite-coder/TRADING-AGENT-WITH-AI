@@ -88,10 +88,10 @@ async function runAutonomousEcosystemVerification() {
     orderType: 'MARKET',
     quantityUnits: sizing.recommendedUnits,
     price: currentPrice,
-    protocol: 'FIX_5_0_SP2',
+    protocol: 'MT5_EA_BRIDGE',
     timeInForce: 'IOC',
   });
-  console.log(`✓ Institutional Order Routed via FIX.5.0SP2:`);
+  console.log(`✓ Institutional Order Routed via MT5 EA Bridge:`);
   console.log(`  - Status: ${execReport.ordStatus} | FillPrice: ${execReport.fillPrice.toFixed(4)} | Slippage: ${execReport.slippagePips.toFixed(2)}p | Latency: ${execReport.latencyMs}ms`);
 
   const pos = activeTradeLifecycleManager.registerNewPosition(
@@ -161,7 +161,8 @@ async function runAutonomousEcosystemVerification() {
       side: 'BUY',
       orderType: 'MARKET',
       quantityUnits: 50000,
-      protocol: 'FIX_5_0_SP2',
+      price: currentPrice,
+      protocol: 'MT5_EA_BRIDGE',
       timeInForce: 'IOC',
     },
     100000,
@@ -180,7 +181,8 @@ async function runAutonomousEcosystemVerification() {
       side: 'BUY',
       orderType: 'MARKET',
       quantityUnits: 500000,
-      protocol: 'FIX_5_0_SP2',
+      price: currentPrice,
+      protocol: 'MT5_EA_BRIDGE',
       timeInForce: 'IOC',
     },
     100000,

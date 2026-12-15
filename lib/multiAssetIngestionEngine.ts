@@ -197,7 +197,7 @@ export class MultiAssetIngestionEngine {
   public ingestTick(
     sym: CurrencyPair,
     liveMid: number,
-    protocol: 'FIX_5_0_SP2' | 'WSS_DIRECT' = 'WSS_DIRECT',
+    protocol: 'MT5_EA_BRIDGE' | 'WSS_DIRECT' = 'WSS_DIRECT',
     measuredNetworkLatencyMs?: number
   ): MultiAssetNormalizedTick {
     const pipMultiplier = this.resolvePipMultiplier(sym);
@@ -355,7 +355,7 @@ export class MultiAssetIngestionEngine {
     return {
       status: this.isIngesting ? 'ACTIVE_INGESTING' : 'STANDBY',
       totalInstrumentsMonitored: this.latestNormalizedTicks.size,
-      activeProtocols: ['WSS_SECURE', 'FIX_5_0_SP2'],
+      activeProtocols: ['WSS_SECURE', 'MT5_EA_BRIDGE'],
       ticksPerSecond: ticksPerSecond > 0 ? ticksPerSecond : this.latestNormalizedTicks.size,
       averageIngestionLatencyMs: avgLatencyMs,
       inMemoryTimeSeriesRecords: totalRecords,

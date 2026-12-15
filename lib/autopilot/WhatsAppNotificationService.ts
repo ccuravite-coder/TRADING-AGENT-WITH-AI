@@ -15,19 +15,18 @@ export function normalizeWhatsAppNumber(raw: string): {
   e164: string;
   display: string;
 } {
-  const cleaned = String(raw || '8940712139').replace(/[^\d+]/g, '');
+  const cleaned = String(raw || '').trim().replace(/[^\d+]/g, '');
+  if (!cleaned) {
+    return { digitsWaMe: '', e164: '', display: '' };
+  }
   if (cleaned.startsWith('+')) {
-    const digits = cleaned.slice(1);
+    const digits = cleaned.slice(1).replace(/\D/g, '');
+    if (!digits) return { digitsWaMe: '', e164: '', display: '' };
     return { digitsWaMe: digits, e164: `+${digits}`, display: `+${digits}` };
   }
-  const digitsOnly = cleaned.replace(/\D/g, '') || '8940712139';
-  // Default country prefix +91 for 10-digit Indian mobile numbers such as 8940712139
-  if (digitsOnly.length === 10) {
-    return {
-      digitsWaMe: `91${digitsOnly}`,
-      e164: `+91${digitsOnly}`,
-      display: `+91 ${digitsOnly}`,
-    };
+  const digitsOnly = cleaned.replace(/\D/g, '');
+  if (!digitsOnly) {
+    return { digitsWaMe: '', e164: '', display: '' };
   }
   return {
     digitsWaMe: digitsOnly,
@@ -177,7 +176,10 @@ export class WhatsAppNotificationService {
       if (existing) return existing;
     }
 
-    const norm = normalizeWhatsAppNumber(params.recipientPhone || '8940712139');
+    const norm = normalizeWhatsAppNumber(params.recipientPhone || '');
+    if (!norm.digitsWaMe) {
+      throw new Error('Recipient WhatsApp phone number is required. Configure it in Module 25 settings.');
+    }
     const messageText = this.buildAlertMessage(params);
     const waMeDeepLink = `https://wa.me/${norm.digitsWaMe}?text=${encodeURIComponent(messageText)}`;
 

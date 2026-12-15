@@ -485,7 +485,7 @@ export class ExhaustiveStrategyCorpusEngine {
       debateFrictionIndex = Math.max(18.0, debateFrictionIndex);
     }
 
-    // 6. Multi-Tiered Screening Engine: Rank 2,100+ Models on Sharpe, Drawdown, Profit Factor
+    // 6. Multi-Tiered Screening Engine: Rank 1,454 Verified Models (2,240 Audited / 786 Pruned) on Sharpe, Drawdown, Profit Factor
     const multiTierScreening = multiTieredScreeningEngine.screenAndRankModels({
       symbol: pair,
       direction: metaConsensusDirection,

@@ -830,16 +830,22 @@ body {
   animation: slideRightSmooth 0.28s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
-/* Edge Hover Proximity Trigger Strip (starts well below header so it never interferes with hamburger) */
+/* Edge Hover Proximity Trigger Strip (desktop only, starts well below header so it never interferes with hamburger) */
 .nav-proximity-trigger {
   position: fixed;
   top: 132px;
   left: 0;
   bottom: 0;
-  width: 8px;
-  z-index: 35;
+  width: 12px;
+  z-index: 45;
   background: transparent;
   transition: background-color 0.2s ease;
+}
+
+@media (max-width: 1023px) {
+  .nav-proximity-trigger {
+    display: none;
+  }
 }
 
 .nav-proximity-trigger:hover {

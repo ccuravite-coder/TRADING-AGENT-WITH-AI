@@ -51,7 +51,7 @@ export type DesyncAlertListener = (driftEvent: {
  * 2. Hardware-accelerated nanosecond timestamping & W3C OpenTelemetry tracing.
  * 3. Predictive error-correction validating incoming ticks before module ingestion.
  * 4. Automated desynchronization circuit breaker halting execution if drift >= 0.3 pips.
- * 5. Full integration with the autonomous 7-Agent Debate and 2,100+ Knowledge Corpus.
+ * 5. Full integration with the autonomous 7-Agent Debate and 1,454 Verified Knowledge Corpus.
  */
 export class SSOTPriceSyncEngine {
   private static instance: SSOTPriceSyncEngine | null = null;
@@ -97,7 +97,7 @@ export class SSOTPriceSyncEngine {
     const modules = [
       { id: '00_ecosystem', name: '00. Five-Layer Autonomous Ecosystem Graph' },
       { id: '01_terminal', name: '01. Primary Terminal (Live Chart & Ticker)' },
-      { id: '02_knowledge', name: '02. Knowledge Corpus (2,100+ Models)' },
+      { id: '02_knowledge', name: '02. Knowledge Corpus (1,454 Verified)' },
       { id: '03_vision_atlas', name: '03. Vision Atlas Lab (Multi-Strategy DOM)' },
       { id: '04_agent_swarm', name: '04. Multi-Agent Swarm Intelligence Desk' },
       { id: '05_seven_agent_debate', name: '05. Autonomous 8-Agent Debate & Consensus' },

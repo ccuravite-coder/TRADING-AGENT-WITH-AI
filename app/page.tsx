@@ -347,7 +347,7 @@ export default function Home() {
       maxConcurrentPositions: 5,
       whatsapp: {
         enabled: true,
-        recipientPhone: '8940712139',
+        recipientPhone: '',
         provider: 'AUTO',
         notifyOnNotificationOnly: true,
         notifyOnExecutedTrades: true,
@@ -1660,7 +1660,7 @@ export default function Home() {
                       Recalibrating 5-Agent Swarm Consensus for {selectedPair}
                     </span>
                     <span className="text-slate-400 text-[11px]">
-                      Purged legacy state latches • Evaluating 2,100+ institutional technical & fundamental models...
+                      Purged legacy state latches • Evaluating 1,454 verified institutional technical, fundamental & candlestick rules...
                     </span>
                   </div>
                 </div>
@@ -1737,7 +1737,7 @@ export default function Home() {
           </div>
         )}
 
-        {/* Tab 03: Vision Atlas Lab - Multi-Factor Confluence & 2,100+ Institutional Strategies */}
+        {/* Tab 03: Vision Atlas Lab - Multi-Factor Confluence & 1,454 Verified Institutional Strategies */}
         {(activeTab === 'vision-atlas' || (activeTab as string) === 'vision-atlas-lab') && (
           <VisionAtlasWorkspace
             pair={selectedPair}
@@ -1863,7 +1863,7 @@ export default function Home() {
           />
         )}
 
-        {/* Tab 10: Institutional Knowledge Base (2,100+ Rules) */}
+        {/* Tab 10: Institutional Knowledge Base (1,454 Verified Rules) */}
         {activeTab === 'knowledge' && (
           <KnowledgeBaseModal
             isFullPage={true}

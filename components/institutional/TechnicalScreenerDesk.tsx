@@ -166,8 +166,8 @@ export const TechnicalScreenerDesk: React.FC<Props> = ({
           <div className="bg-terminal-900 p-3 rounded-lg border border-terminal-border space-y-2">
             <div className="flex items-center justify-between text-xs font-mono">
               <span className="text-white font-bold">Visual Bar Replay ({replayIdx}/{screener.barReplay.totalBars} bars)</span>
-              <span className={screener.barReplay.simulatedPnl >= 0 ? 'text-emerald-400 font-bold' : 'text-rose-400 font-bold'}>
-                Replay PnL: {pnlCurrency}{screener.barReplay.simulatedPnl}
+              <span className={screener.barReplay.replayPnl >= 0 ? 'text-emerald-400 font-bold' : 'text-rose-400 font-bold'}>
+                Replay PnL: {pnlCurrency}{screener.barReplay.replayPnl}
               </span>
             </div>
             <div className="flex items-center gap-2">

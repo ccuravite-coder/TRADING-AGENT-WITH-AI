@@ -70,7 +70,7 @@ export class MT5BridgeEngine {
     maxConcurrentPositions: 5,
     whatsapp: {
       enabled: true,
-      recipientPhone: '8940712139',
+      recipientPhone: '',
       provider: 'AUTO',
       webhookUrl: process.env.WHATSAPP_WEBHOOK_URL || '',
       notifyOnNotificationOnly: true,
@@ -151,7 +151,7 @@ export class MT5BridgeEngine {
           whatsapp: {
             ...this.config.whatsapp,
             ...saved.whatsapp,
-            recipientPhone: saved.whatsapp.recipientPhone || '8940712139',
+            recipientPhone: saved.whatsapp.recipientPhone || '',
           },
           mt5: {
             ...this.config.mt5,
@@ -255,7 +255,7 @@ export class MT5BridgeEngine {
       whatsapp: {
         ...this.config.whatsapp,
         ...(patch.whatsapp || {}),
-        recipientPhone: (patch.whatsapp?.recipientPhone ?? this.config.whatsapp.recipientPhone) || '8940712139',
+        recipientPhone: (patch.whatsapp?.recipientPhone ?? this.config.whatsapp.recipientPhone) || '',
       },
       mt5: mergedMt5,
       updatedAt: Date.now(),

@@ -49,7 +49,7 @@ export async function POST(req: Request) {
     for (const ev of result.closedEvents) {
       const units = Math.max(1000, Math.round(ev.lots * (PIP_VALUES[ev.symbol] ? 100000 : 10000)));
       const report = await institutionalBrokerBridge.routeOrder({
-        protocol: 'FIX_5_0_SP2',
+        protocol: 'MT5_EA_BRIDGE',
         clOrdId: `RISK_${ev.reason}_${ev.positionId}_${Date.now()}`,
         symbol: ev.symbol,
         side: ev.side === 'BUY' ? 'SELL' : 'BUY',

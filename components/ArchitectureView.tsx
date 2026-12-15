@@ -67,7 +67,7 @@ export const ArchitectureView: React.FC<ArchitectureViewProps> = ({ onBackToTerm
           </div>
           <div className="p-2.5 rounded bg-terminal-900/90 border border-teal-800/40">
             <div className="text-teal-400 font-bold mb-1">03. Autonomous Execution</div>
-            <p className="text-slate-400 text-[10px] font-sans">Institutional FIX.5.0SP2 bridge, Kelly/Parity sizing & active structural lifecycle management.</p>
+            <p className="text-slate-400 text-[10px] font-sans">Institutional MT5 EA / WebSocket bridge, Kelly/Parity sizing & active structural lifecycle management.</p>
           </div>
           <div className="p-2.5 rounded bg-terminal-900/90 border border-purple-800/40">
             <div className="text-purple-400 font-bold mb-1">04. Episodic Reflection</div>

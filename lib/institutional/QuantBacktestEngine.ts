@@ -58,7 +58,7 @@ export class QuantBacktestEngine {
       venue: 'CLOUD_WEBHOOK -> MT5_ECN',
     });
     this.webhookDispatchCount = Math.max(this.webhookDispatchCount, params.previousCount ?? 0) + 1;
-    this.lastMt5BridgeStatus = `ROUTED_FIX_${order.id}_SEQ_${order.fixMsgSeqNum}`;
+    this.lastMt5BridgeStatus = `ROUTED_MT5_${order.id}_SEQ_${order.fixMsgSeqNum}`;
 
     const conditionExpression = params.condition || `CLOSE > EMA(20) AND RVOL >= 2.0 ON ${ctx.symbol}`;
     return {
@@ -71,7 +71,7 @@ export class QuantBacktestEngine {
           symbol: ctx.symbol,
           price: execPrice,
           lots: params.lots ?? 0.5,
-          bridge: 'MT5_PRESERVED_FIX_5_0_SP2',
+          bridge: 'MT5_EA_BRIDGE_LIVE',
           orderId: order.id,
         },
         null,
@@ -302,7 +302,7 @@ export class QuantBacktestEngine {
             symbol: ctx.symbol,
             price: spot,
             lots: 0.5,
-            bridge: 'MT5_PRESERVED_FIX_5_0_SP2',
+            bridge: 'MT5_EA_BRIDGE_LIVE',
           },
           null,
           2

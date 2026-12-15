@@ -68,7 +68,7 @@ export interface GeneticChromosomeResult {
 
 export interface SmartRouterVenueSplit {
   venue: string;
-  protocol: 'FIX 4.4' | 'FIX 5.0SP2' | 'MT5 BRIDGE' | 'OUCH' | 'ITCH';
+  protocol: 'MT5 BRIDGE' | 'WSS_DIRECT' | 'REST_DIRECT' | 'OUCH' | 'ITCH';
   allocationPct: number;
   displayedLiquidityUsd: number;
   rebateOrFeeBps: number;
@@ -94,7 +94,7 @@ export interface ExecutionBridgeSnapshot {
   mt5BridgePreserved: boolean;
   mt5Endpoint: string;
   fixSession: {
-    beginString: 'FIX.4.4' | 'FIX.5.0SP2';
+    beginString: 'MT5_EA_BRIDGE' | 'WSS_DIRECT';
     senderCompId: string;
     targetCompId: string;
     seqNum: number;
@@ -125,7 +125,7 @@ export interface ExecutionBridgeSnapshot {
       success: boolean;
       diagnostics: string[];
       estimatedTickLatencyUs: number;
-      simulatedSharpe: number;
+      calibratedSharpe: number;
     };
   };
 }
@@ -377,7 +377,7 @@ export interface TechnicalScreenerSnapshot {
     totalBars: number;
     currentBarIndex: number;
     visibleBars: Array<{ time: string; open: number; high: number; low: number; close: number; volume: number }>;
-    simulatedPnl: number;
+    replayPnl: number;
   };
   communityScripts: Array<{
     id: string;

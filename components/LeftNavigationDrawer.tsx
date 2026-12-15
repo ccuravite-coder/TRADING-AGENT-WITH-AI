@@ -260,12 +260,12 @@ export const LeftNavigationDrawer: React.FC<LeftNavigationDrawerProps> = ({
       id: 'knowledge',
       number: '02',
       label: 'Knowledge',
-      description: '1,454+ Verified Quant Rules (2,240 Audited)',
+      description: '1,454 Verified Quant Rules (2,240 Audited)',
       icon: Database,
       color: 'text-teal-400',
       activeBg: 'bg-teal-500/15 border-teal-500/40 text-teal-300 font-semibold',
       isActive: activeTab === 'knowledge',
-      badge: '1,455 VERIFIED',
+      badge: '1,454 VERIFIED',
       badgeColor: 'bg-teal-500/20 text-teal-300 border-teal-500/30',
       action: () => {
         setActiveTab('knowledge');
@@ -277,12 +277,12 @@ export const LeftNavigationDrawer: React.FC<LeftNavigationDrawerProps> = ({
       id: 'vision-atlas',
       number: '03',
       label: 'Vision Atlas Lab',
-      description: '1,454+ Multi-Factor Confluence & Quant Engine',
+      description: '1,454-Rule Multi-Factor Confluence & Quant Engine',
       icon: Compass,
       color: 'text-cyan-400',
       activeBg: 'bg-cyan-500/15 border-cyan-500/40 text-cyan-300 font-semibold',
       isActive: activeTab === 'vision-atlas' || activeTab === 'vision-atlas-lab',
-      badge: '1,454+ CONFLUENCE',
+      badge: '1,454 CONFLUENCE',
       badgeColor: 'bg-cyan-500/20 text-cyan-300 border-cyan-500/30',
       action: () => {
         setActiveTab('vision-atlas');
@@ -652,7 +652,7 @@ export const LeftNavigationDrawer: React.FC<LeftNavigationDrawerProps> = ({
       id: 'mt5-autopilot',
       number: '25',
       label: 'MT5 Bridge & Autopilot',
-      description: 'Direct MT5 Mirror, WhatsApp Alerts (8940712139) & 24/7 Autopilot',
+      description: 'Direct MT5 Mirror, Configurable WhatsApp Alerts & 24/7 Autopilot',
       icon: Zap,
       color: 'text-emerald-400',
       activeBg: 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300 font-semibold',
@@ -791,30 +791,24 @@ export const LeftNavigationDrawer: React.FC<LeftNavigationDrawerProps> = ({
             )}
           </div>
 
-          {/* Scrollable Navigation Items List (Vertically 1 by 1 without clipping) */}
-          <nav className="flex-1 overflow-y-auto px-2 py-3 space-y-1">
+          {/* Scrollable Navigation Items List (00-25 vertically stacked with reliable hover & touch scroll) */}
+          <nav className="flex-1 overflow-y-auto overscroll-contain px-2 py-3 space-y-1">
             {navItems.map((item) => {
               const Icon = item.icon;
               return (
                 <button
                   type="button"
                   key={item.id}
-                  onPointerDown={(e) => {
-                    if (e.pointerType === 'mouse' && e.button === 0) {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      activateNavItem(item);
-                    }
-                  }}
+                  onMouseEnter={handleMouseEnterDrawer}
                   onClick={(e) => {
                     e.preventDefault();
                     e.stopPropagation();
                     activateNavItem(item);
                   }}
-                  className={`w-full text-left px-3 py-2.5 rounded-lg border transition-colors duration-100 flex items-center gap-3 group cursor-pointer touch-manipulation ${
+                  className={`w-full text-left px-3 py-2.5 rounded-lg border transition-colors duration-100 flex items-center gap-3 group cursor-pointer touch-manipulation focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-cyan-400 ${
                     item.isActive
                       ? item.activeBg
-                      : 'bg-terminal-900/60 border-transparent hover:bg-terminal-800/80 hover:border-terminal-border/80 text-slate-300 hover:text-white'
+                      : 'bg-terminal-900/60 border-transparent hover:bg-terminal-800/90 hover:border-cyan-500/40 text-slate-300 hover:text-white'
                   }`}
                 >
                   {/* Number Prefix & Icon */}
@@ -852,7 +846,7 @@ export const LeftNavigationDrawer: React.FC<LeftNavigationDrawerProps> = ({
 
         {/* Drawer Footer with Execution Mode, Settings, Theme Toggle & Status */}
         {/* Drawer Footer with Execution Mode, Theme Toggle, Settings & Status */}
-        <div className="p-3 pb-14 sm:pb-6 border-t border-terminal-border bg-terminal-950/80 space-y-2 shrink-0">
+        <div className="p-3 pb-20 sm:pb-6 border-t border-terminal-border bg-terminal-950/80 space-y-2 shrink-0">
           {/* Quick Execution Mode Controller */}
           {onToggleExecutionMode && executionMode && (
             <button

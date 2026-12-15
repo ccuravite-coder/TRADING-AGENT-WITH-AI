@@ -25,10 +25,18 @@ export async function POST(req: NextRequest) {
     const cfg = mt5BridgeEngine.getConfig();
 
     const symbol = (body?.symbol || 'XAU/USD') as CurrencyPair;
+    const recipientPhone = String(body?.recipientPhone ?? cfg.whatsapp.recipientPhone ?? '').trim();
+    if (!recipientPhone) {
+      return NextResponse.json(
+        { success: false, error: 'Recipient WhatsApp phone number is required. Configure it in Module 25 settings.' },
+        { status: 400 }
+      );
+    }
+
     const mtf = body?.mtfValidation || unifiedMtfValidationEngine.evaluateAndGate(symbol, '1h');
     const record = await whatsappNotificationService.sendAlert({
       signalKey: body?.signalKey || `${symbol}:${body?.direction || 'BUY'}:${body?.grade || 'A'}:${body?.entryPrice || mtf.lockedEntryPrice}`,
-      recipientPhone: body?.recipientPhone || cfg.whatsapp.recipientPhone || '8940712139',
+      recipientPhone,
       webhookUrl: body?.webhookUrl || cfg.whatsapp.webhookUrl,
       provider: body?.provider || cfg.whatsapp.provider || 'AUTO',
       symbol,

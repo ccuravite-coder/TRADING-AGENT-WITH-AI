@@ -519,7 +519,7 @@ export const ScalpingDesk: React.FC<ScalpingDeskProps> = ({
             </div>
             <div className="flex items-center justify-between text-[10px] text-slate-400">
               <span>Failure Circuit Breaker: <strong className="text-emerald-400">ACTIVE (&lt;0.3p max)</strong></span>
-              <span className="text-cyan-400 font-bold">1,455 Verified Rules</span>
+              <span className="text-cyan-400 font-bold">1,454 Verified Rules</span>
             </div>
           </div>
         </div>

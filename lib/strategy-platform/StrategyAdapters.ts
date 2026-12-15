@@ -329,13 +329,21 @@ function evaluatePrimitive(
       return { passed: market.bbBandwidthPct <= maxBw || expanded, observedValue: `${market.bbBandwidthPct.toFixed(2)}%` };
     }
     case 'FIB_GOLDEN_POCKET': {
-      const highs = market.candles.slice(-25).map((c) => c.high);
-      const lows = market.candles.slice(-25).map((c) => c.low);
+      const windowCandles = market.candles.slice(-30);
+      const highs = windowCandles.map((c) => c.high);
+      const lows = windowCandles.map((c) => c.low);
       const hi = highs.length ? Math.max(...highs) : market.spotPrice;
       const lo = lows.length ? Math.min(...lows) : market.spotPrice;
-      const ratio = (market.spotPrice - lo) / Math.max(1e-8, hi - lo);
-      const ok = ratio >= 0.25 && ratio <= 0.85;
-      return { passed: ok, observedValue: Number(ratio.toFixed(3)) };
+      const swingSpan = hi - lo;
+      const minValidSpan = Math.max(1e-8, market.atr14 * 1.4);
+      const hiIdx = highs.indexOf(hi);
+      const loIdx = lows.indexOf(lo);
+      const retracementFromSwing =
+        loIdx <= hiIdx
+          ? (hi - market.spotPrice) / Math.max(1e-8, swingSpan) // Pullback from swing high (bullish golden pocket 0.618-0.786)
+          : (market.spotPrice - lo) / Math.max(1e-8, swingSpan); // Bounce from swing low (bearish golden pocket 0.618-0.786)
+      const ok = swingSpan >= minValidSpan && retracementFromSwing >= 0.58 && retracementFromSwing <= 0.786;
+      return { passed: ok, observedValue: Number(retracementFromSwing.toFixed(3)) };
     }
     case 'RSI_MOMENTUM_REGIME': {
       return { passed: market.rsi14 >= 25 && market.rsi14 <= 78, observedValue: Number(market.rsi14.toFixed(1)) };

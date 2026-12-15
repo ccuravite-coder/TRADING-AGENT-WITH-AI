@@ -80,7 +80,7 @@ export const ScenariosAndZonesSidebar: React.FC<ScenariosAndZonesSidebarProps> =
   const safeMin = safeZone.min;
   const safeMax = safeZone.max;
   const entryMin = entryZone.min;
-  const entryMax = entryZone.max;
+  const entryExact = entryZone.min;
   const cautionMin = cautionZone.min;
   const cautionMax = cautionZone.max;
   const dangerMin = dangerZone.min;
@@ -352,7 +352,7 @@ export const ScenariosAndZonesSidebar: React.FC<ScenariosAndZonesSidebarProps> =
                   Bullish scenario
                 </span>
                 <p className="text-[10px] text-slate-600 dark:text-slate-400 leading-normal">
-                  Candle closes above <strong>{entryMax.toFixed(priceDecimals)}</strong> (internal swing high) and the next candle confirms it, next technical target is <strong>{dangerMin.toFixed(priceDecimals)}</strong>.
+                  Candle closes above <strong>{entryExact.toFixed(priceDecimals)}</strong> (Order Flow trigger level) and the next candle confirms it, next technical target is <strong>{dangerMin.toFixed(priceDecimals)}</strong>.
                 </p>
               </div>
 
@@ -361,7 +361,7 @@ export const ScenariosAndZonesSidebar: React.FC<ScenariosAndZonesSidebarProps> =
                   Bearish scenario
                 </span>
                 <p className="text-[10px] text-slate-600 dark:text-slate-400 leading-normal">
-                  Candle closes below <strong>{safeMin.toFixed(priceDecimals)}</strong> (Support zone) and next candle confirms it, next expansion target is <strong>{(safeMin - (dangerMax - entryMax)).toFixed(priceDecimals)}</strong>.
+                  Candle closes below <strong>{safeMin.toFixed(priceDecimals)}</strong> (Support zone) and next candle confirms it, next expansion target is <strong>{(safeMin - (dangerMax - entryExact)).toFixed(priceDecimals)}</strong>.
                 </p>
               </div>
             </div>
@@ -370,14 +370,14 @@ export const ScenariosAndZonesSidebar: React.FC<ScenariosAndZonesSidebarProps> =
             {onSyncToTerminal && (
               <button
                 onClick={() => {
-                  const targetEntry = Number(entryZone.min.toFixed(priceDecimals));
+                  const targetEntry = Number(entryExact.toFixed(priceDecimals));
                   const isBull = selectedScenario.includes('Bullish');
                   const targetSl = isBull 
                     ? Number((safeMin - (activePrice * 0.001)).toFixed(priceDecimals))
                     : Number((dangerMax + (activePrice * 0.001)).toFixed(priceDecimals));
                   const targetTp = isBull
-                    ? Number((dangerMax + (dangerMax - entryMax)).toFixed(priceDecimals))
-                    : Number((safeMin - (entryMax - safeMin)).toFixed(priceDecimals));
+                    ? Number((dangerMax + (dangerMax - entryExact)).toFixed(priceDecimals))
+                    : Number((safeMin - (entryExact - safeMin)).toFixed(priceDecimals));
 
                   onSyncToTerminal({
                     symbol: pair,

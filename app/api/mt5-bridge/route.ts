@@ -65,14 +65,39 @@ export async function POST(req: NextRequest) {
           { status: 400 }
         );
       }
+      const entry = Number(order.lockedEntryPrice);
+      const sl = Number(order.stopLoss);
+      const tp = Number(order.takeProfit);
+      const side = order.side === 'SELL' ? 'SELL' : 'BUY';
+      const hasRangeConflict =
+        (order.entryRange !== undefined && order.entryRange !== null) ||
+        (order.entryMin !== undefined && order.entryMax !== undefined && Number(order.entryMin) !== Number(order.entryMax)) ||
+        (order.takeProfit2 !== undefined && Number(order.takeProfit2) > 0 && Number(order.takeProfit2) !== tp);
+      const validGeometry =
+        Number.isFinite(entry) &&
+        entry > 0 &&
+        Number.isFinite(sl) &&
+        sl > 0 &&
+        Number.isFinite(tp) &&
+        tp > 0 &&
+        (side === 'BUY' ? sl < entry && entry < tp : tp < entry && entry < sl);
+      if (hasRangeConflict || !validGeometry) {
+        return NextResponse.json(
+          {
+            success: false,
+            error: 'MT5 bridge requires unified single-price Entry, single Target (TP), and valid SL/Entry/TP geometry.',
+          },
+          { status: 400 }
+        );
+      }
       const record = await mt5BridgeEngine.replicateOrder({
         qriPositionId: order.qriPositionId,
         symbol: order.symbol as CurrencyPair,
-        side: order.side === 'SELL' ? 'SELL' : 'BUY',
+        side,
         lots: Number(order.lots) || 0.01,
-        lockedEntryPrice: Number(order.lockedEntryPrice) || 0,
-        stopLoss: Number(order.stopLoss) || 0,
-        takeProfit: Number(order.takeProfit) || 0,
+        lockedEntryPrice: entry,
+        stopLoss: sl,
+        takeProfit: tp,
         grade: order.grade || 'A',
       });
       return NextResponse.json({

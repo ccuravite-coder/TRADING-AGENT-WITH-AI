@@ -30,11 +30,26 @@ export async function POST(req: NextRequest) {
     const timeframe = (body?.timeframe as TimeFrame) || '1h';
 
     if (action === 'DOM_SUBMIT') {
+      const singlePrice = Number(body?.price);
+      const hasRangeConflict =
+        (body?.entryRange !== undefined && body?.entryRange !== null) ||
+        (body?.entryMin !== undefined &&
+          body?.entryMax !== undefined &&
+          Number(body.entryMin) !== Number(body.entryMax));
+      if (hasRangeConflict || !Number.isFinite(singlePrice) || singlePrice <= 0) {
+        return NextResponse.json(
+          {
+            success: false,
+            error: 'Execution bridge strictly accepts a unified positive single-price entry (ranges and zero prices rejected).',
+          },
+          { status: 400 }
+        );
+      }
       const ticket = executionBridgeEngine.submitDomOrder({
         symbol,
         side: body.side === 'SELL' ? 'SELL' : 'BUY',
         orderType: body.orderType || 'LIMIT',
-        price: Number(body.price),
+        price: singlePrice,
         quantityLots: Number(body.quantityLots || 1),
         venue: body.venue,
       });

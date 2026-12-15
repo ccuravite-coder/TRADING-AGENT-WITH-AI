@@ -108,7 +108,7 @@ async function main() {
 
   // 8. Alt Data + Quant Webhook Bridge + Risk Audit (MAE/MFE, Monte Carlo, SHA-256 Chain)
   const webhook = quantBacktestEngine.dispatchCloudWebhookSignal({ symbol: 'XAU/USD', side: 'BUY', price: 3538.2, lots: 0.75 });
-  assert(webhook.lastMt5BridgeStatus.includes('ROUTED_FIX_'), 'Webhook dispatched straight into FIX/MT5 bridge');
+  assert(webhook.lastMt5BridgeStatus.includes('ROUTED_MT5_'), 'Webhook dispatched straight into MT5 EA bridge');
   const risk = journalRiskAuditEngine.getSnapshot({ symbol: 'XAU/USD' });
   assert(risk.verifiedTrackRecord.hashChainHead.length >= 16, 'SHA-256 track record chain generated');
   assert(risk.monteCarloEquity.percentiles.length === 6, 'Monte Carlo percentile curve generated');

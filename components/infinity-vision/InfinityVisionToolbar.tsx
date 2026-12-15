@@ -311,10 +311,10 @@ export const InfinityVisionToolbar: React.FC<InfinityVisionToolbarProps> = ({
                   ? 'bg-white border-cyan-500/40 text-cyan-700 hover:bg-cyan-50'
                   : 'bg-slate-900 border-cyan-500/40 text-cyan-300 hover:bg-black'
               }`}
-              title="Switch to 1,050+ Multi-Factor Confluence Matrix"
+              title="Switch to 1,454 Multi-Factor Confluence Matrix"
             >
               <Cpu className="w-3 h-3 text-cyan-400" />
-              <span>1,050+ MATRIX</span>
+              <span>1,454 MATRIX</span>
             </button>
           )}
 

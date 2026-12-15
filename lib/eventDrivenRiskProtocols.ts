@@ -136,11 +136,11 @@ export class EventDrivenRiskProtocolsManager {
     const sweepAbsorptionCapacity = `${structural.slInvalidationCriterion} (Capped risk <= $${constantDollarRiskUsd}).`;
 
     const tp1Price = structural.takeProfit1.price;
-    const tp2Price = structural.takeProfit2.price;
-    const tp3Price = structural.takeProfit3.price;
+    const tp2Price = tp1Price;
+    const tp3Price = tp1Price;
     const tp1Pips = Number((Math.abs(tp1Price - boundLimitPrice) / pipMultiplier).toFixed(1));
-    const tp2Pips = Number((Math.abs(tp2Price - boundLimitPrice) / pipMultiplier).toFixed(1));
-    const tp3Pips = Number((Math.abs(tp3Price - boundLimitPrice) / pipMultiplier).toFixed(1));
+    const tp2Pips = tp1Pips;
+    const tp3Pips = tp1Pips;
 
     // 7. Dynamic Expected Reflection Time Tracking across Economic Calendar
     let currentPhase: HighImpactEventRiskProtocols['reflectionTimeTracker']['currentPhase'] = 'PRE_RELEASE_LOCKOUT';
@@ -213,9 +213,9 @@ export class EventDrivenRiskProtocolsManager {
         sweepAbsorptionCapacity,
       },
       multiTierTakeProfitScaling: {
-        tp1: { price: tp1Price, pips: tp1Pips, riskMultiplier: 1.5, scaleOutPercent: 50, breakevenArmed: true },
-        tp2: { price: tp2Price, pips: tp2Pips, riskMultiplier: 3.0, scaleOutPercent: 30 },
-        tp3: { price: tp3Price, pips: tp3Pips, riskMultiplier: 5.0, scaleOutPercent: 20, runnerMode: true },
+        tp1: { price: tp1Price, pips: tp1Pips, riskMultiplier: structural.takeProfit1.riskMultiple, scaleOutPercent: 100, breakevenArmed: true },
+        tp2: { price: tp2Price, pips: tp2Pips, riskMultiplier: structural.takeProfit1.riskMultiple, scaleOutPercent: 0 },
+        tp3: { price: tp3Price, pips: tp3Pips, riskMultiplier: structural.takeProfit1.riskMultiple, scaleOutPercent: 0, runnerMode: false },
         breakevenStopLockedAtTp1: true,
       },
       reflectionTimeTracker: {

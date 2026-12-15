@@ -231,18 +231,15 @@ export function computeStructuralTradePlan(params: {
     const entryZoneMin = recommendedEntry;
     const entryZoneMax = recommendedEntry;
 
-    // Multi-tier liquidity targets (>= 1.5R, >= 3.0R, >= 5.0R anchored to opposing BSL/VAH levels)
-    const tp1Structural = Math.max(vah, nearestSwingHigh, recommendedEntry + finalRisk * 1.5);
-    const tp2Structural = Math.max(externalBsl, tp1Structural + finalRisk * 0.8, recommendedEntry + finalRisk * 3.0);
-    const tp3Structural = Math.max(externalBsl + (externalBsl - recommendedEntry) * 0.35, recommendedEntry + finalRisk * 5.0);
-
+    // Unified single institutional target (>= 3.0R anchored to opposing External BSL / Swing High pool)
+    const tp1Structural = Math.max(externalBsl, vah, nearestSwingHigh, recommendedEntry + finalRisk * 3.0);
     const tp1Price = roundP(tp1Structural);
-    const tp2Price = roundP(Math.max(tp1Price + pipMult, tp2Structural));
-    const tp3Price = roundP(Math.max(tp2Price + pipMult, tp3Structural));
+    const tp2Price = tp1Price;
+    const tp3Price = tp1Price;
 
     const rr1 = Number(((tp1Price - recommendedEntry) / finalRisk).toFixed(2));
-    const rr2 = Number(((tp2Price - recommendedEntry) / finalRisk).toFixed(2));
-    const rr3 = Number(((tp3Price - recommendedEntry) / finalRisk).toFixed(2));
+    const rr2 = rr1;
+    const rr3 = rr1;
 
     const anchorLabel = nearestDemandOb
       ? `Unmitigated ${timeframe.toUpperCase()} Demand Order Block (${roundP(nearestDemandOb)}) & Swing Low (${roundP(nearestSwingLow)})`
@@ -267,23 +264,23 @@ export function computeStructuralTradePlan(params: {
       takeProfit1: {
         price: tp1Price,
         riskMultiple: rr1,
-        scaleOutPct: 50,
-        targetCriterion: `Internal BSL / VAH Pool (${roundP(Math.max(vah, nearestSwingHigh))}) -> Arms 1:1 Breakeven Ratchet`,
+        scaleOutPct: 100,
+        targetCriterion: `External Buy-Side Liquidity Pool (${roundP(externalBsl)}) >= 1:3 Single Target`,
         armBreakevenRatchet: true,
       },
       takeProfit2: {
         price: tp2Price,
         riskMultiple: rr2,
-        scaleOutPct: 30,
-        targetCriterion: `External Buy-Side Liquidity Pool (${roundP(externalBsl)}) >= 1:3 Institutional R:R`,
+        scaleOutPct: 0,
+        targetCriterion: `Unified Single Target Parity (${tp1Price})`,
       },
       takeProfit3: {
         price: tp3Price,
         riskMultiple: rr3,
-        scaleOutPct: 20,
-        targetCriterion: `Macro Continuation Extension beyond External BSL (${roundP(externalBsl)})`,
+        scaleOutPct: 0,
+        targetCriterion: `Unified Single Target Parity (${tp1Price})`,
       },
-      achievedRiskReward: rr2,
+      achievedRiskReward: rr1,
       setupGrade,
       orderFlowConfluence: {
         cvdTrend: sessionFlow.cvdTrend,
@@ -330,17 +327,15 @@ export function computeStructuralTradePlan(params: {
   const entryZoneMin = recommendedEntry;
   const entryZoneMax = recommendedEntry;
 
-  const tp1Structural = Math.min(val, nearestSwingLow, recommendedEntry - finalRisk * 1.5);
-  const tp2Structural = Math.min(externalSsl, tp1Structural - finalRisk * 0.8, recommendedEntry - finalRisk * 3.0);
-  const tp3Structural = Math.min(externalSsl - (recommendedEntry - externalSsl) * 0.35, recommendedEntry - finalRisk * 5.0);
-
+  // Unified single institutional target (>= 3.0R anchored to opposing External SSL / Swing Low pool)
+  const tp1Structural = Math.min(externalSsl, val, nearestSwingLow, recommendedEntry - finalRisk * 3.0);
   const tp1Price = roundP(Math.max(pipMult, tp1Structural));
-  const tp2Price = roundP(Math.max(pipMult, Math.min(tp1Price - pipMult, tp2Structural)));
-  const tp3Price = roundP(Math.max(pipMult, Math.min(tp2Price - pipMult, tp3Structural)));
+  const tp2Price = tp1Price;
+  const tp3Price = tp1Price;
 
   const rr1 = Number(((recommendedEntry - tp1Price) / finalRisk).toFixed(2));
-  const rr2 = Number(((recommendedEntry - tp2Price) / finalRisk).toFixed(2));
-  const rr3 = Number(((recommendedEntry - tp3Price) / finalRisk).toFixed(2));
+  const rr2 = rr1;
+  const rr3 = rr1;
 
   const anchorLabel = nearestSupplyOb
     ? `Unmitigated ${timeframe.toUpperCase()} Supply Order Block (${roundP(nearestSupplyOb)}) & Swing High (${roundP(nearestSwingHigh)})`
@@ -365,23 +360,23 @@ export function computeStructuralTradePlan(params: {
     takeProfit1: {
       price: tp1Price,
       riskMultiple: rr1,
-      scaleOutPct: 50,
-      targetCriterion: `Internal SSL / VAL Pool (${roundP(Math.min(val, nearestSwingLow))}) -> Arms 1:1 Breakeven Ratchet`,
+      scaleOutPct: 100,
+      targetCriterion: `External Sell-Side Liquidity Pool (${roundP(externalSsl)}) >= 1:3 Single Target`,
       armBreakevenRatchet: true,
     },
     takeProfit2: {
       price: tp2Price,
       riskMultiple: rr2,
-      scaleOutPct: 30,
-      targetCriterion: `External Sell-Side Liquidity Pool (${roundP(externalSsl)}) >= 1:3 Institutional R:R`,
+      scaleOutPct: 0,
+      targetCriterion: `Unified Single Target Parity (${tp1Price})`,
     },
     takeProfit3: {
       price: tp3Price,
       riskMultiple: rr3,
-      scaleOutPct: 20,
-      targetCriterion: `Macro Breakdown Extension beyond External SSL (${roundP(externalSsl)})`,
+      scaleOutPct: 0,
+      targetCriterion: `Unified Single Target Parity (${tp1Price})`,
     },
-    achievedRiskReward: rr2,
+    achievedRiskReward: rr1,
     setupGrade,
     orderFlowConfluence: {
       cvdTrend: sessionFlow.cvdTrend,

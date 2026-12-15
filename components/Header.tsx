@@ -169,7 +169,7 @@ export const Header: React.FC<HeaderProps> = ({
                   {isMarketFrozen ? `❄️ STATE FROZEN (${sessionInfo?.statusLabel || activeSession})` : activeSession}
                 </span>
                 <span className="text-sky-400 font-bold hidden md:inline">• 38 INSTITUTIONAL WIRES</span>
-                <span className="text-cyan-400 hidden lg:inline font-bold">• 1,455 VERIFIED MODELS</span>
+                <span className="text-cyan-400 hidden lg:inline font-bold">• 1,454 VERIFIED MODELS</span>
                 <button
                   onClick={() => setActiveTab && setActiveTab('ecosystem')}
                   className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold flex items-center gap-1 transition-all ${

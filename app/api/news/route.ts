@@ -14,9 +14,16 @@ export async function GET(req: NextRequest) {
     const category = searchParams.get('category') || 'ALL';
     const impact = searchParams.get('impact') || 'ALL';
 
+    const t0 = performance.now();
     const headlines = await realTimeNewsEngine.fetchLiveRssForSymbol(symbol, impactSort, category, impact);
+    const scrapeRttMs = Math.max(1, Math.round(performance.now() - t0));
     const synthesis = realTimeNewsEngine.synthesizeSentiment(headlines);
     const sources = realTimeNewsEngine.getMonitoredSources();
+    const measuredSources = sources.filter((x) => (x.latencyMs || 0) > 0);
+    const avgLatencyMs =
+      measuredSources.length > 0
+        ? Math.round(measuredSources.reduce((s, x) => s + x.latencyMs, 0) / measuredSources.length)
+        : scrapeRttMs;
     const server24HCount = realTimeNewsEngine.get24HourServerBuffer(symbol).length;
 
     return NextResponse.json({
@@ -24,6 +31,7 @@ export async function GET(req: NextRequest) {
       data: {
         symbol,
         sourcesMonitoredCount: sources.length,
+        liveRssFeedCount: measuredSources.length,
         sources,
         headlines,
         sentimentScore: synthesis.sentimentScore,
@@ -40,7 +48,7 @@ export async function GET(req: NextRequest) {
           whitelistedSourcesVerified: true,
           zeroMockTicksEnforced: true,
           strictTimestampValidated: true,
-          latencyMs: sources.length > 0 ? Math.round(sources.reduce((s, x) => s + (x.latencyMs || 0), 0) / sources.length) : 0,
+          latencyMs: avgLatencyMs,
         },
         scrapedAt: new Date().toISOString(),
       },
