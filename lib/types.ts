@@ -3,7 +3,8 @@ export type MarketSegment = 'FOREX' | 'METALS_COMMODITIES' | 'INDIAN_MARKET' | '
 export type ForexPair = 
   | 'EUR/USD' 
   | 'GBP/USD' 
-  | 'USD/JPY' 
+  | 'USD/JPY'
+  | 'GBP/JPY'
   | 'AUD/USD' 
   | 'USD/CAD' 
   | 'USD/CHF' 
@@ -15,8 +16,9 @@ export type MetalCommodityAsset =
   | 'XAG/USD' // Silver (Spot Silver / USD)
   | 'XPT/USD' // Platinum / USD
   | 'COPPER'  // High Grade Copper
-  | 'WTI_CRUDE' // US Light Sweet Crude Oil
-  | 'BRENT_CRUDE'; // Brent Crude Oil
+  | 'WTI_CRUDE' // US Light Sweet Crude Oil (USOIL)
+  | 'BRENT_CRUDE' // Brent Crude Oil
+  | 'MCX_GOLD'; // MCX Gold Bullion
 
 export type IndianMarketAsset = 
   | 'NIFTY 50' 
@@ -30,6 +32,9 @@ export type IndianMarketAsset =
   | 'INFY';
 
 export type CryptoEquityAsset =
+  | 'US30'
+  | 'NAS100'
+  | 'SPX500'
   | 'BTC/USD'
   | 'ETH/USD'
   | 'NVDA';

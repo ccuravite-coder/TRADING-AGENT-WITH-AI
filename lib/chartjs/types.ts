@@ -12,6 +12,7 @@ import type {
   VisionStrategySetup,
 } from '../research/VisionStrategiesEngine';
 import type { IndicatorSignalPayload } from '../indicators/IndicatorEngine';
+import type { InstitutionalZoneGeometry } from '../indicators/QuantitativeMath';
 
 export type ChartDrawingType = 'crosshair' | 'trendline' | 'horizontal' | 'rectangle';
 
@@ -83,6 +84,7 @@ export interface IndicatorEngineOverlayState {
   avwapUpper?: number;
   avwapLower?: number;
   avwap?: number;
+  zones?: InstitutionalZoneGeometry;
 }
 
 export interface QriChartJsPluginData {

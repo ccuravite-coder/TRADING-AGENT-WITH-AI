@@ -70,7 +70,7 @@ import {
   evaluateIndicatorEngine,
   lockIndicatorSignal,
   unlockIndicatorSignal,
-  type IndicatorExecutionMode,
+  type IndicatorCategoryId,
   type IndicatorStrategyConfig,
 } from '@/lib/indicators/IndicatorEngine';
 import {
@@ -194,9 +194,14 @@ export const ChartJsResearchChart: React.FC<TradingViewLiveChartProps> = memo(({
   const [activeEntryZoneTab, setActiveEntryZoneTab] = useState<EntryZoneCategory>('daily_sweep');
   const [selectedEntryZoneId, setSelectedEntryZoneId] = useState<string | null>(null);
 
-  // Independent Indicator Engine State right next to Vision Tools
-  const [indicatorEngineEnabled, setIndicatorEngineEnabled] = useState<boolean>(false);
-  const [indicatorExecMode, setIndicatorExecMode] = useState<IndicatorExecutionMode>('MANUAL');
+  // Modular Indicator Engine State Mirroring Vision Atlas Lab
+  const [activeIndicatorMethodologies, setActiveIndicatorMethodologies] = useState<IndicatorCategoryId[]>([
+    'ict_institutional',
+    'smc_concepts',
+    'amt_vwap',
+  ]);
+  const [unifiedIndicatorMode, setUnifiedIndicatorMode] = useState<boolean>(false);
+  const [indicatorQualityFilter, setIndicatorQualityFilter] = useState<SetupQualityFilter>('A+_A');
   const [indicatorStrategies, setIndicatorStrategies] = useState<IndicatorStrategyConfig[]>(
     DEFAULT_INDICATOR_STRATEGIES
   );
@@ -303,8 +308,9 @@ export const ChartJsResearchChart: React.FC<TradingViewLiveChartProps> = memo(({
   const indicatorSummary = useMemo(
     () =>
       evaluateIndicatorEngine({
-        enabled: indicatorEngineEnabled,
-        executionMode: indicatorExecMode,
+        activeMethodologies: activeIndicatorMethodologies,
+        unifiedMode: unifiedIndicatorMode,
+        qualityFilter: indicatorQualityFilter,
         candles: visionCandles.slice(-120),
         symbol: canonicalSymbol,
         timeframe: strategyDataScope === 'HISTORICAL_60D' ? '1d' : timeframe,
@@ -312,8 +318,9 @@ export const ChartJsResearchChart: React.FC<TradingViewLiveChartProps> = memo(({
         pineScripts: indicatorPineScripts,
       }),
     [
-      indicatorEngineEnabled,
-      indicatorExecMode,
+      activeIndicatorMethodologies,
+      unifiedIndicatorMode,
+      indicatorQualityFilter,
       visionCandles,
       canonicalSymbol,
       strategyDataScope,
@@ -771,6 +778,7 @@ export const ChartJsResearchChart: React.FC<TradingViewLiveChartProps> = memo(({
         avwap: indicatorSummary.canvasOverlays.avwapSeries[indicatorSummary.canvasOverlays.avwapSeries.length - 1],
         avwapUpper: indicatorSummary.canvasOverlays.avwapUpper,
         avwapLower: indicatorSummary.canvasOverlays.avwapLower,
+        zones: indicatorSummary.canvasOverlays.zones,
       },
       tradePlan: enableTradePlanPlugin ? tradePlanOverlay : undefined,
     };
@@ -1089,18 +1097,27 @@ export const ChartJsResearchChart: React.FC<TradingViewLiveChartProps> = memo(({
               timeframe={strategyDataScope === 'HISTORICAL_60D' ? '1d' : timeframe}
             />
 
-            {/* Standalone Indicator Engine + Pine Script v5/v6 Runtime (Side-by-Side) */}
+            {/* Standalone Modular Indicator Engine Mirroring Vision Atlas Lab (Side-by-Side) */}
             <IndicatorEngineDropdown
               summary={indicatorSummary}
               candles={visionCandles}
               theme={theme}
-              onToggleMaster={setIndicatorEngineEnabled}
-              onChangeExecutionMode={setIndicatorExecMode}
-              onToggleStrategy={(id) =>
-                setIndicatorStrategies((prev) =>
-                  prev.map((s) => (s.id === id ? { ...s, enabled: !s.enabled } : s))
-                )
-              }
+              onToggleMethodology={(id) => {
+                if (unifiedIndicatorMode) {
+                  setUnifiedIndicatorMode(false);
+                  setActiveIndicatorMethodologies([id]);
+                  return;
+                }
+                setActiveIndicatorMethodologies((prev) =>
+                  prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+                );
+              }}
+              onHideAllMethodologies={() => {
+                setUnifiedIndicatorMode(false);
+                setActiveIndicatorMethodologies([]);
+              }}
+              onToggleUnifiedMode={setUnifiedIndicatorMode}
+              onChangeQualityFilter={setIndicatorQualityFilter}
               onTogglePineScript={(id) =>
                 setIndicatorPineScripts((prev) =>
                   prev.map((p) => (p.id === id ? { ...p, enabled: !p.enabled } : p))
@@ -1419,10 +1436,10 @@ export const ChartJsResearchChart: React.FC<TradingViewLiveChartProps> = memo(({
           <div className="px-3 py-1.5 border-b border-purple-500/35 bg-terminal-950/95 shrink-0">
             <div className="flex flex-wrap items-center justify-between gap-2 mb-1 text-[10px] font-mono">
               <span className="font-bold text-purple-300">
-                INDICATOR ENGINE CREDENTIAL [{indicatorSummary.primarySignal.calibratedStrategyCode}] • {indicatorSummary.primarySignal.matchedRuleCount}/{indicatorSummary.kbSummary.activeCount} KB Aligned
+                INDICATOR ENGINE CREDENTIAL [{indicatorSummary.primarySignal.calibratedStrategyCode}] • {indicatorSummary.primarySignal.matchedRuleCount}/{indicatorSummary.kbSummary.activeCount} KB • Agents {indicatorSummary.primarySignal.researchVerification.alignedCount}/4 ({indicatorSummary.primarySignal.researchVerification.consensusScore}%)
               </span>
               <span className="text-slate-400">
-                2P WR: <strong className="text-emerald-400">{indicatorSummary.primarySignal.pass1WinRatePct}% / {indicatorSummary.primarySignal.pass2WinRatePct}%</strong>
+                2P WR: <strong className="text-emerald-400">{indicatorSummary.primarySignal.pass1WinRatePct}% / {indicatorSummary.primarySignal.pass2WinRatePct}%</strong> • POC {indicatorSummary.quantMetrics.poc.toFixed(indicatorSummary.priceDecimals)}
               </span>
             </div>
             <VisionErrorBoundary
@@ -1438,7 +1455,7 @@ export const ChartJsResearchChart: React.FC<TradingViewLiveChartProps> = memo(({
                 grade={indicatorSummary.primarySignal.grade}
                 score={indicatorSummary.primarySignal.confluenceScore}
                 strategyLabel={indicatorSummary.primarySignal.strategyLabel}
-                modeBadge="SINGLE_STRATEGY"
+                modeBadge={indicatorSummary.executionMode === 'UNIFIED_COMBINED' ? 'FUSION' : 'SINGLE_STRATEGY'}
                 entryPrice={indicatorSummary.primarySignal.entryPrice}
                 stopLoss={indicatorSummary.primarySignal.currentStopLoss}
                 takeProfit={indicatorSummary.primarySignal.singleTarget}
@@ -1446,7 +1463,7 @@ export const ChartJsResearchChart: React.FC<TradingViewLiveChartProps> = memo(({
                 priceDecimals={indicatorSummary.priceDecimals}
                 candles={visionCandles}
                 factors={indicatorSummary.primarySignal.factors}
-                rationale={`${indicatorSummary.primarySignal.rationale} Anchor: ${indicatorSummary.primarySignal.stopAnchorBasis}.`}
+                rationale={`${indicatorSummary.primarySignal.rationale} Magnet: ${indicatorSummary.primarySignal.liquidityDrawMagnet} • Anchor: ${indicatorSummary.primarySignal.stopAnchorBasis}.`}
                 theme={theme}
                 isLocked={indicatorSummary.primarySignal.isLocked}
                 compact={true}

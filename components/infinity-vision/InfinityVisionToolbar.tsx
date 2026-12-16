@@ -18,7 +18,7 @@ import {
   Cpu
 } from 'lucide-react';
 import { CurrencyPair, TimeFrame } from '@/lib/types';
-import { FOREX_PAIRS, METALS_COMMODITIES, INDIAN_MARKET_ASSETS } from '@/lib/marketData';
+import { FOREX_PAIRS, METALS_COMMODITIES, INDIAN_MARKET_ASSETS, CRYPTO_EQUITIES } from '@/lib/marketData';
 import { VisionToolsDropdown, VisionToolsDropdownProps } from './VisionToolsDropdown';
 import { IndicatorEngineDropdown, IndicatorEngineDropdownProps } from './IndicatorEngineDropdown';
 
@@ -116,15 +116,20 @@ export const InfinityVisionToolbar: React.FC<InfinityVisionToolbarProps> = ({
             >
               <optgroup label="Metals & Commodities">
                 {METALS_COMMODITIES.map((p) => (
-                  <option key={p} value={p}>{formatPairLabel(p)}</option>
+                  <option key={p} value={p}>{p === 'WTI_CRUDE' ? 'USOIL (WTI)' : formatPairLabel(p)}</option>
                 ))}
               </optgroup>
-              <optgroup label="Forex">
+              <optgroup label="Forex Majors & Crosses">
                 {FOREX_PAIRS.map((p) => (
                   <option key={p} value={p}>{formatPairLabel(p)}</option>
                 ))}
               </optgroup>
-              <optgroup label="Indian Market">
+              <optgroup label="Global Indices & Crypto">
+                {CRYPTO_EQUITIES.map((p) => (
+                  <option key={p} value={p}>{formatPairLabel(p)}</option>
+                ))}
+              </optgroup>
+              <optgroup label="Indian Indices & Equities">
                 {INDIAN_MARKET_ASSETS.map((p) => (
                   <option key={p} value={p}>{p}</option>
                 ))}

@@ -13,7 +13,7 @@ import {
   evaluateIndicatorEngine,
   lockIndicatorSignal,
   unlockIndicatorSignal,
-  type IndicatorExecutionMode,
+  type IndicatorCategoryId,
   type IndicatorSignalPayload,
   type IndicatorStrategyConfig,
 } from '@/lib/indicators/IndicatorEngine';
@@ -152,9 +152,14 @@ export const InfinityVisionWorkspace: React.FC<InfinityVisionWorkspaceProps> = (
   const [drawerMaxHeight, setDrawerMaxHeight] = useState<number>(480);
   const [workerSnapshot, setWorkerSnapshot] = useState<WorkerStreamSnapshot | null>(null);
 
-  // Isolated Standalone Indicator Engine & Sandboxed Pine Runtime State
-  const [indicatorEngineEnabled, setIndicatorEngineEnabled] = useState<boolean>(false);
-  const [indicatorExecMode, setIndicatorExecMode] = useState<IndicatorExecutionMode>('MANUAL');
+  // Modular Indicator Engine State (Mirrors Vision Atlas Lab: Modular Switches + Unified Mode + Quality Filter)
+  const [activeIndicatorMethodologies, setActiveIndicatorMethodologies] = useState<IndicatorCategoryId[]>([
+    'ict_institutional',
+    'smc_concepts',
+    'amt_vwap',
+  ]);
+  const [unifiedIndicatorMode, setUnifiedIndicatorMode] = useState<boolean>(false);
+  const [indicatorQualityFilter, setIndicatorQualityFilter] = useState<SetupQualityFilter>('A+_A');
   const [indicatorStrategies, setIndicatorStrategies] = useState<IndicatorStrategyConfig[]>(
     DEFAULT_INDICATOR_STRATEGIES
   );
@@ -247,8 +252,9 @@ export const InfinityVisionWorkspace: React.FC<InfinityVisionWorkspaceProps> = (
   const indicatorSummary = useMemo(
     () =>
       evaluateIndicatorEngine({
-        enabled: indicatorEngineEnabled,
-        executionMode: indicatorExecMode,
+        activeMethodologies: activeIndicatorMethodologies,
+        unifiedMode: unifiedIndicatorMode,
+        qualityFilter: indicatorQualityFilter,
         candles: strategyCandlesSource,
         symbol: selectedPair,
         timeframe: strategyDataScope === 'HISTORICAL_60D' ? '1d' : selectedTf,
@@ -257,8 +263,9 @@ export const InfinityVisionWorkspace: React.FC<InfinityVisionWorkspaceProps> = (
         workerSnapshot,
       }),
     [
-      indicatorEngineEnabled,
-      indicatorExecMode,
+      activeIndicatorMethodologies,
+      unifiedIndicatorMode,
+      indicatorQualityFilter,
       strategyCandlesSource,
       selectedPair,
       selectedTf,
@@ -873,15 +880,22 @@ export const InfinityVisionWorkspace: React.FC<InfinityVisionWorkspaceProps> = (
           liveBid,
           liveAsk,
           theme,
-          onToggleMaster: (en) => {
-            setIndicatorEngineEnabled(en);
-            setLiveCandles((prev) => [...prev]);
+          onToggleMethodology: (id) => {
+            if (unifiedIndicatorMode) {
+              setUnifiedIndicatorMode(false);
+              setActiveIndicatorMethodologies([id]);
+              return;
+            }
+            setActiveIndicatorMethodologies((prev) =>
+              prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+            );
           },
-          onChangeExecutionMode: setIndicatorExecMode,
-          onToggleStrategy: (id) =>
-            setIndicatorStrategies((prev) =>
-              prev.map((s) => (s.id === id ? { ...s, enabled: !s.enabled } : s))
-            ),
+          onHideAllMethodologies: () => {
+            setUnifiedIndicatorMode(false);
+            setActiveIndicatorMethodologies([]);
+          },
+          onToggleUnifiedMode: (en) => setUnifiedIndicatorMode(en),
+          onChangeQualityFilter: setIndicatorQualityFilter,
           onTogglePineScript: (id) =>
             setIndicatorPineScripts((prev) =>
               prev.map((p) => (p.id === id ? { ...p, enabled: !p.enabled } : p))
@@ -1018,10 +1032,10 @@ export const InfinityVisionWorkspace: React.FC<InfinityVisionWorkspaceProps> = (
         >
           <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5 text-[10px] font-mono">
             <span className="font-bold text-purple-400">
-              INDICATOR ENGINE CREDENTIAL [{indicatorSummary.primarySignal.calibratedStrategyCode}] • {indicatorSummary.primarySignal.matchedRuleCount}/{indicatorSummary.kbSummary.activeCount} KB Aligned
+              INDICATOR ENGINE CREDENTIAL [{indicatorSummary.primarySignal.calibratedStrategyCode}] • {indicatorSummary.primarySignal.matchedRuleCount}/{indicatorSummary.kbSummary.activeCount} KB • Agents {indicatorSummary.primarySignal.researchVerification.alignedCount}/4 ({indicatorSummary.primarySignal.researchVerification.consensusScore}%)
             </span>
             <span className="text-slate-400">
-              2-Pass WR: <strong className="text-emerald-400">{indicatorSummary.primarySignal.pass1WinRatePct}% / {indicatorSummary.primarySignal.pass2WinRatePct}%</strong> • Anchor: {indicatorSummary.primarySignal.stopAnchorBasis}
+              2-Pass WR: <strong className="text-emerald-400">{indicatorSummary.primarySignal.pass1WinRatePct}% / {indicatorSummary.primarySignal.pass2WinRatePct}%</strong> • POC {indicatorSummary.quantMetrics.poc.toFixed(workspacePriceDecimals)} • BSL {indicatorSummary.canvasOverlays.zones.bslLevel.toFixed(workspacePriceDecimals)} • SSL {indicatorSummary.canvasOverlays.zones.sslLevel.toFixed(workspacePriceDecimals)}
             </span>
           </div>
           {indicatorSummary.primarySignal.deteriorationAlert && (
@@ -1042,7 +1056,7 @@ export const InfinityVisionWorkspace: React.FC<InfinityVisionWorkspaceProps> = (
               grade={indicatorSummary.primarySignal.grade}
               score={indicatorSummary.primarySignal.confluenceScore}
               strategyLabel={`${indicatorSummary.primarySignal.strategyLabel} (${indicatorSummary.primarySignal.calibratedWinRatePct}% 2P WR)`}
-              modeBadge="SINGLE_STRATEGY"
+              modeBadge={indicatorSummary.executionMode === 'UNIFIED_COMBINED' ? 'FUSION' : 'SINGLE_STRATEGY'}
               entryPrice={indicatorSummary.primarySignal.entryPrice}
               stopLoss={indicatorSummary.primarySignal.currentStopLoss}
               takeProfit={indicatorSummary.primarySignal.singleTarget}
@@ -1052,7 +1066,7 @@ export const InfinityVisionWorkspace: React.FC<InfinityVisionWorkspaceProps> = (
               liveBid={liveBid}
               liveAsk={liveAsk}
               factors={indicatorSummary.primarySignal.factors}
-              rationale={`${indicatorSummary.primarySignal.rationale} MTF: ${indicatorSummary.primarySignal.mtfAlignmentSummary} • Profit Lock: +${indicatorSummary.primarySignal.lockedProfitR}R (${indicatorSummary.primarySignal.activeInvalidationCriteria}).`}
+              rationale={`${indicatorSummary.primarySignal.rationale} Magnet: ${indicatorSummary.primarySignal.liquidityDrawMagnet} • Anchor: ${indicatorSummary.primarySignal.stopAnchorBasis}.`}
               theme={theme}
               isLocked={indicatorSummary.primarySignal.isLocked}
               compact={true}
@@ -1064,6 +1078,15 @@ export const InfinityVisionWorkspace: React.FC<InfinityVisionWorkspaceProps> = (
                 unlockIndicatorSignal(selectedPair);
                 setLiveCandles((prev) => [...prev]);
               }}
+              actionSlot={
+                <button
+                  type="button"
+                  onClick={() => handleDispatchIndicatorToMt5(indicatorSummary.primarySignal!)}
+                  className="w-full mt-1 py-1 px-2 rounded bg-purple-600 hover:bg-purple-500 text-white font-mono text-[10px] font-bold"
+                >
+                  TRANSMIT VERIFIED ENTRY TO MT5 EXECUTION
+                </button>
+              }
             />
           </VisionErrorBoundary>
         </div>

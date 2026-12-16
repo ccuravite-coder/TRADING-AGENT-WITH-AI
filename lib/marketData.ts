@@ -2,11 +2,11 @@ import { Candle, CurrencyPair, CurrencyStrength, IndianMarketAsset, IndianMarket
 import { resolveDynamicMacroDate } from './dateHelpers';
 
 export const FOREX_PAIRS: CurrencyPair[] = [
-  'EUR/USD', 'GBP/USD', 'USD/JPY', 'AUD/USD', 'USD/CAD', 'USD/CHF', 'NZD/USD', 'EUR/GBP'
+  'EUR/USD', 'GBP/USD', 'USD/JPY', 'GBP/JPY', 'AUD/USD', 'USD/CAD', 'USD/CHF', 'NZD/USD', 'EUR/GBP'
 ];
 
 export const METALS_COMMODITIES: CurrencyPair[] = [
-  'XAU/USD', 'XAG/USD', 'XPT/USD', 'COPPER', 'WTI_CRUDE', 'BRENT_CRUDE'
+  'XAU/USD', 'XAG/USD', 'XPT/USD', 'COPPER', 'WTI_CRUDE', 'BRENT_CRUDE', 'MCX_GOLD'
 ];
 
 export const INDIAN_MARKET_ASSETS: CurrencyPair[] = [
@@ -14,14 +14,15 @@ export const INDIAN_MARKET_ASSETS: CurrencyPair[] = [
 ];
 
 export const CRYPTO_EQUITIES: CurrencyPair[] = [
-  'BTC/USD', 'ETH/USD', 'NVDA'
+  'US30', 'NAS100', 'SPX500', 'BTC/USD', 'ETH/USD', 'NVDA'
 ];
 
 export const BASE_PRICES: Record<CurrencyPair, number> = {
-  // Forex Majors (Live OANDA / Global Spot Market Parity)
+  // Forex Majors & Crosses (Live OANDA / Global Spot Market Parity)
   'EUR/USD': 1.08165,
   'GBP/USD': 1.3086,
   'USD/JPY': 158.56,
+  'GBP/JPY': 197.45,
   'AUD/USD': 0.6619,
   'USD/CAD': 1.4343,
   'USD/CHF': 0.8401,
@@ -32,8 +33,9 @@ export const BASE_PRICES: Record<CurrencyPair, number> = {
   'XAG/USD': 41.22,   // Spot Silver ($/oz) (Matches TradingView TVC:SILVER)
   'XPT/USD': 1296.60, // Spot Platinum ($/oz)
   'COPPER': 5.485,    // COMEX Copper ($/lb) (Matches TradingView COMEX:HG1!)
-  'WTI_CRUDE': 83.41, // WTI Light Sweet Crude Oil ($/bbl) (Matches TradingView NYMEX:CL1!)
-  'BRENT_CRUDE': 92.57,// Brent Global Benchmark ($/bbl) (Matches TradingView NYMEX:BB1!)
+  'WTI_CRUDE': 83.41, // USOIL WTI Light Sweet Crude Oil ($/bbl)
+  'BRENT_CRUDE': 92.57,// Brent Global Benchmark ($/bbl)
+  'MCX_GOLD': 78450.0, // MCX Gold Bullion (INR/10g)
   // Indian Market & Currency (Live NSE & FX Parity)
   'NIFTY 50': 25681.90,
   'BANK NIFTY': 64635.20,
@@ -44,7 +46,10 @@ export const BASE_PRICES: Record<CurrencyPair, number> = {
   'TCS': 2376.20,
   'HDFC BANK': 846.00,
   'INFY': 1098.00,
-  // Crypto & US Equities
+  // Global Indices, Crypto & US Equities
+  'US30': 43820.00,
+  'NAS100': 21450.00,
+  'SPX500': 6045.00,
   'BTC/USD': 46845.79,
   'ETH/USD': 1429.38,
   'NVDA': 142.10,
@@ -68,6 +73,7 @@ export const PIP_VALUES: Record<CurrencyPair, number> = {
   'EUR/USD': 0.0001,
   'GBP/USD': 0.0001,
   'USD/JPY': 0.01,
+  'GBP/JPY': 0.01,
   'AUD/USD': 0.0001,
   'USD/CAD': 0.0001,
   'USD/CHF': 0.0001,
@@ -80,6 +86,7 @@ export const PIP_VALUES: Record<CurrencyPair, number> = {
   'COPPER': 0.001,    // Copper tick
   'WTI_CRUDE': 0.01,  // Oil cent
   'BRENT_CRUDE': 0.01,// Oil cent
+  'MCX_GOLD': 1.00,   // MCX Gold INR point
   // Indian
   'NIFTY 50': 0.05,
   'BANK NIFTY': 0.05,
@@ -90,7 +97,10 @@ export const PIP_VALUES: Record<CurrencyPair, number> = {
   'TCS': 0.05,
   'HDFC BANK': 0.05,
   'INFY': 0.05,
-  // Crypto & US Equities
+  // Global Indices, Crypto & US Equities
+  'US30': 1.00,
+  'NAS100': 0.25,
+  'SPX500': 0.25,
   'BTC/USD': 1.00,
   'ETH/USD': 0.10,
   'NVDA': 0.01,
@@ -102,6 +112,7 @@ export const OANDA_TRADINGVIEW_MAP: Record<CurrencyPair, string> = {
   'EUR/USD': 'OANDA:EURUSD',
   'GBP/USD': 'OANDA:GBPUSD',
   'USD/JPY': 'OANDA:USDJPY',
+  'GBP/JPY': 'OANDA:GBPJPY',
   'AUD/USD': 'OANDA:AUDUSD',
   'USD/CAD': 'OANDA:USDCAD',
   'USD/CHF': 'OANDA:USDCHF',
@@ -114,6 +125,7 @@ export const OANDA_TRADINGVIEW_MAP: Record<CurrencyPair, string> = {
   'COPPER': 'COMEX:HG1!',
   'WTI_CRUDE': 'NYMEX:CL1!',
   'BRENT_CRUDE': 'NYMEX:BB1!',
+  'MCX_GOLD': 'MCX:GOLD1!',
   // Indian Markets
   'NIFTY 50': 'NSE:NIFTY',
   'BANK NIFTY': 'NSE:BANKNIFTY',
@@ -124,7 +136,10 @@ export const OANDA_TRADINGVIEW_MAP: Record<CurrencyPair, string> = {
   'TCS': 'NSE:TCS',
   'HDFC BANK': 'NSE:HDFCBANK',
   'INFY': 'NSE:INFY',
-  // Crypto & US Equities
+  // Global Indices, Crypto & US Equities
+  'US30': 'TVC:DJI',
+  'NAS100': 'NASDAQ:NDX',
+  'SPX500': 'SP:SPX',
   'BTC/USD': 'COINBASE:BTCUSD',
   'ETH/USD': 'COINBASE:ETHUSD',
   'NVDA': 'NASDAQ:NVDA',
@@ -135,6 +150,7 @@ export const TRADINGVIEW_SCANNER_MAP: Record<CurrencyPair, string> = {
   'EUR/USD': 'OANDA:EURUSD',
   'GBP/USD': 'OANDA:GBPUSD',
   'USD/JPY': 'OANDA:USDJPY',
+  'GBP/JPY': 'OANDA:GBPJPY',
   'AUD/USD': 'OANDA:AUDUSD',
   'USD/CAD': 'OANDA:USDCAD',
   'USD/CHF': 'OANDA:USDCHF',
@@ -146,6 +162,7 @@ export const TRADINGVIEW_SCANNER_MAP: Record<CurrencyPair, string> = {
   'COPPER': 'COMEX:HG1!',
   'WTI_CRUDE': 'NYMEX:CL1!',
   'BRENT_CRUDE': 'NYMEX:BB1!',
+  'MCX_GOLD': 'MCX:GOLD1!',
   'NIFTY 50': 'NSE:NIFTY',
   'BANK NIFTY': 'NSE:BANKNIFTY',
   'USD/INR': 'FX_IDC:USDINR',
@@ -155,6 +172,9 @@ export const TRADINGVIEW_SCANNER_MAP: Record<CurrencyPair, string> = {
   'TCS': 'NSE:TCS',
   'HDFC BANK': 'NSE:HDFCBANK',
   'INFY': 'NSE:INFY',
+  'US30': 'TVC:DJI',
+  'NAS100': 'NASDAQ:NDX',
+  'SPX500': 'SP:SPX',
   'BTC/USD': 'COINBASE:BTCUSD',
   'ETH/USD': 'COINBASE:ETHUSD',
   'NVDA': 'NASDAQ:NVDA',
@@ -164,6 +184,7 @@ export const YAHOO_TICKER_MAP: Record<CurrencyPair, string> = {
   'EUR/USD': 'EURUSD=X',
   'GBP/USD': 'GBPUSD=X',
   'USD/JPY': 'USDJPY=X',
+  'GBP/JPY': 'GBPJPY=X',
   'AUD/USD': 'AUDUSD=X',
   'USD/CAD': 'USDCAD=X',
   'USD/CHF': 'USDCHF=X',
@@ -175,6 +196,7 @@ export const YAHOO_TICKER_MAP: Record<CurrencyPair, string> = {
   'COPPER': 'HG=F',
   'WTI_CRUDE': 'CL=F',
   'BRENT_CRUDE': 'BZ=F',
+  'MCX_GOLD': 'GC=F',
   'USD/INR': 'USDINR=X',
   'EUR/INR': 'EURINR=X',
   'GBP/INR': 'GBPINR=X',
@@ -184,6 +206,9 @@ export const YAHOO_TICKER_MAP: Record<CurrencyPair, string> = {
   'TCS': 'TCS.NS',
   'HDFC BANK': 'HDFCBANK.NS',
   'INFY': 'INFY.NS',
+  'US30': '^DJI',
+  'NAS100': '^IXIC',
+  'SPX500': '^GSPC',
   'BTC/USD': 'BTC-USD',
   'ETH/USD': 'ETH-USD',
   'NVDA': 'NVDA',
@@ -194,6 +219,7 @@ export function isIndianSymbol(symbol: string): boolean {
   return (
     s.includes('NIFTY') ||
     s.includes('/INR') ||
+    s === 'MCX_GOLD' ||
     s === 'RELIANCE' ||
     s === 'TCS' ||
     s === 'HDFC BANK' ||
@@ -255,6 +281,7 @@ export function generateCandles(pair: CurrencyPair, timeframe: TimeFrame, count:
   const isIndianStock = pair === 'RELIANCE' || pair === 'TCS' || pair === 'HDFC BANK' || pair === 'INFY';
   const isRupeePair = pair.includes('/INR');
   const isGold = pair === 'XAU/USD';
+  const isMcxGold = pair === 'MCX_GOLD';
   const isSilver = pair === 'XAG/USD';
   const isPlatinum = pair === 'XPT/USD';
   const isCopper = pair === 'COPPER';
@@ -270,9 +297,12 @@ export function generateCandles(pair: CurrencyPair, timeframe: TimeFrame, count:
   } else if (isIndianStock) {
     pip = 0.05;
     volatility = basePrice * 0.0025; // ~5-10 INR
+  } else if (isMcxGold) {
+    pip = 1.0;
+    volatility = basePrice * 0.0014; // ~110 INR
   } else if (isCryptoOrUsEquity) {
-    pip = pair === 'BTC/USD' ? 1.0 : pair === 'ETH/USD' ? 0.5 : 0.05;
-    volatility = basePrice * 0.0022;
+    pip = pair === 'BTC/USD' || pair === 'US30' ? 1.0 : pair === 'ETH/USD' || pair === 'NAS100' || pair === 'SPX500' ? 0.25 : 0.05;
+    volatility = basePrice * (pair === 'US30' || pair === 'NAS100' || pair === 'SPX500' ? 0.0015 : 0.0022);
   } else if (isGold) {
     pip = 0.10;
     volatility = 3.80; // ~$3.80 per gold candle matching OANDA spot gold

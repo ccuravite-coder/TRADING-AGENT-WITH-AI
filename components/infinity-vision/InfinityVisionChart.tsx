@@ -568,6 +568,7 @@ export const InfinityVisionChart: React.FC<InfinityVisionChartProps> = ({
         avwap: indicatorOverlay?.avwapSeries?.[indicatorOverlay.avwapSeries.length - 1],
         avwapUpper: indicatorOverlay?.avwapUpper,
         avwapLower: indicatorOverlay?.avwapLower,
+        zones: indicatorOverlay?.zones,
       },
       drawings: drawnElements,
       inProgressDrawing,

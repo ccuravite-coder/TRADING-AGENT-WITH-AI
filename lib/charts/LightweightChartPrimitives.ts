@@ -494,7 +494,7 @@ class QriOverlayPaneRenderer implements ISeriesPrimitivePaneRenderer {
     if (!data || data.candles.length < 4 || !this.chart || !this.series) return;
 
     target.useMediaCoordinateSpace(({ context: ctx, mediaSize }) => {
-      const { width } = mediaSize;
+      const { width, height } = mediaSize;
       const isDark = data.theme === 'dark';
       const va = data.visionAtlas;
       const dec = Math.min(8, Math.max(0, data.priceDecimals || 2));
@@ -675,6 +675,89 @@ class QriOverlayPaneRenderer implements ISeriesPrimitivePaneRenderer {
             ctx.fillStyle = ez.direction === 'BUY' ? '#10b981' : '#f43f5e';
             ctx.fillText(`SWEEP ${ez.structuralAnchorLabel} @ ${ez.sweepLevel.toFixed(dec)}`, 8, Math.max(12, ySweep - 4));
           }
+        }
+      }
+
+      // 3B. Indicator Engine Real-Time Institutional Zones (OB, FVG, OTE, BSL/SSL, AVWAP ±1σ & Confluence Label)
+      const indOv = data.indicatorOverlay;
+      if (indOv?.enabled) {
+        const zones = indOv.primarySignal?.zones || indOv.zones;
+        const startZoneX = this.toX(Math.max(0, n - 24), width) ?? 80;
+        const endZoneX = width - 4;
+        const boxW = Math.max(40, endZoneX - startZoneX);
+
+        if (zones) {
+          // Validated Bullish / Bearish Order Block shaded zone
+          const obHi = indOv.primarySignal?.direction === 'SELL' ? zones.bearObHigh : zones.bullObHigh;
+          const obLo = indOv.primarySignal?.direction === 'SELL' ? zones.bearObLow : zones.bullObLow;
+          const isSell = indOv.primarySignal?.direction === 'SELL';
+          const yOb1 = this.toY(obHi);
+          const yOb2 = this.toY(obLo);
+          if (yOb1 !== null && yOb2 !== null) {
+            const ry = Math.min(yOb1, yOb2);
+            const rh = Math.max(4, Math.abs(yOb2 - yOb1));
+            ctx.fillStyle = isSell ? 'rgba(244, 63, 94, 0.14)' : 'rgba(168, 85, 247, 0.14)';
+            ctx.fillRect(startZoneX, ry, boxW, rh);
+            ctx.strokeStyle = isSell ? 'rgba(244, 63, 94, 0.65)' : 'rgba(168, 85, 247, 0.65)';
+            ctx.lineWidth = 1;
+            ctx.strokeRect(startZoneX, ry, boxW, rh);
+            ctx.fillStyle = isSell ? '#fb7185' : '#c084fc';
+            ctx.fillText(
+              `${isSell ? 'BEAR OB / SUPPLY' : 'BULL OB / DEMAND'} (${obLo.toFixed(dec)}-${obHi.toFixed(dec)})`,
+              startZoneX + 4,
+              Math.max(12, ry - 3)
+            );
+          }
+
+          // Fair Value Gap / OTE Fib (0.618 - 0.786) Imbalance Zone
+          const yOte1 = this.toY(zones.oteHigh);
+          const yOte2 = this.toY(zones.oteLow);
+          if (yOte1 !== null && yOte2 !== null) {
+            const ry = Math.min(yOte1, yOte2);
+            const rh = Math.max(3, Math.abs(yOte2 - yOte1));
+            ctx.fillStyle = 'rgba(34, 211, 238, 0.09)';
+            ctx.fillRect(startZoneX, ry, boxW, rh);
+            ctx.fillStyle = 'rgba(34, 211, 238, 0.85)';
+            ctx.fillText('OTE 0.618-0.786 / FVG', startZoneX + 4, ry + Math.min(rh, 11));
+          }
+
+          // BSL / SSL Institutional Liquidity Pool Dashed Lines
+          const yBsl = this.toY(zones.bslLevel);
+          if (yBsl !== null) {
+            ctx.beginPath();
+            ctx.setLineDash([4, 4]);
+            ctx.strokeStyle = 'rgba(245, 158, 11, 0.65)';
+            ctx.lineWidth = 1;
+            ctx.moveTo(startZoneX, yBsl);
+            ctx.lineTo(endZoneX, yBsl);
+            ctx.stroke();
+            ctx.setLineDash([]);
+            ctx.fillStyle = '#fbbf24';
+            ctx.fillText(`BSL LIQUIDITY ${zones.bslLevel.toFixed(dec)}`, startZoneX + 4, Math.max(12, yBsl - 4));
+          }
+          const ySsl = this.toY(zones.sslLevel);
+          if (ySsl !== null) {
+            ctx.beginPath();
+            ctx.setLineDash([4, 4]);
+            ctx.strokeStyle = 'rgba(16, 185, 129, 0.65)';
+            ctx.lineWidth = 1;
+            ctx.moveTo(startZoneX, ySsl);
+            ctx.lineTo(endZoneX, ySsl);
+            ctx.stroke();
+            ctx.setLineDash([]);
+            ctx.fillStyle = '#34d399';
+            ctx.fillText(`SSL LIQUIDITY ${zones.sslLevel.toFixed(dec)}`, startZoneX + 4, Math.min(height - 6, ySsl + 11));
+          }
+        }
+
+        // Top-Left Confluence Overlay HUD Badge directly on Canvas
+        if (indOv.primarySignal) {
+          const ps = indOv.primarySignal;
+          const badge = `[${ps.calibratedStrategyCode}] ${ps.direction} • ${ps.grade} (${ps.confluenceScore}/100) • 2P WR ${ps.calibratedWinRatePct}% • RR 1:${ps.riskReward}`;
+          ctx.fillStyle = 'rgba(15, 23, 42, 0.82)';
+          ctx.fillRect(8, 8, Math.min(width - 16, ctx.measureText(badge).width + 14), 18);
+          ctx.fillStyle = ps.direction === 'BUY' ? '#34d399' : '#fb7185';
+          ctx.fillText(badge, 14, 20);
         }
       }
 

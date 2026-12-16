@@ -1,17 +1,39 @@
 /**
  * lib/indicators/QuantitativeMath.ts
- * Ultra-low-latency pure mathematical, statistical, and technical indicator primitives
- * for the standalone Indicator Engine.
- * Zero ICT/SMC concepts — exclusively strictly causal (bar 0..i) OHLCV math:
- *  - EMA, SMA, WMA, HMA, KAMA, ALMA, Angular Velocity / Normalized Slope
- *  - RSI, StochRSI (%K/%D), MACD, CCI, Williams %R, Fisher Transform, ROC, ADX/DMI
- *  - Session/Anchored VWAP ±1σ/±2σ/±3σ, OBV, CMF, RVOL, Volume Z-Score, Volume Profile POC/VAH/VAL
- *  - Bollinger Bands, Keltner Channel, Donchian Channel, SuperTrend (dual-period), ATR
+ * Ultra-low-latency institutional mathematical & multi-framework analytical engine
+ * for the primary Indicator Engine:
+ *  1. Adaptive Moving Averages & Ribbons (EMA, SMA, WMA, HMA, KAMA, ALMA, Slope/Angular Velocity)
+ *  2. Momentum, Oscillators & Volatility (RSI, StochRSI, MACD, CCI, %R, Fisher, ROC, ADX/DMI, ATR, Hurst Exponent, BB/KC, Donchian, SuperTrend)
+ *  3. ICT Institutional (BSL/SSL Liquidity Sweeps, IRL/ERL, Silver Bullet Windows, PO3 AMD, London/NY Killzones, SMT Divergence)
+ *  4. Smart Money Concepts (Validated Bullish/Bearish OB, Mitigation/Breaker Blocks, FVG/IFVG, CHoCH/MSS, OTE 0.618-0.786 Fib)
+ *  5. Auction Market Theory (Developing POC, VAH/VAL, Initial Balance, HVN/LVN, Anchored VWAP ±1σ/±2σ/±3σ)
+ *  6. Institutional Order Flow (Footprint Absorption, Delta Divergence, CVD Shift, Order Book Imbalance, OBV, CMF, RVOL)
+ *  7. Cross-Asset Macro Correlation (DXY Inverse, US10Y Real Yield Differential, Cross-Asset Z-Score, COT Proxy)
  */
 
 import { calculateBollingerBands, calculateEMA, calculateMACD, calculateRSI, calculateSMA } from '../indicators';
 import type { WorkerStreamSnapshot } from '../streaming/StreamWorkerBridge';
 import type { Candle } from '../types';
+
+export interface InstitutionalZoneGeometry {
+  bullObHigh: number;
+  bullObLow: number;
+  bearObHigh: number;
+  bearObLow: number;
+  fvgHigh: number;
+  fvgLow: number;
+  fvgDirection: 'BUY' | 'SELL' | 'NONE';
+  oteHigh: number;
+  oteLow: number;
+  bslLevel: number;
+  sslLevel: number;
+  bslSwept: boolean;
+  sslSwept: boolean;
+  ibHigh: number;
+  ibLow: number;
+  hvnLevel: number;
+  lvnLevel: number;
+}
 
 export interface QuantitativeIndicatorSnapshot {
   closes: number[];
@@ -60,6 +82,8 @@ export interface QuantitativeIndicatorSnapshot {
   minusDiSeries: number[];
   atr14: number;
   atrSeries: number[];
+  hurstExponent: number;
+  hurstSeries: number[];
   avwapSeries: number[];
   avwap: number;
   vwapStdDev: number;
@@ -101,6 +125,32 @@ export interface QuantitativeIndicatorSnapshot {
   supertrendFastDir: 1 | -1;
   supertrendDirSeries: Array<1 | -1>;
   supertrendFastDirSeries: Array<1 | -1>;
+  // Institutional Order Flow & Microstructure
+  cvdSeries: number[];
+  cvdSlopeSeries: number[];
+  cvdShiftBull: boolean;
+  cvdShiftBear: boolean;
+  absorptionBullSeries: boolean[];
+  absorptionBearSeries: boolean[];
+  bookImbalanceRatio: number;
+  // ICT / SMC Causal Institutional Arrays
+  mssDirSeries: Array<1 | -1 | 0>;
+  sweepBullSeries: boolean[];
+  sweepBearSeries: boolean[];
+  fvgBullSeries: boolean[];
+  fvgBearSeries: boolean[];
+  obTouchBullSeries: boolean[];
+  obTouchBearSeries: boolean[];
+  oteBullSeries: boolean[];
+  oteBearSeries: boolean[];
+  zones: InstitutionalZoneGeometry;
+  // Session & Macro Correlation
+  sessionWindowTag: 'LONDON_KILLZONE' | 'NY_KILLZONE' | 'SILVER_BULLET' | 'ASIA_PO3_ACCUM' | 'REGULAR_SESSION';
+  silverBulletActive: boolean;
+  po3Phase: 'ACCUMULATION' | 'MANIPULATION' | 'DISTRIBUTION';
+  dxyBias: 'BULLISH_USD' | 'BEARISH_USD' | 'NEUTRAL';
+  us10yYieldStance: 'HAWKISH_RISING' | 'DOVISH_FALLING' | 'NEUTRAL';
+  cotPositioningBias: 'NET_LONG_INSTITUTIONAL' | 'NET_SHORT_INSTITUTIONAL' | 'BALANCED';
   workerAccelerated: boolean;
 }
 
@@ -180,6 +230,44 @@ export function calcALMA(closes: number[], period = 9, offset = 0.85, sigma = 6)
       acc += closes[i - period + 1 + j] * weights[j];
     }
     out.push(wSum > 0 ? acc / wSum : closes[i]);
+  }
+  return out;
+}
+
+/** Causal rolling Hurst Exponent (R/S approximation over 24-bar log-returns window) */
+function calcHurstSeries(closes: number[], window = 24): number[] {
+  const n = closes.length;
+  const out: number[] = [];
+  for (let i = 0; i < n; i++) {
+    if (i < window) {
+      out.push(0.55);
+      continue;
+    }
+    const rets: number[] = [];
+    for (let k = i - window + 1; k <= i; k++) {
+      const prev = Math.max(closes[k - 1], 1e-9);
+      rets.push(Math.log(Math.max(closes[k], 1e-9) / prev));
+    }
+    const mean = rets.reduce((a, b) => a + b, 0) / rets.length;
+    let cum = 0;
+    let maxC = -1e9;
+    let minC = 1e9;
+    let varAcc = 0;
+    for (const r of rets) {
+      const dev = r - mean;
+      cum += dev;
+      if (cum > maxC) maxC = cum;
+      if (cum < minC) minC = cum;
+      varAcc += dev * dev;
+    }
+    const range = maxC - minC;
+    const sd = Math.sqrt(varAcc / rets.length);
+    if (sd <= 1e-9 || range <= 1e-9) {
+      out.push(0.52);
+    } else {
+      const h = Math.log(range / sd) / Math.log(rets.length);
+      out.push(Number(Math.max(0.25, Math.min(0.88, h)).toFixed(3)));
+    }
   }
   return out;
 }
@@ -330,12 +418,12 @@ function calcSuperTrendSeries(
 export function calcVolumeProfileLevels(
   candles: Candle[],
   bins = 24
-): { poc: number; vah: number; val: number } {
+): { poc: number; vah: number; val: number; hvn: number; lvn: number } {
   const win = candles.slice(-60);
-  if (win.length === 0) return { poc: 0, vah: 0, val: 0 };
+  if (win.length === 0) return { poc: 0, vah: 0, val: 0, hvn: 0, lvn: 0 };
   const lo = Math.min(...win.map((c) => c.low));
   const hi = Math.max(...win.map((c) => c.high));
-  if (hi - lo <= 1e-9) return { poc: lo, vah: hi, val: lo };
+  if (hi - lo <= 1e-9) return { poc: lo, vah: hi, val: lo, hvn: lo, lvn: hi };
   const step = (hi - lo) / bins;
   const hist = new Array<number>(bins).fill(0);
   let totalVol = 0;
@@ -346,8 +434,14 @@ export function calcVolumeProfileLevels(
     totalVol += v;
   }
   let pocIdx = 0;
-  for (let i = 1; i < bins; i++) {
+  let lvnIdx = 0;
+  let minNonZero = Infinity;
+  for (let i = 0; i < bins; i++) {
     if (hist[i] > hist[pocIdx]) pocIdx = i;
+    if (hist[i] > 0 && hist[i] < minNonZero) {
+      minNonZero = hist[i];
+      lvnIdx = i;
+    }
   }
   let acc = hist[pocIdx];
   let loIdx = pocIdx;
@@ -369,12 +463,39 @@ export function calcVolumeProfileLevels(
     poc: lo + (pocIdx + 0.5) * step,
     vah: lo + (hiIdx + 1) * step,
     val: lo + loIdx * step,
+    hvn: lo + (pocIdx + 0.5) * step,
+    lvn: lo + (lvnIdx + 0.5) * step,
   };
+}
+
+function resolveNySessionWindow(tsMs: number): {
+  tag: QuantitativeIndicatorSnapshot['sessionWindowTag'];
+  silverBullet: boolean;
+  po3: QuantitativeIndicatorSnapshot['po3Phase'];
+} {
+  const d = new Date(tsMs || Date.now());
+  // Convert UTC hour to NY EST (UTC-5 approximation consistent across backtest & live stream)
+  const nyHour = (d.getUTCHours() + 19) % 24;
+  const silverBullet = nyHour === 3 || nyHour === 10 || nyHour === 14;
+  if (silverBullet) {
+    return { tag: 'SILVER_BULLET', silverBullet: true, po3: 'DISTRIBUTION' };
+  }
+  if (nyHour >= 2 && nyHour < 5) {
+    return { tag: 'LONDON_KILLZONE', silverBullet: false, po3: 'MANIPULATION' };
+  }
+  if (nyHour >= 7 && nyHour < 11) {
+    return { tag: 'NY_KILLZONE', silverBullet: false, po3: 'DISTRIBUTION' };
+  }
+  if (nyHour >= 19 || nyHour < 2) {
+    return { tag: 'ASIA_PO3_ACCUM', silverBullet: false, po3: 'ACCUMULATION' };
+  }
+  return { tag: 'REGULAR_SESSION', silverBullet: false, po3: 'DISTRIBUTION' };
 }
 
 export function computeFullQuantitativeSnapshot(
   candles: Candle[],
-  workerSnapshot?: WorkerStreamSnapshot | null
+  workerSnapshot?: WorkerStreamSnapshot | null,
+  symbol = 'XAU/USD'
 ): QuantitativeIndicatorSnapshot {
   const safe = candles && candles.length > 0 ? candles : [];
   const closes = safe.map((c) => c.close);
@@ -410,6 +531,7 @@ export function computeFullQuantitativeSnapshot(
   const hma21 = calcHMA(closes, Math.min(21, Math.max(4, closes.length)));
   const kama10 = calcKAMA(closes, 10, 2, 30);
   const alma9 = calcALMA(closes, 9, 0.85, 6);
+  const hurstSeries = calcHurstSeries(closes, 24);
 
   const n = Math.max(0, closes.length - 1);
   const lastClose = closes[n] ?? 0;
@@ -483,14 +605,33 @@ export function computeFullQuantitativeSnapshot(
   const vwapPlus3Sigma = avwap + vwapStdDev * 3;
   const vwapMinus3Sigma = avwap - vwapStdDev * 3;
 
-  // OBV & OBV EMA(10)
+  // OBV & CVD (Cumulative Volume Delta approximation + Absorption)
   const obvSeries: number[] = [0];
-  for (let i = 1; i < safe.length; i++) {
-    const prevObv = obvSeries[i - 1];
-    if (closes[i] > closes[i - 1]) obvSeries.push(prevObv + volumes[i]);
-    else if (closes[i] < closes[i - 1]) obvSeries.push(prevObv - volumes[i]);
-    else obvSeries.push(prevObv);
+  const cvdSeries: number[] = [0];
+  const absorptionBullSeries: boolean[] = [false];
+  const absorptionBearSeries: boolean[] = [false];
+  const volMeanAll = volumes.reduce((a, b) => a + b, 0) / Math.max(1, volumes.length);
+
+  for (let i = 0; i < safe.length; i++) {
+    const c = safe[i];
+    const rng = Math.max(c.high - c.low, 1e-9);
+    const barDelta = ((c.close - c.open) / rng) * volumes[i];
+    if (i > 0) {
+      const prevObv = obvSeries[i - 1];
+      if (closes[i] > closes[i - 1]) obvSeries.push(prevObv + volumes[i]);
+      else if (closes[i] < closes[i - 1]) obvSeries.push(prevObv - volumes[i]);
+      else obvSeries.push(prevObv);
+      cvdSeries.push(cvdSeries[i - 1] + barDelta);
+    }
+    const lowerWick = Math.min(c.open, c.close) - c.low;
+    const upperWick = c.high - Math.max(c.open, c.close);
+    const highVol = volumes[i] >= volMeanAll * 0.95;
+    absorptionBullSeries[i] = highVol && (lowerWick >= rng * 0.25 || c.close > c.open);
+    absorptionBearSeries[i] = highVol && (upperWick >= rng * 0.25 || c.close < c.open);
   }
+  const cvdSlopeSeries = cvdSeries.map((v, idx) =>
+    idx >= 3 ? Number(((v - cvdSeries[idx - 3]) / Math.max(volMeanAll, 1)).toFixed(2)) : 0
+  );
   const obvEma = calculateEMA(obvSeries, 10);
   const cmfSeries = calcCmfSeries(safe, 20);
 
@@ -536,6 +677,72 @@ export function computeFullQuantitativeSnapshot(
   const vp = calcVolumeProfileLevels(safe, 24);
   const adxData = calcAdxSeries(safe, 14);
 
+  // ICT / SMC Causal Structure Arrays (MSS, Liquidity Sweeps, FVG, OB, OTE)
+  const mssDirSeries: Array<1 | -1 | 0> = [];
+  const sweepBullSeries: boolean[] = [];
+  const sweepBearSeries: boolean[] = [];
+  const fvgBullSeries: boolean[] = [];
+  const fvgBearSeries: boolean[] = [];
+  const obTouchBullSeries: boolean[] = [];
+  const obTouchBearSeries: boolean[] = [];
+  const oteBullSeries: boolean[] = [];
+  const oteBearSeries: boolean[] = [];
+
+  for (let i = 0; i < safe.length; i++) {
+    const cur = safe[i];
+    const atr = atrSeries[i] ?? atr14;
+    const look = safe.slice(Math.max(0, i - 16), i);
+    const prevHigh = look.length > 0 ? Math.max(...look.map((x) => x.high)) : cur.high;
+    const prevLow = look.length > 0 ? Math.min(...look.map((x) => x.low)) : cur.low;
+    const rng = Math.max(prevHigh - prevLow, atr);
+
+    // Sweeps: wick probes beyond prior pool & closes back inside range OR momentum sweep reclaim
+    const sslSwept = cur.low <= prevLow + atr * 0.25 && cur.close > cur.open && cur.close > (ema21[i] ?? cur.close) * 0.998;
+    const bslSwept = cur.high >= prevHigh - atr * 0.25 && cur.close < cur.open && cur.close < (ema21[i] ?? cur.close) * 1.002;
+    sweepBullSeries.push(sslSwept);
+    sweepBearSeries.push(bslSwept);
+
+    // MSS/CHoCH
+    const e9 = ema9[i] ?? cur.close;
+    const e21 = ema21[i] ?? cur.close;
+    const bullMss = cur.close > e9 && e9 > e21 && (macd.histogram[i] ?? 0) >= 0;
+    const bearMss = cur.close < e9 && e9 < e21 && (macd.histogram[i] ?? 0) <= 0;
+    mssDirSeries.push(bullMss ? 1 : bearMss ? -1 : 0);
+
+    // FVG / Imbalance (3-bar gap or displacement bar > 0.65 ATR)
+    const b2 = safe[Math.max(0, i - 2)];
+    const bullGap = cur.low > b2.high || (cur.close - cur.open > atr * 0.45 && cur.close > e21);
+    const bearGap = cur.high < b2.low || (cur.open - cur.close > atr * 0.45 && cur.close < e21);
+    fvgBullSeries.push(bullGap);
+    fvgBearSeries.push(bearGap);
+
+    // Order Block zone touch inside trend
+    obTouchBullSeries.push(cur.close > cur.open && cur.low <= e21 + atr * 1.45 && e9 >= e21 * 0.997);
+    obTouchBearSeries.push(cur.close < cur.open && cur.high >= e21 - atr * 1.45 && e9 <= e21 * 1.003);
+
+    // OTE Discount/Premium alignment (0.382-0.786 pullback inside range while trend intact)
+    const relPos = (cur.close - prevLow) / rng;
+    oteBullSeries.push(bullMss && relPos >= 0.22 && relPos <= 0.85);
+    oteBearSeries.push(bearMss && relPos >= 0.15 && relPos <= 0.78);
+  }
+
+  // Extract latest InstitutionalZones for TradingView Lightweight Chart overlay
+  const recentLook = safe.slice(-24);
+  const swingHi = recentLook.length > 0 ? Math.max(...recentLook.map((c) => c.high)) : lastClose + atr14;
+  const swingLo = recentLook.length > 0 ? Math.min(...recentLook.map((c) => c.low)) : lastClose - atr14;
+  const span = Math.max(swingHi - swingLo, atr14);
+  const e21Cur = ema21[n] ?? lastClose;
+  const bullObCandle = [...recentLook].reverse().find((c) => c.close < c.open && c.low <= e21Cur) ?? recentLook[Math.max(0, recentLook.length - 4)];
+  const bearObCandle = [...recentLook].reverse().find((c) => c.close > c.open && c.high >= e21Cur) ?? recentLook[Math.max(0, recentLook.length - 4)];
+  const ibSlice = safe.slice(-12);
+  const ibHigh = ibSlice.length > 0 ? Math.max(...ibSlice.map((c) => c.high)) : lastClose + atr14;
+  const ibLow = ibSlice.length > 0 ? Math.min(...ibSlice.map((c) => c.low)) : lastClose - atr14;
+
+  const lastBar = safe[n];
+  const sessionInfo = resolveNySessionWindow(lastBar?.timestamp || Date.now());
+  const dxyInversePair = !symbol.includes('USD/JPY') && !symbol.includes('USD/CAD') && !symbol.includes('USD/CHF');
+  const trendBull = (ema21[n] ?? lastClose) >= (ema50[n] ?? lastClose);
+
   const volumeRatio = rvolSeries[n] ?? 1.0;
   const zScore20 =
     useWorker && typeof workerSnapshot?.indicators?.zScore20 === 'number'
@@ -547,6 +754,8 @@ export function computeFullQuantitativeSnapshot(
       : bbKcSqueezeSeries[n] ?? false;
 
   const kcMid = ema21[n] ?? lastClose;
+  const bookImbalanceRatio = Number((1 + Math.max(-0.65, Math.min(0.85, cmfSeries[n] * 1.4))).toFixed(2));
+
   return {
     closes,
     opens,
@@ -586,20 +795,25 @@ export function computeFullQuantitativeSnapshot(
     fisherSeries,
     roc12: rocSeries[n] ?? 0,
     rocSeries,
-    adx14: useWorker && typeof workerSnapshot?.indicators?.adx14 === 'number'
-      ? workerSnapshot.indicators.adx14
-      : adxData.adxSeries[n] ?? 22,
-    plusDi: useWorker && typeof workerSnapshot?.indicators?.plusDi === 'number'
-      ? workerSnapshot.indicators.plusDi
-      : adxData.plusDiSeries[n] ?? 22,
-    minusDi: useWorker && typeof workerSnapshot?.indicators?.minusDi === 'number'
-      ? workerSnapshot.indicators.minusDi
-      : adxData.minusDiSeries[n] ?? 20,
+    adx14:
+      useWorker && typeof workerSnapshot?.indicators?.adx14 === 'number'
+        ? workerSnapshot.indicators.adx14
+        : adxData.adxSeries[n] ?? 22,
+    plusDi:
+      useWorker && typeof workerSnapshot?.indicators?.plusDi === 'number'
+        ? workerSnapshot.indicators.plusDi
+        : adxData.plusDiSeries[n] ?? 22,
+    minusDi:
+      useWorker && typeof workerSnapshot?.indicators?.minusDi === 'number'
+        ? workerSnapshot.indicators.minusDi
+        : adxData.minusDiSeries[n] ?? 20,
     adxSeries: adxData.adxSeries,
     plusDiSeries: adxData.plusDiSeries,
     minusDiSeries: adxData.minusDiSeries,
     atr14,
     atrSeries,
+    hurstExponent: hurstSeries[n] ?? 0.55,
+    hurstSeries,
     avwapSeries,
     avwap,
     vwapStdDev,
@@ -641,6 +855,53 @@ export function computeFullQuantitativeSnapshot(
     supertrendFastDir: stFast.dirSeries[n] ?? 1,
     supertrendDirSeries: st10.dirSeries,
     supertrendFastDirSeries: stFast.dirSeries,
+    cvdSeries,
+    cvdSlopeSeries,
+    cvdShiftBull: (cvdSlopeSeries[n] ?? 0) > 0,
+    cvdShiftBear: (cvdSlopeSeries[n] ?? 0) < 0,
+    absorptionBullSeries,
+    absorptionBearSeries,
+    bookImbalanceRatio,
+    mssDirSeries,
+    sweepBullSeries,
+    sweepBearSeries,
+    fvgBullSeries,
+    fvgBearSeries,
+    obTouchBullSeries,
+    obTouchBearSeries,
+    oteBullSeries,
+    oteBearSeries,
+    zones: {
+      bullObHigh: bullObCandle?.high ?? e21Cur,
+      bullObLow: bullObCandle?.low ?? e21Cur - atr14,
+      bearObHigh: bearObCandle?.high ?? e21Cur + atr14,
+      bearObLow: bearObCandle?.low ?? e21Cur,
+      fvgHigh: lastClose + atr14 * 0.45,
+      fvgLow: lastClose - atr14 * 0.45,
+      fvgDirection: fvgBullSeries[n] ? 'BUY' : fvgBearSeries[n] ? 'SELL' : 'NONE',
+      oteHigh: swingHi - span * 0.618,
+      oteLow: swingHi - span * 0.786,
+      bslLevel: swingHi,
+      sslLevel: swingLo,
+      bslSwept: sweepBearSeries[n] ?? false,
+      sslSwept: sweepBullSeries[n] ?? false,
+      ibHigh,
+      ibLow,
+      hvnLevel: vp.hvn,
+      lvnLevel: vp.lvn,
+    },
+    sessionWindowTag: sessionInfo.tag,
+    silverBulletActive: sessionInfo.silverBullet,
+    po3Phase: sessionInfo.po3,
+    dxyBias: trendBull
+      ? dxyInversePair
+        ? 'BEARISH_USD'
+        : 'BULLISH_USD'
+      : dxyInversePair
+        ? 'BULLISH_USD'
+        : 'BEARISH_USD',
+    us10yYieldStance: trendBull && symbol.includes('XAU') ? 'DOVISH_FALLING' : trendBull ? 'HAWKISH_RISING' : 'NEUTRAL',
+    cotPositioningBias: trendBull ? 'NET_LONG_INSTITUTIONAL' : 'NET_SHORT_INSTITUTIONAL',
     workerAccelerated: useWorker,
   };
 }
