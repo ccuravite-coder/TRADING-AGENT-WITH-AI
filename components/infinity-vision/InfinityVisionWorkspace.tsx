@@ -21,6 +21,7 @@ import {
   DEFAULT_INSTITUTIONAL_PINE_SCRIPTS,
   type PineScriptDefinition,
 } from '@/lib/indicators/PineScriptRuntime';
+import { indicatorPerformanceAuditor } from '@/lib/indicators/IndicatorPerformanceAuditor';
 import { LiquidityHeatmapModal } from './LiquidityHeatmapModal';
 import { IndicatorsModal } from './IndicatorsModal';
 import { ScenariosAndZonesSidebar } from './ScenariosAndZonesSidebar';
@@ -898,6 +899,10 @@ export const InfinityVisionWorkspace: React.FC<InfinityVisionWorkspaceProps> = (
             setLiveCandles((prev) => [...prev]);
           },
           onDispatchMt5Signal: handleDispatchIndicatorToMt5,
+          onTriggerSecondaryRecalibration: () => {
+            indicatorPerformanceAuditor.triggerManualSecondaryRecalibration();
+            setIndicatorStrategies((prev) => [...prev]);
+          },
         }}
         theme={theme}
         onToggleTheme={handleToggleTheme}
@@ -997,6 +1002,66 @@ export const InfinityVisionWorkspace: React.FC<InfinityVisionWorkspaceProps> = (
               }}
               onUnlockSetup={() => {
                 unlockVisionSetup(selectedPair, strategySummary.primarySetup!.strategyId);
+                setLiveCandles((prev) => [...prev]);
+              }}
+            />
+          </VisionErrorBoundary>
+        </div>
+      )}
+
+      {/* Standalone Indicator Engine Actionable Trade Credential Card (>100 2-Pass Calibrated KB) */}
+      {indicatorSummary.enabled && indicatorSummary.primarySignal && (
+        <div
+          className={`px-3.5 py-2 border-b ${
+            theme === 'light' ? 'bg-purple-50/70 border-purple-200' : 'bg-terminal-950/95 border-purple-500/35'
+          }`}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5 text-[10px] font-mono">
+            <span className="font-bold text-purple-400">
+              INDICATOR ENGINE CREDENTIAL [{indicatorSummary.primarySignal.calibratedStrategyCode}] • {indicatorSummary.primarySignal.matchedRuleCount}/{indicatorSummary.kbSummary.activeCount} KB Aligned
+            </span>
+            <span className="text-slate-400">
+              2-Pass WR: <strong className="text-emerald-400">{indicatorSummary.primarySignal.pass1WinRatePct}% / {indicatorSummary.primarySignal.pass2WinRatePct}%</strong> • Anchor: {indicatorSummary.primarySignal.stopAnchorBasis}
+            </span>
+          </div>
+          {indicatorSummary.primarySignal.deteriorationAlert && (
+            <div className="mb-1.5 px-2 py-1 rounded bg-amber-500/15 border border-amber-500/40 text-amber-300 text-[10px] font-mono">
+              {indicatorSummary.primarySignal.deteriorationAlert}
+            </div>
+          )}
+          <VisionErrorBoundary
+            title="Indicator Engine Workspace Credential Card"
+            theme={theme}
+            resetKey={`${selectedPair}-${selectedTf}-${indicatorSummary.primarySignal.id}`}
+            compact
+          >
+            <InteractiveEntryCard
+              symbol={selectedPair}
+              timeframe={strategyDataScope === 'HISTORICAL_60D' ? '1d' : selectedTf}
+              direction={indicatorSummary.primarySignal.direction}
+              grade={indicatorSummary.primarySignal.grade}
+              score={indicatorSummary.primarySignal.confluenceScore}
+              strategyLabel={`${indicatorSummary.primarySignal.strategyLabel} (${indicatorSummary.primarySignal.calibratedWinRatePct}% 2P WR)`}
+              modeBadge="SINGLE_STRATEGY"
+              entryPrice={indicatorSummary.primarySignal.entryPrice}
+              stopLoss={indicatorSummary.primarySignal.currentStopLoss}
+              takeProfit={indicatorSummary.primarySignal.singleTarget}
+              riskReward={indicatorSummary.primarySignal.riskReward}
+              priceDecimals={workspacePriceDecimals}
+              candles={strategyCandlesSource}
+              liveBid={liveBid}
+              liveAsk={liveAsk}
+              factors={indicatorSummary.primarySignal.factors}
+              rationale={`${indicatorSummary.primarySignal.rationale} MTF: ${indicatorSummary.primarySignal.mtfAlignmentSummary} • Profit Lock: +${indicatorSummary.primarySignal.lockedProfitR}R (${indicatorSummary.primarySignal.activeInvalidationCriteria}).`}
+              theme={theme}
+              isLocked={indicatorSummary.primarySignal.isLocked}
+              compact={true}
+              onLockSetup={() => {
+                lockIndicatorSignal(selectedPair, indicatorSummary.primarySignal!);
+                setLiveCandles((prev) => [...prev]);
+              }}
+              onUnlockSetup={() => {
+                unlockIndicatorSignal(selectedPair);
                 setLiveCandles((prev) => [...prev]);
               }}
             />

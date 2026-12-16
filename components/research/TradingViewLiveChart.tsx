@@ -77,6 +77,8 @@ import {
   DEFAULT_INSTITUTIONAL_PINE_SCRIPTS,
   type PineScriptDefinition,
 } from '@/lib/indicators/PineScriptRuntime';
+import { indicatorPerformanceAuditor } from '@/lib/indicators/IndicatorPerformanceAuditor';
+import { InteractiveEntryCard } from '../charts/InteractiveEntryCard';
 import {
   EntryZoneCategory,
   EntryZoneSetup,
@@ -1111,6 +1113,10 @@ export const ChartJsResearchChart: React.FC<TradingViewLiveChartProps> = memo(({
               }
               onLockSignal={(sig) => lockIndicatorSignal(canonicalSymbol, sig)}
               onUnlockSignal={() => unlockIndicatorSignal(canonicalSymbol)}
+              onTriggerSecondaryRecalibration={() => {
+                indicatorPerformanceAuditor.triggerManualSecondaryRecalibration();
+                setIndicatorStrategies((prev) => [...prev]);
+              }}
             />
 
             <button
@@ -1405,6 +1411,49 @@ export const ChartJsResearchChart: React.FC<TradingViewLiveChartProps> = memo(({
                 </button>
               ))}
             </div>
+          </div>
+        )}
+
+        {/* Actionable Indicator Engine Trade Credential Card when live confluence matches */}
+        {indicatorSummary.enabled && indicatorSummary.primarySignal && (
+          <div className="px-3 py-1.5 border-b border-purple-500/35 bg-terminal-950/95 shrink-0">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-1 text-[10px] font-mono">
+              <span className="font-bold text-purple-300">
+                INDICATOR ENGINE CREDENTIAL [{indicatorSummary.primarySignal.calibratedStrategyCode}] • {indicatorSummary.primarySignal.matchedRuleCount}/{indicatorSummary.kbSummary.activeCount} KB Aligned
+              </span>
+              <span className="text-slate-400">
+                2P WR: <strong className="text-emerald-400">{indicatorSummary.primarySignal.pass1WinRatePct}% / {indicatorSummary.primarySignal.pass2WinRatePct}%</strong>
+              </span>
+            </div>
+            <VisionErrorBoundary
+              title="Research Chart Indicator Credential"
+              theme={theme}
+              resetKey={`${canonicalSymbol}-${timeframe}-${indicatorSummary.primarySignal.id}`}
+              compact
+            >
+              <InteractiveEntryCard
+                symbol={canonicalSymbol}
+                timeframe={strategyDataScope === 'HISTORICAL_60D' ? '1d' : timeframe}
+                direction={indicatorSummary.primarySignal.direction}
+                grade={indicatorSummary.primarySignal.grade}
+                score={indicatorSummary.primarySignal.confluenceScore}
+                strategyLabel={indicatorSummary.primarySignal.strategyLabel}
+                modeBadge="SINGLE_STRATEGY"
+                entryPrice={indicatorSummary.primarySignal.entryPrice}
+                stopLoss={indicatorSummary.primarySignal.currentStopLoss}
+                takeProfit={indicatorSummary.primarySignal.singleTarget}
+                riskReward={indicatorSummary.primarySignal.riskReward}
+                priceDecimals={indicatorSummary.priceDecimals}
+                candles={visionCandles}
+                factors={indicatorSummary.primarySignal.factors}
+                rationale={`${indicatorSummary.primarySignal.rationale} Anchor: ${indicatorSummary.primarySignal.stopAnchorBasis}.`}
+                theme={theme}
+                isLocked={indicatorSummary.primarySignal.isLocked}
+                compact={true}
+                onLockSetup={() => lockIndicatorSignal(canonicalSymbol, indicatorSummary.primarySignal!)}
+                onUnlockSetup={() => unlockIndicatorSignal(canonicalSymbol)}
+              />
+            </VisionErrorBoundary>
           </div>
         )}
 
