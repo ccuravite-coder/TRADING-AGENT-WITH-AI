@@ -12,6 +12,7 @@ import { hydrateServerSymbolFeed } from '@/lib/serverMarketHydrator';
 import { CurrencyPair, MacroCatalystCategory } from '@/lib/types';
 import { BASE_PRICES } from '@/lib/marketData';
 import { geminiBackendClient } from '@/lib/ai/GeminiBackendClient';
+import { knowledgeQueryGateway } from '@/lib/knowledge/KnowledgeQueryGateway';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -223,9 +224,22 @@ export async function POST(req: NextRequest) {
       report.preEventPrediction.predictiveThesis = geminiMacro.data.predictiveRationale;
     }
 
+    const knowledgeGateway = knowledgeQueryGateway.synthesizeSignal({
+      symbol,
+      timeframe: '1h',
+      mode: 'SINGLE_STRATEGY_ISOLATION',
+      isolatedSilo: 'MACRO_CATALYSTS',
+      directionHint: report.signal === 'SELL' ? 'SELL' : 'BUY',
+      spotPrice: report.structuralTradePlan?.recommendedEntry || hydrated.livePrice,
+      atr: Math.max((hydrated.livePrice || 1) * 0.0028, 0.0001),
+      newsBlackoutActive: Boolean(forceUnconfirmed),
+      blackoutEventName: report.catalystEvent?.title || eventId,
+    });
+
     return NextResponse.json({
       success: true,
       data: report,
+      knowledgeGateway,
       ...(geminiMacro
         ? {
             geminiTelemetry: {

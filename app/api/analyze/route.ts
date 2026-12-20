@@ -6,6 +6,7 @@ import { RealMarketDataService } from '@/lib/realMarketDataService';
 import { LiveMarketFeedManager } from '@/lib/liveMarketFeed';
 import { geminiBackendClient } from '@/lib/ai/GeminiBackendClient';
 import { geminiStructureReasoningEngine } from '@/lib/ai/GeminiStructureReasoningEngine';
+import { knowledgeQueryGateway } from '@/lib/knowledge/KnowledgeQueryGateway';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -106,12 +107,25 @@ export async function POST(req: NextRequest) {
       result.unifiedDecision.summary = `${aiSynthesis.data.executiveThesis} (${aiSynthesis.data.institutionalDirective})`;
     }
     const structureParity = geminiStructureReasoningEngine.peekSynchronizedEvaluation(pair, timeframe);
+    const knowledgeGateway = knowledgeQueryGateway.synthesizeSignal({
+      symbol: pair,
+      timeframe,
+      mode: 'UNIFIED_COMBINED',
+      directionHint: result.consensusDirection === 'SELL' ? 'SELL' : 'BUY',
+      spotPrice: livePrice,
+      atr: Math.max(livePrice * 0.0025, 0.0001),
+      hasFvg: true,
+      hasOrderBlock: true,
+      hasLiquiditySweep: true,
+      candles: sanitizedCandles,
+    });
 
     return NextResponse.json({
       success: true,
       data: {
         ...result,
         structureParity,
+        knowledgeGateway,
         geminiTelemetry: {
           geminiPowered: aiSynthesis.geminiPowered,
           model: aiSynthesis.model,

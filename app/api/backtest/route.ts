@@ -9,6 +9,7 @@ import { LiveMarketFeedManager } from '@/lib/liveMarketFeed';
 import { unifiedLedgerService } from '@/lib/ledger/UnifiedLedgerService';
 import { runHistoricalCandleReplay } from '@/lib/backtest/historicalReplayEngine';
 import { knowledgeEngine } from '@/lib/knowledge/KnowledgeEngine';
+import { knowledgeQueryGateway } from '@/lib/knowledge/KnowledgeQueryGateway';
 import { geminiStructureReasoningEngine } from '@/lib/ai/GeminiStructureReasoningEngine';
 
 export const runtime = 'nodejs';
@@ -247,6 +248,7 @@ export async function POST(req: NextRequest) {
         equityCurve: replay.equityCurve,
         ledger: unifiedLedgerService.getSnapshot(),
         knowledgeAudit: knowledgeEngine.getAuditReport(),
+        knowledgeGatewaySummary: knowledgeQueryGateway.getSanitizedSummary(),
         structureParity: await geminiStructureReasoningEngine.getSynchronizedEvaluation({
           symbol: pair,
           timeframe,

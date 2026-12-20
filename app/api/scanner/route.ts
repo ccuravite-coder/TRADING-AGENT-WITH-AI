@@ -4,6 +4,7 @@ import { executionPreTradeGuards } from '@/lib/governance/ExecutionPreTradeGuard
 import { institutionalWsFeedRouter } from '@/lib/streaming/InstitutionalWsFeedRouter';
 import { hydrateServerAllQuotes } from '@/lib/serverMarketHydrator';
 import { geminiStructureReasoningEngine } from '@/lib/ai/GeminiStructureReasoningEngine';
+import { knowledgeQueryGateway } from '@/lib/knowledge/KnowledgeQueryGateway';
 import { MarketSegment } from '@/lib/types';
 
 export const runtime = 'nodejs';
@@ -34,10 +35,21 @@ export async function GET(req: NextRequest) {
     const coordinator = new SwarmCoordinator();
     const opportunities = coordinator.scanAllOpportunities(segment);
     const primaryPair = opportunities[0]?.pair || 'XAU/USD';
+    const primaryOpp = opportunities[0];
     const [guardsSummary, structureParity] = await Promise.all([
       Promise.resolve(executionPreTradeGuards.evaluateAllGuards(primaryPair)),
       geminiStructureReasoningEngine.getSynchronizedEvaluation({ symbol: primaryPair, timeframe: '1h' }),
     ]);
+    const knowledgeGateway = knowledgeQueryGateway.synthesizeSignal({
+      symbol: primaryPair,
+      timeframe: '1h',
+      mode: 'UNIFIED_COMBINED',
+      directionHint: primaryOpp?.bias?.includes('SELL') ? 'SELL' : 'BUY',
+      spotPrice: primaryOpp?.entryPrice || primaryOpp?.price || 1,
+      atr: Math.max((primaryOpp?.entryPrice || primaryOpp?.price || 1) * 0.0025, 0.0001),
+      hasFvg: true,
+      hasLiquiditySweep: true,
+    });
 
     return NextResponse.json({
       success: true,
@@ -48,6 +60,7 @@ export async function GET(req: NextRequest) {
         opportunities,
         guardsSummary,
         structureParity,
+        knowledgeGateway,
       },
     });
   } catch (error: any) {

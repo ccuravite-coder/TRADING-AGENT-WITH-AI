@@ -5,6 +5,7 @@ import { strategyRegistry } from '@/lib/strategyRegistry';
 import { geminiStructureReasoningEngine } from '@/lib/ai/GeminiStructureReasoningEngine';
 import { postgresHybridStore } from '@/lib/db/postgresHybridStore';
 import { strategyLifecycleManager } from '@/lib/strategy-platform/StrategyLifecycleManager';
+import { knowledgeQueryGateway } from '@/lib/knowledge/KnowledgeQueryGateway';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -53,6 +54,7 @@ export async function GET(req: NextRequest) {
     );
     await postgresHybridStore.ensureReady();
     const hybridStoreDiagnostics = postgresHybridStore.getDiagnosticsSync();
+    const unifiedKnowledgeSummary = knowledgeQueryGateway.getSanitizedSummary();
 
     return NextResponse.json({
       success: true,
@@ -63,6 +65,7 @@ export async function GET(req: NextRequest) {
         prunedRules,
         structureParity,
         hybridStoreDiagnostics,
+        unifiedKnowledgeSummary,
         totalReturned: rules.length,
         rules: rules.slice(0, limit),
       },
@@ -86,6 +89,7 @@ export async function POST(req: NextRequest) {
       const auditReport = await knowledgeEngine.runHistoricalBacktestAudit();
       strategyLifecycleManager.syncVerifiedCorpusIntoStore(40);
       const replacementResult = await strategyLifecycleManager.auditPruneAndReplaceStrategies();
+      const reloadedUnified = knowledgeQueryGateway.hotReloadPdfBatch();
       await postgresHybridStore.flushPostgresWrites();
       return NextResponse.json({
         success: true,
@@ -94,6 +98,7 @@ export async function POST(req: NextRequest) {
           prunedRegistry,
           pruningPass,
           replacementResult,
+          unifiedKnowledgeSummary: reloadedUnified.summary,
           hybridStoreDiagnostics: postgresHybridStore.getDiagnosticsSync(),
           prunedRules: knowledgeEngine.getPermanentlyPrunedRules(50),
           registryStats: strategyRegistry.getRegistryStats(),

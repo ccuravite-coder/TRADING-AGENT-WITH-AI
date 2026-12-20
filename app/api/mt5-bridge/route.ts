@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { mt5BridgeEngine } from '@/lib/mt5/MT5BridgeEngine';
 import { geminiStructureReasoningEngine } from '@/lib/ai/GeminiStructureReasoningEngine';
+import { knowledgeQueryGateway } from '@/lib/knowledge/KnowledgeQueryGateway';
 import type { CurrencyPair } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
@@ -14,6 +15,7 @@ export async function GET(req: NextRequest) {
     const verifiedReports = mt5BridgeEngine.getVerifiedReportSnapshots(20);
     const bridgeScript = mt5BridgeEngine.getPythonBridgeTemplate();
     const structureParity = geminiStructureReasoningEngine.peekSynchronizedEvaluation(symbol, '1h');
+    const knowledgeGatewaySummary = knowledgeQueryGateway.getSanitizedSummary();
     return NextResponse.json({
       success: true,
       config,
@@ -21,6 +23,7 @@ export async function GET(req: NextRequest) {
       verifiedReports,
       bridgeScript,
       structureParity,
+      knowledgeGatewaySummary,
     });
   } catch (err: any) {
     return NextResponse.json(

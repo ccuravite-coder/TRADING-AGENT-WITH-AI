@@ -5,6 +5,7 @@ import { BASE_PRICES } from '@/lib/marketData';
 import { evaluateIndicatorEngine, type IndicatorCategoryId } from '@/lib/indicators/IndicatorEngine';
 import type { SetupQualityFilter } from '@/lib/research/VisionStrategiesEngine';
 import { mt5BridgeEngine } from '@/lib/mt5/MT5BridgeEngine';
+import { knowledgeQueryGateway } from '@/lib/knowledge/KnowledgeQueryGateway';
 import type { CurrencyPair, TimeFrame } from '@/lib/types';
 
 export const runtime = 'nodejs';
@@ -44,6 +45,22 @@ export async function GET(req: NextRequest) {
       qualityFilter,
     });
 
+    const latestClose = candles[candles.length - 1]?.close || summary.primarySignal?.entryPrice || BASE_PRICES[symbol];
+    const knowledgeGateway = knowledgeQueryGateway.synthesizeSignal({
+      symbol,
+      timeframe: tf,
+      mode: unifiedMode ? 'UNIFIED_COMBINED' : 'SINGLE_STRATEGY_ISOLATION',
+      isolatedSilo: !unifiedMode ? 'QUANT_MOMENTUM' : undefined,
+      directionHint: summary.primarySignal?.direction || 'BUY',
+      spotPrice: latestClose,
+      atr: Math.max(latestClose * 0.0022, 0.0001),
+      adx: summary.canvasOverlays?.adx14,
+      rsi: summary.canvasOverlays?.rsi14,
+      hasFvg: Boolean(summary.primarySignal),
+      hasOrderBlock: Boolean(summary.primarySignal),
+      candles,
+    });
+
     const transmitMt5 = searchParams.get('transmitMt5') === 'true';
     let mt5Receipt: unknown = null;
     if (transmitMt5 && summary.primarySignal) {
@@ -64,6 +81,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({
       success: true,
       summary,
+      knowledgeGateway,
       mt5Receipt,
     });
   } catch (err: any) {

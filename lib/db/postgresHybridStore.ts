@@ -20,7 +20,24 @@ import {
   type FrozenKnowledgeSetup,
   type RepositoryDiagnostics,
 } from '../strategy-platform/InstitutionalKnowledgeRepository';
+import type {
+  ConfluenceGraphEdge,
+  KnowledgeSiloId,
+  UnifiedKnowledgeStrategyRecord,
+} from '../knowledge/types';
 import { HYBRID_STRATEGY_SCHEMA_SQL } from './schemaSql';
+
+export interface KnowledgePostTradeTelemetryRecord {
+  telemetryId: string;
+  symbol: string;
+  direction: 'BUY' | 'SELL';
+  outcome: 'TP_HIT' | 'SL_HIT' | 'INVALIDATED_ABORT' | 'BE_EXIT';
+  rMultiple: number;
+  constituentUnifiedIds: string[];
+  constituentBaselineIds: string[];
+  constituentPdfIds: string[];
+  recordedAt: string;
+}
 
 declare global {
   // eslint-disable-next-line no-var
@@ -67,6 +84,9 @@ interface PersistedFallbackSnapshot {
   externalMetrics: NormalizedExternalMetric[];
   calibratedSubConcepts?: SubConceptCalibrationRecord[];
   knowledgeRepository?: FrozenKnowledgeSetup[];
+  unifiedKnowledge?: UnifiedKnowledgeStrategyRecord[];
+  confluenceEdges?: ConfluenceGraphEdge[];
+  knowledgeTelemetry?: KnowledgePostTradeTelemetryRecord[];
 }
 
 function getFallbackPaths(): { dir: string; file: string } | null {
@@ -102,6 +122,9 @@ export class PostgresHybridStore {
   private externalMetrics: NormalizedExternalMetric[] = [];
   private calibratedSubConcepts = new Map<string, SubConceptCalibrationRecord>();
   private knowledgeRepository = new Map<string, FrozenKnowledgeSetup>();
+  private unifiedKnowledge = new Map<string, UnifiedKnowledgeStrategyRecord>();
+  private confluenceEdges: ConfluenceGraphEdge[] = [];
+  private knowledgeTelemetry: KnowledgePostTradeTelemetryRecord[] = [];
 
   private pgPool: PgPool | null = null;
   private pgInitialized = false;
@@ -177,6 +200,17 @@ export class PostgresHybridStore {
             this.knowledgeRepository.set(k.setupId, Object.freeze(k));
           }
         }
+        if (Array.isArray(parsed.unifiedKnowledge) && parsed.unifiedKnowledge.length > 0) {
+          for (const u of parsed.unifiedKnowledge) {
+            this.unifiedKnowledge.set(u.unifiedId, u);
+          }
+        }
+        if (Array.isArray(parsed.confluenceEdges)) {
+          this.confluenceEdges = parsed.confluenceEdges;
+        }
+        if (Array.isArray(parsed.knowledgeTelemetry)) {
+          this.knowledgeTelemetry = parsed.knowledgeTelemetry;
+        }
       }
     } catch {
       // Ignore read issues on serverless/ephemeral storage
@@ -219,6 +253,9 @@ export class PostgresHybridStore {
         externalMetrics: this.externalMetrics.slice(0, 400),
         calibratedSubConcepts: Array.from(this.calibratedSubConcepts.values()),
         knowledgeRepository: Array.from(this.knowledgeRepository.values()),
+        unifiedKnowledge: Array.from(this.unifiedKnowledge.values()).slice(0, 600),
+        confluenceEdges: this.confluenceEdges.slice(0, 400),
+        knowledgeTelemetry: this.knowledgeTelemetry.slice(0, 500),
       };
       fsMod.writeFileSync(paths.file, JSON.stringify(snapshot, null, 2), 'utf8');
     } catch {
@@ -1281,6 +1318,135 @@ export class PostgresHybridStore {
 
   public getKnowledgeRepoDiagnosticsSync(): RepositoryDiagnostics {
     return institutionalKnowledgeRepository.getDiagnostics();
+  }
+
+  private async upsertUnifiedStrategyToPostgres(record: UnifiedKnowledgeStrategyRecord): Promise<void> {
+    if (!this.pgPool) return;
+    await this.pgPool.query(
+      `INSERT INTO unified_knowledge_strategies (
+        unified_id, version, silo_id, name, directional_bias, reconciliation_status,
+        baseline_rule_ids, pdf_primitive_ids, provenance_trail, invalidation_criteria,
+        statistical_profile, human_summary, jsonb_execution_params, semantic_embedding,
+        quarantine_reason, created_at, updated_at
+      ) VALUES (
+        $1,$2,$3,$4,$5,$6,$7::jsonb,$8::jsonb,$9::jsonb,$10::jsonb,
+        $11::jsonb,$12,$13::jsonb,$14::jsonb,$15,$16::timestamptz,$17::timestamptz
+      )
+      ON CONFLICT (unified_id) DO UPDATE SET
+        version = EXCLUDED.version,
+        reconciliation_status = EXCLUDED.reconciliation_status,
+        baseline_rule_ids = EXCLUDED.baseline_rule_ids,
+        pdf_primitive_ids = EXCLUDED.pdf_primitive_ids,
+        statistical_profile = EXCLUDED.statistical_profile,
+        jsonb_execution_params = EXCLUDED.jsonb_execution_params,
+        quarantine_reason = EXCLUDED.quarantine_reason,
+        updated_at = NOW()`,
+      [
+        record.unifiedId,
+        record.version,
+        record.siloId,
+        record.name,
+        record.directionalBias,
+        record.reconciliationStatus,
+        JSON.stringify(record.baselineRuleIds),
+        JSON.stringify(record.pdfPrimitiveIds),
+        JSON.stringify(record.provenanceTrail),
+        JSON.stringify(record.invalidationCriteria),
+        JSON.stringify(record.statisticalProfile),
+        record.humanSummary,
+        JSON.stringify(record.jsonbExecutionParams),
+        JSON.stringify(record.semanticEmbedding),
+        record.quarantineReason ?? null,
+        record.createdAt,
+        record.updatedAt,
+      ]
+    );
+  }
+
+  public upsertUnifiedKnowledgeStrategiesSync(records: UnifiedKnowledgeStrategyRecord[]): void {
+    this.hydrateLocalFallbackSync();
+    for (const rec of records) {
+      this.unifiedKnowledge.set(rec.unifiedId, rec);
+      if (this.pgPool) {
+        this.trackPgWrite(this.upsertUnifiedStrategyToPostgres(rec));
+      }
+    }
+    this.persistLocalFallbackBestEffort();
+  }
+
+  public listUnifiedKnowledgeStrategiesSync(filters?: {
+    siloId?: KnowledgeSiloId;
+    includeQuarantined?: boolean;
+  }): UnifiedKnowledgeStrategyRecord[] {
+    this.hydrateLocalFallbackSync();
+    let list = Array.from(this.unifiedKnowledge.values());
+    if (filters?.siloId) {
+      list = list.filter((u) => u.siloId === filters.siloId);
+    }
+    if (!filters?.includeQuarantined) {
+      list = list.filter((u) => u.reconciliationStatus !== 'QUARANTINED');
+    }
+    return list;
+  }
+
+  public upsertConfluenceEdgesSync(edges: ConfluenceGraphEdge[]): void {
+    this.hydrateLocalFallbackSync();
+    this.confluenceEdges = edges.slice(0, 600);
+    if (this.pgPool) {
+      for (const edge of this.confluenceEdges.slice(0, 100)) {
+        const edgeId = `${edge.fromId}__${edge.edgeType}__${edge.toId}`;
+        this.trackPgWrite(
+          this.pgPool.query(
+            `INSERT INTO knowledge_confluence_edges (edge_id, from_id, to_id, edge_type, weight, rationale)
+             VALUES ($1,$2,$3,$4,$5,$6)
+             ON CONFLICT (edge_id) DO UPDATE SET weight = EXCLUDED.weight, rationale = EXCLUDED.rationale`,
+            [edgeId, edge.fromId, edge.toId, edge.edgeType, edge.weight, edge.rationale]
+          )
+        );
+      }
+    }
+    this.persistLocalFallbackBestEffort();
+  }
+
+  public listConfluenceEdgesSync(): ConfluenceGraphEdge[] {
+    this.hydrateLocalFallbackSync();
+    return this.confluenceEdges;
+  }
+
+  public recordKnowledgePostTradeTelemetrySync(entry: KnowledgePostTradeTelemetryRecord): void {
+    this.hydrateLocalFallbackSync();
+    this.knowledgeTelemetry.unshift(entry);
+    if (this.knowledgeTelemetry.length > 500) {
+      this.knowledgeTelemetry = this.knowledgeTelemetry.slice(0, 500);
+    }
+    if (this.pgPool) {
+      this.trackPgWrite(
+        this.pgPool.query(
+          `INSERT INTO knowledge_post_trade_telemetry (
+            telemetry_id, symbol, direction, outcome, r_multiple,
+            constituent_unified_ids, constituent_baseline_ids, constituent_pdf_ids, recorded_at
+          ) VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7::jsonb,$8::jsonb,$9::timestamptz)
+          ON CONFLICT (telemetry_id) DO NOTHING`,
+          [
+            entry.telemetryId,
+            entry.symbol,
+            entry.direction,
+            entry.outcome,
+            entry.rMultiple,
+            JSON.stringify(entry.constituentUnifiedIds),
+            JSON.stringify(entry.constituentBaselineIds),
+            JSON.stringify(entry.constituentPdfIds),
+            entry.recordedAt,
+          ]
+        )
+      );
+    }
+    this.persistLocalFallbackBestEffort();
+  }
+
+  public listKnowledgePostTradeTelemetrySync(): KnowledgePostTradeTelemetryRecord[] {
+    this.hydrateLocalFallbackSync();
+    return this.knowledgeTelemetry;
   }
 
   public getDiagnosticsSync(): HybridStoreDiagnostics {

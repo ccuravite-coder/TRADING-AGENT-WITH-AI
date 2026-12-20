@@ -36,6 +36,20 @@ import {
   syncNativePriceLines,
 } from '@/lib/charts/LightweightChartPrimitives';
 
+export interface InteractiveEntryKnowledgeAttribution {
+  convergedBaselineCount: number;
+  convergedPdfCount: number;
+  baselineRuleIds: string[];
+  pdfConceptIds: string[];
+  silosAligned?: string[];
+  breakevenRatchetActive?: boolean;
+  breakevenTriggerPrice?: number;
+  invalidationCriteria?: {
+    structuralBreach: string;
+    momentumOrLiquidityAbort: string;
+  };
+}
+
 export interface InteractiveEntryCardProps {
   symbol: string;
   timeframe: string;
@@ -59,6 +73,7 @@ export interface InteractiveEntryCardProps {
   isLocked?: boolean;
   defaultExpanded?: boolean;
   compact?: boolean;
+  knowledgeAttribution?: InteractiveEntryKnowledgeAttribution;
   onLockSetup?: () => void;
   onUnlockSetup?: () => void;
   actionSlot?: React.ReactNode;
@@ -504,17 +519,73 @@ export const InteractiveEntryCard: React.FC<InteractiveEntryCardProps> = ({
   isLocked = false,
   defaultExpanded = false,
   compact = false,
+  knowledgeAttribution,
   onLockSetup,
   onUnlockSetup,
   actionSlot,
 }) => {
   const [expanded, setExpanded] = useState<boolean>(defaultExpanded);
   const [focusedLeg, setFocusedLeg] = useState<'OVERVIEW' | 'ENTRY' | 'SL' | 'TP'>('OVERVIEW');
+  const [fetchedAttribution, setFetchedAttribution] = useState<InteractiveEntryKnowledgeAttribution | null>(null);
+  const activeAttribution = knowledgeAttribution || fetchedAttribution;
   const isLight = theme === 'light';
   const mechanics = useMemo(
     () => detectTriggeredMechanics(factors, rationale, geometry),
     [factors, rationale, geometry]
   );
+
+  useEffect(() => {
+    if (knowledgeAttribution || !symbol || !Number.isFinite(entryPrice) || entryPrice <= 0) return;
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      const atrEst = Math.max(Math.abs(entryPrice - stopLoss) || entryPrice * 0.0025, 1e-6);
+      const isUnified =
+        !modeBadge || modeBadge === 'UNIFIED_COMBINATION' || modeBadge === 'FUSION';
+      fetch('/api/knowledge-gateway', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
+        body: JSON.stringify({
+          action: 'SYNTHESIZE_SIGNAL',
+          payload: {
+            symbol,
+            timeframe: timeframe || '1h',
+            mode: isUnified ? 'UNIFIED_COMBINED' : 'SINGLE_STRATEGY_ISOLATION',
+            directionHint: direction,
+            spotPrice: entryPrice,
+            atr: atrEst,
+            hasFvg: mechanics.includes('FVG'),
+            hasOrderBlock: mechanics.includes('Order Block'),
+            hasLiquiditySweep: mechanics.includes('Liquidity Sweep'),
+            hasStructureShift: mechanics.includes('BOS / CHoCH'),
+            hasSupplyDemandZone: mechanics.includes('Supply / Demand'),
+          },
+        }),
+      })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((json) => {
+          if (controller.signal.aborted || !json?.success || !json?.data) return;
+          const d = json.data;
+          setFetchedAttribution({
+            convergedBaselineCount: d.attribution?.convergedBaselineCount ?? 0,
+            convergedPdfCount: d.attribution?.convergedPdfCount ?? 0,
+            baselineRuleIds: Array.isArray(d.attribution?.baselineRuleIds) ? d.attribution.baselineRuleIds : [],
+            pdfConceptIds: Array.isArray(d.attribution?.pdfConceptIds) ? d.attribution.pdfConceptIds : [],
+            silosAligned: Array.isArray(d.attribution?.silosAligned) ? d.attribution.silosAligned : [],
+            breakevenRatchetActive: Boolean(d.breakevenRatchetActive),
+            breakevenTriggerPrice: Number(d.breakevenTriggerPrice),
+            invalidationCriteria: d.invalidationCriteria,
+          });
+        })
+        .catch(() => {
+          // Graceful fallback if offline
+        });
+    }, 120);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [knowledgeAttribution, symbol, timeframe, direction, entryPrice, stopLoss, modeBadge, mechanics]);
 
   const fmt = (v: number) => (Number.isFinite(v) ? v.toFixed(priceDecimals) : '--');
   const dirIsBuy = direction === 'BUY';
@@ -694,6 +765,51 @@ export const InteractiveEntryCard: React.FC<InteractiveEntryCardProps> = ({
             <span className="text-[9px] text-cyan-400 font-semibold ml-auto">
               Click to expand live chart ▾
             </span>
+          )}
+        </div>
+      )}
+
+      {/* Knowledge Base Baseline + PDF Attribution Strip */}
+      {activeAttribution && (
+        <div
+          className={`rounded-lg border px-2 py-1.5 text-[9.5px] space-y-1 ${
+            isLight
+              ? 'bg-indigo-50/80 border-indigo-200 text-slate-800'
+              : 'bg-indigo-950/25 border-indigo-500/30 text-slate-200'
+          }`}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-1.5">
+            <div className="flex flex-wrap items-center gap-1">
+              <span className="px-1.5 py-0.2 rounded bg-indigo-500/20 border border-indigo-500/40 text-indigo-300 font-bold">
+                KB BASELINE: {activeAttribution.convergedBaselineCount}
+              </span>
+              <span className="px-1.5 py-0.2 rounded bg-amber-500/20 border border-amber-500/40 text-amber-300 font-bold">
+                PDF CONCEPTS: {activeAttribution.convergedPdfCount}
+              </span>
+              {activeAttribution.breakevenRatchetActive &&
+                Number.isFinite(activeAttribution.breakevenTriggerPrice) && (
+                  <span className="px-1.5 py-0.2 rounded bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 font-semibold">
+                    1:1 BE Ratchet @ {fmt(activeAttribution.breakevenTriggerPrice as number)}
+                  </span>
+                )}
+            </div>
+            {activeAttribution.pdfConceptIds.length > 0 && (
+              <span className="text-[9px] text-cyan-300 truncate max-w-[260px]">
+                {activeAttribution.pdfConceptIds.slice(0, 2).join(' + ')}
+              </span>
+            )}
+          </div>
+          {expanded && activeAttribution.invalidationCriteria && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 pt-1 border-t border-indigo-500/20 text-[9px]">
+              <div className="text-rose-300">
+                <strong className="uppercase">1. Structural Breach: </strong>
+                <span className="text-slate-300">{activeAttribution.invalidationCriteria.structuralBreach}</span>
+              </div>
+              <div className="text-amber-300">
+                <strong className="uppercase">2. Momentum/Liquidity Abort: </strong>
+                <span className="text-slate-300">{activeAttribution.invalidationCriteria.momentumOrLiquidityAbort}</span>
+              </div>
+            </div>
           )}
         </div>
       )}

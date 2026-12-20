@@ -165,4 +165,52 @@ CREATE TABLE IF NOT EXISTS institutional_knowledge_repository (
 
 CREATE INDEX IF NOT EXISTS idx_knowledge_repo_meth_status
   ON institutional_knowledge_repository (methodology_id, status);
+
+CREATE TABLE IF NOT EXISTS unified_knowledge_strategies (
+  unified_id TEXT PRIMARY KEY,
+  version TEXT NOT NULL,
+  silo_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  directional_bias TEXT NOT NULL,
+  reconciliation_status TEXT NOT NULL,
+  baseline_rule_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
+  pdf_primitive_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
+  provenance_trail JSONB NOT NULL DEFAULT '[]'::jsonb,
+  invalidation_criteria JSONB NOT NULL,
+  statistical_profile JSONB NOT NULL,
+  human_summary TEXT NOT NULL,
+  jsonb_execution_params JSONB NOT NULL,
+  semantic_embedding JSONB NOT NULL DEFAULT '[]'::jsonb,
+  quarantine_reason TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_unified_kb_silo_status
+  ON unified_knowledge_strategies (silo_id, reconciliation_status);
+
+CREATE INDEX IF NOT EXISTS idx_unified_kb_params_gin
+  ON unified_knowledge_strategies USING GIN (jsonb_execution_params jsonb_path_ops);
+
+CREATE TABLE IF NOT EXISTS knowledge_confluence_edges (
+  edge_id TEXT PRIMARY KEY,
+  from_id TEXT NOT NULL,
+  to_id TEXT NOT NULL,
+  edge_type TEXT NOT NULL CHECK (edge_type IN ('REINFORCES', 'PREREQUISITE', 'MUTUALLY_EXCLUSIVE')),
+  weight NUMERIC(6, 3) NOT NULL DEFAULT 1.000,
+  rationale TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS knowledge_post_trade_telemetry (
+  telemetry_id TEXT PRIMARY KEY,
+  symbol TEXT NOT NULL,
+  direction TEXT NOT NULL,
+  outcome TEXT NOT NULL CHECK (outcome IN ('TP_HIT', 'SL_HIT', 'INVALIDATED_ABORT', 'BE_EXIT')),
+  r_multiple NUMERIC(8, 3) NOT NULL,
+  constituent_unified_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
+  constituent_baseline_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
+  constituent_pdf_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
+  recorded_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
 `;

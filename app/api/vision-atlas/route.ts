@@ -19,6 +19,8 @@ import { geminiStructureReasoningEngine } from '@/lib/ai/GeminiStructureReasonin
 import { strategyPlatformService } from '@/lib/strategy-platform/StrategyPlatformService';
 import { externalSourceHub } from '@/lib/connectors/ExternalSourceHub';
 import { unifiedMtfValidationEngine } from '@/lib/unifiedMtfValidationEngine';
+import { knowledgeQueryGateway } from '@/lib/knowledge/KnowledgeQueryGateway';
+import type { KnowledgeSiloId } from '@/lib/knowledge/types';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -123,6 +125,32 @@ export async function GET(req: NextRequest) {
       activeCandles || []
     );
     const activeStrategyParam = searchParams.get('strategyId') || 'fusion';
+    const siloMap: Record<string, KnowledgeSiloId> = {
+      ict: 'ICT',
+      smc: 'SMC',
+      price_action: 'PRICE_ACTION_WYCKOFF',
+      elliott_wave: 'PRICE_ACTION_WYCKOFF',
+      amt: 'AMT_PROFILE',
+      order_flow: 'ORDER_FLOW',
+      quant_momentum: 'QUANT_MOMENTUM',
+      macro_catalyst: 'MACRO_CATALYSTS',
+    };
+    const knowledgeGateway = knowledgeQueryGateway.synthesizeSignal({
+      symbol,
+      timeframe: fetchTf,
+      mode: requestedUnified ? 'UNIFIED_COMBINED' : 'SINGLE_STRATEGY_ISOLATION',
+      isolatedSilo: !requestedUnified ? (siloMap[activeStrategyParam] || 'SMC') : undefined,
+      directionHint:
+        strategyEvaluation.primarySetup?.direction ||
+        (payload.telemetry?.directionalBias === 'BEARISH' ? 'SELL' : 'BUY'),
+      spotPrice: hydrated.livePrice || payload.telemetry?.currentPrice || 1,
+      atr: Math.max((hydrated.livePrice || 1) * 0.0025, 0.0001),
+      hasFvg: true,
+      hasOrderBlock: true,
+      hasLiquiditySweep: Boolean(strategyEvaluation.primarySetup),
+      hasStructureShift: Boolean(mtfAlignment),
+      candles: activeCandles,
+    });
     const platformExec = await strategyPlatformService
       .executeStrategyPipeline({
         symbol,
@@ -143,6 +171,7 @@ export async function GET(req: NextRequest) {
       mtfAlignment,
       scenarioProjection,
       structureParity,
+      knowledgeGateway,
       immutableReport: platformExec?.report ?? null,
       externalMetrics: externalSourceHub.getNormalizedMetrics(symbol, 15),
       geminiTelemetry: {

@@ -7,6 +7,7 @@ import { liveMarketAnchorConstraintEngine } from '@/lib/liveMarketAnchorConstrai
 import { hydrateServerSymbolFeed } from '@/lib/serverMarketHydrator';
 import { geminiBackendClient } from '@/lib/ai/GeminiBackendClient';
 import { geminiStructureReasoningEngine } from '@/lib/ai/GeminiStructureReasoningEngine';
+import { knowledgeQueryGateway } from '@/lib/knowledge/KnowledgeQueryGateway';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -105,6 +106,18 @@ export async function POST(req: NextRequest) {
       }
     }
     const structureParity = geminiStructureReasoningEngine.peekSynchronizedEvaluation(pair, timeframe);
+    const knowledgeGateway = knowledgeQueryGateway.synthesizeSignal({
+      symbol: pair,
+      timeframe,
+      mode: 'UNIFIED_COMBINED',
+      directionHint: result.consensusDirection === 'SELL' ? 'SELL' : 'BUY',
+      spotPrice: authoritativeSpot,
+      atr: Math.max(authoritativeSpot * 0.0025, 0.0001),
+      hasFvg: true,
+      hasOrderBlock: true,
+      hasLiquiditySweep: true,
+      candles: activeCandles,
+    });
 
     return NextResponse.json({
       success: true,
@@ -121,6 +134,7 @@ export async function POST(req: NextRequest) {
         priceThresholds: result.debateSynthesis?.priceThresholds,
         executionSignal: result.executionSignal,
         structureParity,
+        knowledgeGateway,
         geminiTelemetry,
       },
     });

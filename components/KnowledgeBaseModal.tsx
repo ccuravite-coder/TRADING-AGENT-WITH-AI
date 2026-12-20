@@ -29,6 +29,7 @@ export const KnowledgeBaseModal: React.FC<KnowledgeBaseModalProps> = ({
   } | null>(null);
   const [apiStats, setApiStats] = useState<any>(() => knowledgeEngine.getTotalStats());
   const [auditReport, setAuditReport] = useState<any>(() => knowledgeEngine.getAuditReport());
+  const [unifiedKbSummary, setUnifiedKbSummary] = useState<any>(null);
   const [isLoadingApi, setIsLoadingApi] = useState<boolean>(false);
   const [isAuditingTv, setIsAuditingTv] = useState<boolean>(false);
   const [visibleLimit, setVisibleLimit] = useState<number>(200);
@@ -44,6 +45,9 @@ export const KnowledgeBaseModal: React.FC<KnowledgeBaseModalProps> = ({
       const json = await res.json();
       if (json.success && json.data?.auditReport) {
         setAuditReport(json.data.auditReport);
+      }
+      if (json.success && json.data?.unifiedKnowledgeSummary) {
+        setUnifiedKbSummary(json.data.unifiedKnowledgeSummary);
       }
       if (json.success && json.data?.stats) {
         setApiStats(json.data.stats);
@@ -92,6 +96,9 @@ export const KnowledgeBaseModal: React.FC<KnowledgeBaseModalProps> = ({
           setApiStats(json.data.stats);
           if (json.data.auditReport) {
             setAuditReport(json.data.auditReport);
+          }
+          if (json.data.unifiedKnowledgeSummary) {
+            setUnifiedKbSummary(json.data.unifiedKnowledgeSummary);
           }
         }
       } catch (err: any) {
@@ -258,6 +265,42 @@ export const KnowledgeBaseModal: React.FC<KnowledgeBaseModalProps> = ({
           <div>
             <span className="text-slate-400 block">History Scanned ({auditReport.assetsTested?.length || 5} Assets)</span>
             <strong className="text-emerald-400">{auditReport.totalCandlesScanned} OHLCV Bars · DD {auditReport.overallMaxDrawdownPct}%</strong>
+          </div>
+        </div>
+      )}
+
+      {/* Unified PDF-Enriched Server-Protected Knowledge Gateway Telemetry */}
+      {unifiedKbSummary && (
+        <div className="px-3 sm:px-4 py-2 bg-indigo-950/25 border-b border-indigo-500/30 grid grid-cols-2 sm:grid-cols-5 gap-2 text-[10px] font-mono">
+          <div>
+            <span className="text-slate-400 block">PDF Documents Ingested</span>
+            <strong className="text-amber-300">
+              {unifiedKbSummary.pdfDocumentsIngested} Batches ({unifiedKbSummary.pdfPrimitivesExtracted} Concepts)
+            </strong>
+          </div>
+          <div>
+            <span className="text-slate-400 block">Unified Active Silos</span>
+            <strong className="text-cyan-300">
+              {unifiedKbSummary.unifiedActiveCount} Active · {unifiedKbSummary.unifiedQuarantinedCount} Quarantined
+            </strong>
+          </div>
+          <div>
+            <span className="text-slate-400 block">Reconciled Composites</span>
+            <strong className="text-emerald-300">
+              {unifiedKbSummary.enrichedCompositeCount} Enriched · {unifiedKbSummary.conflictResolvedCount} Backtested
+            </strong>
+          </div>
+          <div>
+            <span className="text-slate-400 block">Confluence Graph &amp; Cache</span>
+            <strong className="text-indigo-300">
+              {unifiedKbSummary.confluenceGraphEdgesCount} Edges · {unifiedKbSummary.cacheHitLatencyUs}µs
+            </strong>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <Lock className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+            <span className="text-[9.5px] text-emerald-300 leading-tight">
+              Server-Isolated PDF Rulebook (Gen #{unifiedKbSummary.hotReloadCount})
+            </span>
           </div>
         </div>
       )}
