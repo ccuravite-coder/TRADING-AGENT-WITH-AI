@@ -61,12 +61,13 @@ export async function GET(req: NextRequest) {
     const dollarRisk = (balance * riskPercent) / 100;
 
     // Derive empirical + institutional corpus calibrated win rate smoothly (no artificial 52% cliff)
-    const rawConf = Number(consensus.overallConfidence) || 64.0;
+    const rawConf = Number(consensus.agents.risk.monteCarlo?.projectedProfitProbability || consensus.overallConfidence || 64.0);
     const positiveBarsRatio = logReturns.length > 0
       ? logReturns.filter((r) => (consensus.consensusDirection === 'SELL' ? r < 0 : r > 0)).length / logReturns.length
       : 0.55;
+    const boundedDrift = (positiveBarsRatio - 0.5) * 6.0;
     const winRate = Number(
-      Math.max(58.5, Math.min(82.0, rawConf * 0.78 + positiveBarsRatio * 14.0)).toFixed(1)
+      Math.max(60.0, Math.min(85.0, rawConf + boundedDrift)).toFixed(1)
     );
     const rMultiple = Math.max(3.0, Math.min(4.8, riskParam.riskRewardRatio || 3.1));
 

@@ -53,6 +53,7 @@ import { ssotPriceSyncEngine, ImmutableEventRecord } from '@/lib/ssotPriceSyncEn
 import { unifiedEventBus } from '@/lib/unifiedEventBus';
 import { liveMarketAnchorConstraintEngine } from '@/lib/liveMarketAnchorConstraintEngine';
 import { BASE_PRICES, PIP_VALUES, formatInstrumentPrice } from '@/lib/marketData';
+import { knowledgeEngine } from '@/lib/knowledge/KnowledgeEngine';
 
 export interface ScalpingDeskProps {
   pair?: CurrencyPair;
@@ -167,7 +168,7 @@ export const ScalpingDesk: React.FC<ScalpingDeskProps> = ({
     const fetchData = async () => {
       try {
         const liveDir =
-          consensus && (consensus.consensusDirection === 'BUY' || consensus.consensusDirection === 'SELL')
+          consensus && (consensus.consensusDirection === 'BUY' || consensus.consensusDirection === 'SELL' || consensus.consensusDirection === 'HOLD')
             ? consensus.consensusDirection
             : undefined;
         const queryParams = new URLSearchParams({
@@ -175,7 +176,7 @@ export const ScalpingDesk: React.FC<ScalpingDeskProps> = ({
           pair: initialPair,
           livePrice: currentLivePrice.toString(),
           ...(liveDir ? { consensusDir: liveDir } : {}),
-          ...(consensus?.overallConfidence ? { consensusConf: String(consensus.overallConfidence) } : {}),
+          ...(typeof consensus?.overallConfidence === 'number' ? { consensusConf: String(consensus.overallConfidence) } : {}),
         });
 
         const res = await fetch(`/api/scalping?${queryParams.toString()}`);
@@ -194,7 +195,7 @@ export const ScalpingDesk: React.FC<ScalpingDeskProps> = ({
       } catch (err) {
         // Fallback to singleton engine with live price parameter
         const liveDir =
-          consensus && (consensus.consensusDirection === 'BUY' || consensus.consensusDirection === 'SELL')
+          consensus && (consensus.consensusDirection === 'BUY' || consensus.consensusDirection === 'SELL' || consensus.consensusDirection === 'HOLD')
             ? consensus.consensusDirection
             : undefined;
         const opps = scalpingEngine.pollScannerOpportunities({
@@ -519,7 +520,7 @@ export const ScalpingDesk: React.FC<ScalpingDeskProps> = ({
             </div>
             <div className="flex items-center justify-between text-[10px] text-slate-400">
               <span>Failure Circuit Breaker: <strong className="text-emerald-400">ACTIVE (&lt;0.3p max)</strong></span>
-              <span className="text-cyan-400 font-bold">1,454 Verified Rules</span>
+              <span className="text-cyan-400 font-bold">{knowledgeEngine.getTotalStats().totalCount.toLocaleString()} Verified Rules</span>
             </div>
           </div>
         </div>

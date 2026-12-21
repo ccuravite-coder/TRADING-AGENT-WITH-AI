@@ -1203,7 +1203,7 @@ export const VisionAtlasWorkspace: React.FC<VisionAtlasWorkspaceProps> = ({
                       </h4>
                     </div>
                     <span className="text-[10px] text-slate-400">
-                      Synthesized Across 1,454 Verified Rules (2,240 Audited)
+                      Synthesized Across {knowledgeEngine.getTotalStats().totalCount.toLocaleString()} Verified Rules ({knowledgeEngine.getTotalStats().auditedBaselineCount.toLocaleString()} Audited)
                     </span>
                   </div>
 
@@ -1280,7 +1280,7 @@ export const VisionAtlasWorkspace: React.FC<VisionAtlasWorkspaceProps> = ({
                         Institutional 10-Factor Confluence Matrix & Correlation Weights
                       </h3>
                       <p className="text-xs text-slate-400">
-                        Multi-layered quantitative alignment across 720 Verified Technical Rules, 627 Fundamental Models, and 107 Candlestick Patterns (1,454 Total Verified)
+                        Multi-layered quantitative alignment across {knowledgeEngine.getTotalStats().technicalCount} Verified Technical Rules, {knowledgeEngine.getTotalStats().fundamentalCount} Fundamental Models, and {knowledgeEngine.getTotalStats().candlestickCount} Candlestick Patterns ({knowledgeEngine.getTotalStats().totalCount.toLocaleString()} Total Verified)
                       </p>
                     </div>
                   </div>
@@ -1353,7 +1353,7 @@ export const VisionAtlasWorkspace: React.FC<VisionAtlasWorkspaceProps> = ({
                     <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
                     <input
                       type="text"
-                      placeholder="Search 1,454 verified rules by ID, keyword..."
+                      placeholder={`Search ${knowledgeEngine.getTotalStats().totalCount.toLocaleString()} verified rules by ID, keyword...`}
                       value={strategySearchQuery}
                       onChange={(e) => setStrategySearchQuery(e.target.value)}
                       className="w-full pl-9 pr-3 py-1.5 bg-terminal-950 border border-terminal-border rounded-lg text-xs text-white placeholder-slate-500 focus:outline-none focus:border-cyan-500"
@@ -1374,7 +1374,7 @@ export const VisionAtlasWorkspace: React.FC<VisionAtlasWorkspaceProps> = ({
                           : 'bg-terminal-950 text-slate-400 hover:text-white border border-terminal-border'
                       }`}
                     >
-                      {cat === 'OPERATIVE_RULES' ? `OPERATIVE RULES (1,454 BASE)` : cat.replace('_', ' ')}
+                      {cat === 'OPERATIVE_RULES' ? `OPERATIVE RULES (${diagnosticReasoningEngine.getDynamicRules().length})` : cat.replace('_', ' ')}
                     </button>
                   ))}
                 </div>

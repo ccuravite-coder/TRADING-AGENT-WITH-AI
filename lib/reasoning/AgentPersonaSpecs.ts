@@ -55,8 +55,8 @@ export interface AgentDebateThesis {
 export const AGENT_PERSONA_SPECS: Record<AgentRoleType, FineTunedModelSpecification> = {
   TECHNICAL_MARKET_STRUCTURE: {
     role: 'TECHNICAL_MARKET_STRUCTURE',
-    modelIdentifier: 'qri-ft-techstruct-v4',
-    baseArchitecture: 'Gemini-Flash-Finance-8B-LoRA',
+    modelIdentifier: 'gemini-2.5-flash',
+    baseArchitecture: 'Google Gemini 2.5 Flash (Server-Side /api/gemini)',
     fineTuningMethodology: {
       sftDatasetSize: '84,000 Multi-Timeframe High-Low Fractals & Structural Breakouts',
       rlaifObjective: 'Maximize Structural Alignment & Minimize Late-Trend False Breakouts',
@@ -69,8 +69,8 @@ export const AGENT_PERSONA_SPECS: Record<AgentRoleType, FineTunedModelSpecificat
 
   SMART_MONEY_CONCEPTS: {
     role: 'SMART_MONEY_CONCEPTS',
-    modelIdentifier: 'qri-ft-smc-v4',
-    baseArchitecture: 'Gemini-Pro-Institutional-12B-LoRA',
+    modelIdentifier: 'gemini-2.5-pro',
+    baseArchitecture: 'Google Gemini 2.5 Pro (Server-Side /api/gemini)',
     fineTuningMethodology: {
       sftDatasetSize: '92,000 Institutional Order Blocks, Fair Value Gaps (FVG) and Liquidity Sweeps',
       rlaifObjective: 'Reward High-Volume Sweep Identification with Immediate Rejection Confirmation',
@@ -83,8 +83,8 @@ export const AGENT_PERSONA_SPECS: Record<AgentRoleType, FineTunedModelSpecificat
 
   MACROECONOMICS: {
     role: 'MACROECONOMICS',
-    modelIdentifier: 'qri-ft-macro-v4',
-    baseArchitecture: 'Gemini-Pro-MacroSurprise-32B-Full',
+    modelIdentifier: 'gemini-2.5-pro',
+    baseArchitecture: 'Google Gemini 2.5 Pro (Server-Side /api/gemini)',
     fineTuningMethodology: {
       sftDatasetSize: '55,000 Central Bank Rate Decisions, CPI/PCE Surprises & Sovereign Balance of Payments',
       rlaifObjective: 'Calibrate Probability of Macro Real Yield Repricing within 4 Hours of Wire Release',
@@ -97,8 +97,8 @@ export const AGENT_PERSONA_SPECS: Record<AgentRoleType, FineTunedModelSpecificat
 
   REAL_TIME_WIRE_NEWS: {
     role: 'REAL_TIME_WIRE_NEWS',
-    modelIdentifier: 'qri-ft-wirenews-v4',
-    baseArchitecture: 'Gemini-Flash-FastWire-8B',
+    modelIdentifier: 'gemini-2.5-flash',
+    baseArchitecture: 'Google Gemini 2.5 Flash (Server-Side /api/gemini)',
     fineTuningMethodology: {
       sftDatasetSize: '120,000 Financial News Wire Flashes (Reuters, Bloomberg, Dow Jones, RBI, SEBI)',
       rlaifObjective: 'Ultra-low Latency Sentiment Vectorization (<15ms) with Crisis Alert Sensitivity',
@@ -111,8 +111,8 @@ export const AGENT_PERSONA_SPECS: Record<AgentRoleType, FineTunedModelSpecificat
 
   CROSS_ASSET_FOREX_CORRELATIONS: {
     role: 'CROSS_ASSET_FOREX_CORRELATIONS',
-    modelIdentifier: 'qri-ft-crossasset-v4',
-    baseArchitecture: 'Gemini-Flash-CrossAsset-8B-LoRA',
+    modelIdentifier: 'gemini-2.5-flash',
+    baseArchitecture: 'Google Gemini 2.5 Flash (Server-Side /api/gemini)',
     fineTuningMethodology: {
       sftDatasetSize: '48,000 Cross-Asset Matrices (DXY, Gold, Crude Oil, US10Y, Nikkei, GIFT Nifty)',
       rlaifObjective: 'Detect Intermarket Decoupling and Predictive Divergence Leads',
@@ -125,8 +125,8 @@ export const AGENT_PERSONA_SPECS: Record<AgentRoleType, FineTunedModelSpecificat
 
   ORDER_FLOW_LIQUIDITY: {
     role: 'ORDER_FLOW_LIQUIDITY',
-    modelIdentifier: 'qri-ft-orderflow-v4',
-    baseArchitecture: 'Gemini-Flash-OrderFlow-8B-Quantized',
+    modelIdentifier: 'gemini-2.5-flash',
+    baseArchitecture: 'Google Gemini 2.5 Flash (Server-Side /api/gemini)',
     fineTuningMethodology: {
       sftDatasetSize: '110,000 Level 2 Depth-of-Book Snapshots, Footprint CVD & Diagonal Imbalances',
       rlaifObjective: 'Reward Detection of Passive Limit Iceberg Absorptions Prior to Price Pivots',
@@ -139,8 +139,8 @@ export const AGENT_PERSONA_SPECS: Record<AgentRoleType, FineTunedModelSpecificat
 
   CANDLESTICK_PRICE_ACTION: {
     role: 'CANDLESTICK_PRICE_ACTION',
-    modelIdentifier: 'qri-ft-candlestick-v4',
-    baseArchitecture: 'Gemini-Flash-Candle-8B-LoRA',
+    modelIdentifier: 'gemini-2.5-flash',
+    baseArchitecture: 'Google Gemini 2.5 Flash (Server-Side /api/gemini)',
     fineTuningMethodology: {
       sftDatasetSize: '65,000 Multi-Timeframe Candlestick Formations with Tick Volume Validation',
       rlaifObjective: 'Precise Rejection Wick-to-Body Ratio (>2.5x) and Stopping Volume Confirmation',
@@ -153,8 +153,8 @@ export const AGENT_PERSONA_SPECS: Record<AgentRoleType, FineTunedModelSpecificat
 
   CHIEF_RISK_MANAGER: {
     role: 'CHIEF_RISK_MANAGER',
-    modelIdentifier: 'qri-ft-chief-risk-v4',
-    baseArchitecture: 'Gemini-Pro-RiskSynthesis-32B-Full',
+    modelIdentifier: 'gemini-2.5-pro',
+    baseArchitecture: 'Google Gemini 2.5 Pro (Server-Side /api/gemini)',
     fineTuningMethodology: {
       sftDatasetSize: '75,000 Swarm Consensus Transcripts, Black Swan Stress Tests & Kelly Optimization Histories',
       rlaifObjective: 'Zero-Tolerance Tail Risk Gatekeeping, Absolute VETO Power & Kelly Sizing Discipline',

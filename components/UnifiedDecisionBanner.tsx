@@ -45,7 +45,8 @@ import {
   Award,
   Target,
   Sliders,
-  Crosshair
+  Crosshair,
+  Cpu
 } from 'lucide-react';
 import { LiveMarketFeedManager } from '@/lib/liveMarketFeed';
 import { formatInstrumentPrice, isIndianSymbol } from '@/lib/marketData';
@@ -243,6 +244,16 @@ export const UnifiedDecisionBanner: React.FC<UnifiedDecisionBannerProps> = ({
     checkStructuralOk &&
     checkRrrOk;
 
+  const entryRefPrice = Number(consensus.executionSignal?.entry || currentPrice || 1);
+  const rawUnifiedTp = consensus.unifiedProfitableSetup?.singleHighConfidenceTarget || consensus.executionSignal?.takeProfit || consensus.agents.risk.parameters.takeProfit1;
+  const rawUnifiedSl = consensus.unifiedProfitableSetup?.anchoredStopLoss || consensus.executionSignal?.stopLoss || consensus.agents.risk.parameters.stopLoss;
+  const verifiedUnifiedTp = isSell
+    ? (rawUnifiedTp < entryRefPrice ? rawUnifiedTp : consensus.executionSignal.takeProfit)
+    : (rawUnifiedTp > entryRefPrice ? rawUnifiedTp : consensus.executionSignal.takeProfit);
+  const verifiedUnifiedSl = isSell
+    ? (rawUnifiedSl > entryRefPrice ? rawUnifiedSl : consensus.executionSignal.stopLoss)
+    : (rawUnifiedSl < entryRefPrice ? rawUnifiedSl : consensus.executionSignal.stopLoss);
+
   const bgGradient =
     theme === 'light'
       ? isBuy
@@ -369,6 +380,29 @@ export const UnifiedDecisionBanner: React.FC<UnifiedDecisionBannerProps> = ({
               </span>
             </span>
           )}
+
+          {/* Server-Side Gemini Model, Latency & Error Telemetry Pill */}
+          <span
+            title={
+              consensus.debateSynthesis?.geminiTelemetry?.error ||
+              'Server-Side Gemini API Synthesis Telemetry'
+            }
+            className={`px-2 py-0.5 rounded text-[11px] font-bold flex items-center gap-1 border ${
+              consensus.debateSynthesis?.geminiTelemetry?.geminiPowered
+                ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40'
+                : 'bg-amber-500/15 text-amber-300 border-amber-500/40'
+            }`}
+          >
+            <Cpu className="w-3 h-3 text-cyan-400" />
+            <span>
+              GEMINI: {consensus.debateSynthesis?.geminiTelemetry?.model || 'gemini-2.5-flash'} •{' '}
+              {consensus.debateSynthesis?.geminiTelemetry?.latencyMs ?? 0}ms
+              {!consensus.debateSynthesis?.geminiTelemetry?.geminiPowered &&
+              consensus.debateSynthesis?.geminiTelemetry?.error
+                ? ` (${consensus.debateSynthesis.geminiTelemetry.error.slice(0, 28)})`
+                : ''}
+            </span>
+          </span>
 
           {/* Unified Verified Strategy Corpus Pill */}
           <span className={`px-2 py-0.5 rounded text-[11px] font-bold flex items-center gap-1 border ${
@@ -554,7 +588,9 @@ export const UnifiedDecisionBanner: React.FC<UnifiedDecisionBannerProps> = ({
               </span>
             </div>
             <p className={`text-xs mt-1 font-mono font-medium ${theme === 'light' ? 'text-slate-700' : 'text-slate-300'}`}>
-              {unifiedDecision.summary}
+              {!checkProbOk || unifiedDecision.direction === 'HOLD'
+                ? `HARD GATE BLOCKED (${gateProbPct}% Confidence / Grade ${canonicalDisplayGrade}): Sub-60% and Grade D/E/F setups are barred from active directives. Only Order Flow single-price setups >=60% qualify.`
+                : unifiedDecision.summary}
             </p>
           </div>
         </div>
@@ -772,10 +808,10 @@ export const UnifiedDecisionBanner: React.FC<UnifiedDecisionBannerProps> = ({
                   </span>
                 </div>
                 <div className="font-bold text-emerald-300 text-sm font-mono tracking-tight">
-                  {formatInstrumentPrice(pair, consensus.unifiedProfitableSetup?.singleHighConfidenceTarget || consensus.agents.risk.parameters.takeProfit1)}
+                  {formatInstrumentPrice(pair, verifiedUnifiedTp)}
                 </div>
                 <span className="text-[9px] text-emerald-400/90 block mt-0.5 font-semibold">
-                  +{consensus.unifiedProfitableSetup?.targetDistancePips || 24} Pips • Analytical Zone Target
+                  {isSell ? 'BELOW ENTRY' : 'ABOVE ENTRY'} • {consensus.unifiedProfitableSetup?.targetDistancePips || 24} Pips • Single Target
                 </span>
               </div>
 
@@ -785,10 +821,10 @@ export const UnifiedDecisionBanner: React.FC<UnifiedDecisionBannerProps> = ({
               }`}>
                 <div className="flex items-center justify-between text-[10px] text-rose-400 mb-0.5 font-bold">
                   <span>ANCHORED STOP LOSS</span>
-                  <span className="text-slate-400 font-mono">Dynamic Structure</span>
+                  <span className="text-slate-400 font-mono">{isSell ? 'ABOVE ENTRY' : 'BELOW ENTRY'}</span>
                 </div>
                 <div className="font-bold text-rose-300 text-sm font-mono tracking-tight">
-                  {formatInstrumentPrice(pair, consensus.unifiedProfitableSetup?.anchoredStopLoss || consensus.agents.risk.parameters.stopLoss)}
+                  {formatInstrumentPrice(pair, verifiedUnifiedSl)}
                 </div>
                 <span className="text-[9px] text-rose-400/90 block mt-0.5 font-semibold">
                   -{consensus.unifiedProfitableSetup?.stopDistancePips || 14} Pips • S1/R1 Structural Barrier

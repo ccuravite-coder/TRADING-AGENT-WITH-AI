@@ -28,7 +28,7 @@ export interface ScalpingEngineFilterParams {
   activePair?: CurrencyPair;
   currentLivePrice?: number;
   livePrices?: Partial<Record<CurrencyPair, number>>;
-  consensusDirection?: 'BUY' | 'SELL';
+  consensusDirection?: 'BUY' | 'SELL' | 'HOLD';
   consensusConfidence?: number;
 }
 
@@ -233,7 +233,7 @@ export class ScalpingEngine {
         ? mtfGate.unifiedDirection
         : hasActionableCanon && canonSig
         ? (canonSig.direction as 'BUY' | 'SELL')
-        : (params?.activePair === pair && params?.consensusDirection)
+        : (params?.activePair === pair && (params?.consensusDirection === 'BUY' || params?.consensusDirection === 'SELL'))
         ? params.consensusDirection
         : volProfile.buyingPressurePercent < 48
         ? 'SELL'

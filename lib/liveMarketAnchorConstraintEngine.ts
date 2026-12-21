@@ -420,11 +420,11 @@ export class LiveMarketAnchorConstraintEngine {
     const isGold = (symbol as string).includes('XAU');
     const symStr = String(symbol);
 
-    // Pair-specific sweep-protected scalping geometry (differentiated across FX, Metals, Crypto & NSE, always >= 3.05:1 R:R)
-    const symHash = symStr.split('').reduce((acc, ch) => acc + ch.charCodeAt(0), 0);
-    const scalpDistancePips = Number((0.3 + ((subIndex * 0.25 + (symHash % 5) * 0.1) % 1.1)).toFixed(1));
-    let scalpSLPips = 8.5;
-    let scalpTPPips = 26.5;
+    // Pair-specific sweep-protected scalping geometry (distinct per instrument, always >= 3.05:1 R:R)
+    const symHash = symStr.split('').reduce((acc, ch, i) => acc + ch.charCodeAt(0) * (i + 1), 0);
+    const scalpDistancePips = Number((0.4 + ((subIndex * 0.3 + (symHash % 7) * 0.13) % 1.4)).toFixed(1));
+    let scalpSLPips: number;
+    let scalpTPPips: number;
 
     if (isGold) {
       scalpSLPips = 35.0;
@@ -432,27 +432,48 @@ export class LiveMarketAnchorConstraintEngine {
     } else if (symStr.includes('XAG')) {
       scalpSLPips = 18.0;
       scalpTPPips = 58.0;
+    } else if (symStr.includes('CRUDE') || symStr.includes('WTI') || symStr.includes('BRENT')) {
+      scalpSLPips = symStr.includes('BRENT') ? 21.5 : 19.5;
+      scalpTPPips = Number((scalpSLPips * 3.12).toFixed(1));
     } else if (symStr.includes('JPY')) {
-      scalpSLPips = Number((11.2 + (symHash % 4) * 0.8).toFixed(1));
+      scalpSLPips = Number((11.2 + (symHash % 5) * 0.9).toFixed(1));
       scalpTPPips = Number((scalpSLPips * 3.18).toFixed(1));
     } else if (symStr.includes('GBP')) {
-      scalpSLPips = Number((9.8 + (symHash % 3) * 0.6).toFixed(1));
+      scalpSLPips = Number((9.6 + (symHash % 4) * 0.7).toFixed(1));
       scalpTPPips = Number((scalpSLPips * 3.15).toFixed(1));
     } else if (symStr.includes('EUR')) {
-      scalpSLPips = 7.4;
-      scalpTPPips = 23.6;
+      scalpSLPips = Number((7.4 + (symHash % 3) * 0.6).toFixed(1));
+      scalpTPPips = Number((scalpSLPips * 3.19).toFixed(1));
+    } else if (symStr.includes('AUD')) {
+      scalpSLPips = 8.1;
+      scalpTPPips = 25.4;
+    } else if (symStr.includes('NZD')) {
+      scalpSLPips = 7.7;
+      scalpTPPips = 24.3;
+    } else if (symStr.includes('CAD')) {
+      scalpSLPips = 8.9;
+      scalpTPPips = 28.0;
+    } else if (symStr.includes('CHF')) {
+      scalpSLPips = 7.9;
+      scalpTPPips = 24.9;
     } else if (symStr.includes('INR')) {
       scalpSLPips = 6.5;
       scalpTPPips = 20.5;
-    } else if (symStr.includes('NIFTY') || symStr.includes('SENSEX')) {
-      scalpSLPips = 24.0;
-      scalpTPPips = 76.0;
-    } else if (symStr.includes('BTC') || symStr.includes('ETH')) {
-      scalpSLPips = 42.0;
-      scalpTPPips = 134.0;
+    } else if (symStr.includes('NIFTY')) {
+      scalpSLPips = symStr.includes('BANK') ? 46.0 : 24.0;
+      scalpTPPips = Number((scalpSLPips * 3.15).toFixed(1));
+    } else if (symStr.includes('SENSEX')) {
+      scalpSLPips = 68.0;
+      scalpTPPips = 214.0;
+    } else if (symStr.includes('BTC')) {
+      scalpSLPips = 44.0;
+      scalpTPPips = 138.0;
+    } else if (symStr.includes('ETH')) {
+      scalpSLPips = 28.0;
+      scalpTPPips = 88.0;
     } else {
-      scalpSLPips = Number((7.2 + (symHash % 7) * 0.7).toFixed(1));
-      scalpTPPips = Number((scalpSLPips * 3.12).toFixed(1));
+      scalpSLPips = Number((6.8 + ((symHash % 9) * 0.55)).toFixed(1));
+      scalpTPPips = Number((scalpSLPips * 3.14).toFixed(1));
     }
 
     const entryPrice = isBuy

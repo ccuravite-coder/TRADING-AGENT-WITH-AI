@@ -1041,17 +1041,30 @@ export class SwarmCoordinator {
       scenarioPrompt: typeof scenarioInput === 'string' ? scenarioInput : scenarioInput?.prompt,
     });
 
-    // 🎯 Chief Risk Manager Unified Directive
+    // 🎯 Chief Risk Manager Unified Directive (Hard-blocked whenever <60%, Grade D/E/F, HOLD, or VETOED)
+    const hardBlockActive =
+      hardGateBlocked ||
+      overallConfidence < 60 ||
+      confluenceGrade === 'D' ||
+      confluenceGrade === 'E' ||
+      confluenceGrade === 'F' ||
+      activeDirection === 'HOLD';
     const chiefRiskManagerUnifiedDirective = {
-      directive: debateOutcome.synthesis.terminalNode?.directive || 'MAINTAIN_POSITION',
-      directiveTitle: debateOutcome.synthesis.terminalNode?.directiveTitle || 'MAINTAIN POSITION DIRECTIVE: CONFLUENCE RESILIENT ACROSS 8 SPECIALIST AGENTS',
-      actionableSummary: debateOutcome.synthesis.terminalNode?.actionableSummary || 'Consensus verified across 8 autonomous agents',
+      directive: hardBlockActive
+        ? ('STRATEGIC_EXIT' as const)
+        : (debateOutcome.synthesis.terminalNode?.directive || 'MAINTAIN_POSITION'),
+      directiveTitle: hardBlockActive
+        ? `BLOCKED (<60% / GRADE ${confluenceGrade} GATE): NO ACTIVE POSITION AUTHORIZED`
+        : (debateOutcome.synthesis.terminalNode?.directiveTitle || 'MAINTAIN POSITION DIRECTIVE: CONFLUENCE RESILIENT ACROSS 8 SPECIALIST AGENTS'),
+      actionableSummary: hardBlockActive
+        ? `Execution hard-blocked (${overallConfidence}% confidence, Grade ${confluenceGrade}, Verdict: ${risk.verdict}). Order entry suppressed until >=60% Order Flow confluence clears.`
+        : (debateOutcome.synthesis.terminalNode?.actionableSummary || 'Consensus verified across 8 autonomous agents'),
       institutionalClearanceStatus: failSafePauseActive
         ? ('FAIL_SAFE_PAUSED' as const)
-        : !executionAuthorized
+        : !executionAuthorized || hardBlockActive
         ? ('FAIL_SAFE_PAUSED' as const)
         : (finalLots <= 0.02 ? ('DYNAMIC_TIER_APPROVED' as const) : ('CLEARED_FOR_EXECUTION' as const)),
-      zeroVetoAllocationLots: hardGateBlocked ? 0 : finalLots,
+      zeroVetoAllocationLots: hardBlockActive ? 0 : finalLots,
       hardcodedStopLoss: finalStopLoss,
       hardcodedTakeProfit: finalTakeProfit,
       riskRewardRatio: existingLatched?.anchoredRiskReward || finalRiskReward,
@@ -1616,7 +1629,16 @@ export class SwarmCoordinator {
     let executionAction: 'MAINTAIN' | 'SCALE_DOWN' | 'TIGHTEN_STOPS' | 'CLOSE_NOW' | 'HEDGE' = 'MAINTAIN';
     let urgency: 'IMMEDIATE' | 'NEXT_BAR' | 'MONITOR' = 'MONITOR';
 
-    if (risk.verdict === 'VETOED' || divergenceSeverity === 'CRITICAL' || debatedConfidence < 60 || overallConfidence < 60) {
+    if (
+      risk.verdict === 'VETOED' ||
+      divergenceSeverity === 'CRITICAL' ||
+      debatedConfidence < 60 ||
+      overallConfidence < 60 ||
+      confluenceGrade === 'D' ||
+      confluenceGrade === 'E' ||
+      confluenceGrade === 'F' ||
+      consensusDirection === 'HOLD'
+    ) {
       directive = 'STRATEGIC_EXIT';
       executionAction = 'CLOSE_NOW';
       urgency = 'IMMEDIATE';
@@ -1665,8 +1687,9 @@ export class SwarmCoordinator {
         invalidationCriteria: 'Surprise emergency rate modification or forward guidance pivot',
       };
 
-    // Opposing Technical Rule (Counter-Argument — guaranteed disjoint from supporting rule)
-    const techOpposeRule = opposingRuleSets.opposingTech.find(r => r.id !== techSupportRule.id) || {
+    // Opposing Technical Rule (Counter-Argument — guaranteed disjoint from all supporting rules)
+    const citedSupportSet = new Set([techSupportRule.id, fundSupportRule.id]);
+    const techOpposeRule = opposingRuleSets.opposingTech.find(r => !citedSupportSet.has(r.id)) || {
       id: 'TECH-MOM-042',
       ruleName: `${opposingSide === 'BUY' ? 'Bullish' : 'Bearish'} Momentum Divergence & Counter-Trend Exhaustion`,
       category: 'TECHNICAL',
@@ -1678,9 +1701,10 @@ export class SwarmCoordinator {
       conditionDescription: 'RSI oscillator divergence against terminal structural pivots',
       invalidationCriteria: 'Expansion volume breaking previous structural swing',
     };
+    citedSupportSet.add(techOpposeRule.id);
 
-    // Opposing Fundamental Rule (Macro Drag / Counter-Argument — guaranteed disjoint from supporting rule)
-    const fundOpposeRule = opposingRuleSets.opposingFund.find(r => r.id !== fundSupportRule.id) || {
+    // Opposing Fundamental Rule (Macro Drag / Counter-Argument — guaranteed disjoint from supporting & opposing tech rules)
+    const fundOpposeRule = opposingRuleSets.opposingFund.find(r => !citedSupportSet.has(r.id)) || {
       id: 'FUND-INFL-022',
       ruleName: `Real Yield Compression & Cross-Asset Inflation Drag Model`,
       category: 'FUNDAMENTAL',
@@ -1705,10 +1729,10 @@ export class SwarmCoordinator {
       : `${tech.candlestickPattern} (Counter-Trend Pullback Absorbed)`;
     const rawSmcStruct = tech.smartMoneyConcepts?.structure || 'institutional order block mitigation';
     const alignedSmcStructure =
-      tech.bias.includes('SELL') && rawSmcStruct.includes('BULLISH')
-        ? 'BEARISH_SUPPLY_MITIGATION (Counter-Trend BOS_BULLISH Invalidated)'
-        : tech.bias.includes('BUY') && rawSmcStruct.includes('BEARISH')
-        ? 'BULLISH_DEMAND_ABSORPTION (Counter-Trend BOS_BEARISH Invalidated)'
+      (dominantSide === 'SELL' || tech.bias.includes('SELL')) && rawSmcStruct.includes('BULLISH')
+        ? 'BEARISH_SUPPLY_MITIGATION (Counter-Trend BOS Invalidated)'
+        : (dominantSide === 'BUY' || tech.bias.includes('BUY')) && rawSmcStruct.includes('BEARISH')
+        ? 'BULLISH_DEMAND_ABSORPTION (Counter-Trend BOS Invalidated)'
         : rawSmcStruct;
     messages.push({
       id: 'deb-1',
@@ -1863,8 +1887,8 @@ export class SwarmCoordinator {
       content: `Self-Healing Corpus Verification (${kbStats.totalCount.toLocaleString()} Active Verified Rules; ${kbStats.permanentlyPrunedCount} Frequent-SL/Invalid Entries Permanently Pruned): Active ${pair} structure validated across ${kbStats.technicalCount} technical heuristics (SMC, Order Blocks, FVGs, CHoCH), ${kbStats.fundamentalCount} fundamental models, and ${kbStats.candlestickCount} candlestick patterns. Dialectical channel pressure: Buy Channel ${buySideChannelWeight}% vs Sell Channel ${sellSideChannelWeight}%. Directional confluence: ${overallConfidence}% ${dominantSide}.`,
       sentiment: dominantSide === 'BUY' ? 'BULLISH' : 'BEARISH',
       timestamp: '00:09s',
-      citedRuleId: 'CORPUS-MTF-1170',
-      citedRuleName: '1,454+ Verified Strategy Corpus (2,240 Audited / 786 Pruned) & MTF Alignment Invariant',
+      citedRuleId: `CORPUS-MTF-${kbStats.totalCount}`,
+      citedRuleName: `${kbStats.totalCount.toLocaleString()} Active Verified Corpus (${kbStats.auditedBaselineCount.toLocaleString()} Audited / ${kbStats.permanentlyPrunedCount} Pruned) & MTF Alignment Invariant`,
       strategyCategory: 'CONFLUENCE',
       winRate: 84.8,
       side: dominantSide,

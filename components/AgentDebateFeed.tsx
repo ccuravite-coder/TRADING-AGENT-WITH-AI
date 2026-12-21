@@ -56,6 +56,7 @@ import {
 import { SevenStagePipelineResult } from '@/lib/types';
 import { LiveMarketFeedManager } from '@/lib/liveMarketFeed';
 import { liveMarketAnchorConstraintEngine } from '@/lib/liveMarketAnchorConstraintEngine';
+import { knowledgeEngine } from '@/lib/knowledge/KnowledgeEngine';
 
 const executionTelemetryEngine = ExecutionTelemetryEngine.getInstance();
 
@@ -405,11 +406,11 @@ export const AgentDebateFeed: React.FC<AgentDebateFeedProps> = ({
               </span>
               <span className="px-2 py-0.5 rounded text-[10px] font-mono bg-purple-500/15 text-purple-300 border border-purple-500/40 flex items-center gap-1">
                 <Database className="w-3 h-3 text-purple-400" />
-                1,454 VERIFIED STRATEGIES (720 TECH + 627 FUND + 107 CANDLE)
+                {knowledgeEngine.getTotalStats().totalCount.toLocaleString()} VERIFIED STRATEGIES ({knowledgeEngine.getTotalStats().technicalCount} TECH + {knowledgeEngine.getTotalStats().fundamentalCount} FUND + {knowledgeEngine.getTotalStats().candlestickCount} CANDLE)
               </span>
               <span className="px-2 py-0.5 rounded text-[10px] font-mono bg-amber-500/15 text-amber-300 border border-amber-500/40 flex items-center gap-1">
                 <ShieldAlert className="w-3 h-3 text-amber-400" />
-                786 PRUNED (&lt;60% WR / &lt;1:3 R:R)
+                {knowledgeEngine.getTotalStats().permanentlyPrunedCount} PRUNED (&lt;80% WR / &lt;1:3 R:R)
               </span>
               {geminiMeta && (
                 <span
@@ -660,7 +661,7 @@ export const AgentDebateFeed: React.FC<AgentDebateFeedProps> = ({
                 </span>
               )}
               <span className="text-[10px] text-cyan-300 font-bold bg-cyan-500/10 px-2 py-0.5 rounded border border-cyan-500/30">
-                1,454 CORPUS VERIFIED (786 PRUNED)
+                {knowledgeEngine.getTotalStats().totalCount.toLocaleString()} CORPUS VERIFIED ({knowledgeEngine.getTotalStats().permanentlyPrunedCount} PRUNED)
               </span>
             </div>
           </div>
@@ -835,7 +836,7 @@ export const AgentDebateFeed: React.FC<AgentDebateFeedProps> = ({
                     Gatekeeper Audit (Marcus Sterling)
                   </div>
                   <div className="text-[10px] text-slate-400 truncate">
-                    1,454 Active Strategies • Hard Firewall (&ge;60% Conv, &ge;1:3.0 R:R)
+                    {knowledgeEngine.getTotalStats().totalCount.toLocaleString()} Active Strategies • Hard Firewall (&ge;60% Conv, &ge;1:3.0 R:R)
                   </div>
                 </div>
               </div>

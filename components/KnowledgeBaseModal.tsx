@@ -32,7 +32,7 @@ export const KnowledgeBaseModal: React.FC<KnowledgeBaseModalProps> = ({
   const [unifiedKbSummary, setUnifiedKbSummary] = useState<any>(null);
   const [isLoadingApi, setIsLoadingApi] = useState<boolean>(false);
   const [isAuditingTv, setIsAuditingTv] = useState<boolean>(false);
-  const [visibleLimit, setVisibleLimit] = useState<number>(200);
+  const [visibleLimit, setVisibleLimit] = useState<number>(2000);
 
   const runLiveBacktestAudit = async () => {
     setIsAuditingTv(true);
@@ -59,9 +59,10 @@ export const KnowledgeBaseModal: React.FC<KnowledgeBaseModalProps> = ({
     }
   };
 
-  // Dynamic Backend API Integration (abort-safe & strictly keyed to current tab/query to eliminate 1-render lag)
+  // Clear stale API rules immediately on tab switch to eliminate 1-render filter lag
   useEffect(() => {
-    setVisibleLimit(200);
+    setVisibleLimit(2000);
+    setApiRulesState(null);
   }, [activeTab, searchTerm]);
 
   useEffect(() => {
@@ -139,16 +140,7 @@ export const KnowledgeBaseModal: React.FC<KnowledgeBaseModalProps> = ({
   }, [activeTriggeredRules, allRules]);
 
   const filteredRules = useMemo(() => {
-    // Only use backend API rules when they strictly match the CURRENT tab & search query (zero stale 1-render lag)
-    if (
-      activeTab !== 'TRIGGERED' &&
-      apiRulesState &&
-      apiRulesState.tab === activeTab &&
-      apiRulesState.query === searchTerm
-    ) {
-      return apiRulesState.rules;
-    }
-
+    // Synchronous exact filter for Triggered & Operative Dynamic Rules (zero 1-render API lag)
     if (activeTab === 'TRIGGERED') {
       return verifiedTriggeredRules.filter((rule) => {
         if (!searchTerm.trim()) return true;
@@ -162,6 +154,27 @@ export const KnowledgeBaseModal: React.FC<KnowledgeBaseModalProps> = ({
       });
     }
 
+    if (activeTab === 'FAILURE_CONSTRAINTS') {
+      return dynamicRules.filter((rule) => {
+        if (!searchTerm.trim()) return true;
+        const s = searchTerm.toLowerCase().trim();
+        return (
+          rule.ruleName.toLowerCase().includes(s) ||
+          rule.conditionDescription.toLowerCase().includes(s) ||
+          rule.subcategory.toLowerCase().includes(s) ||
+          rule.id.toLowerCase().includes(s)
+        );
+      });
+    }
+
+    if (
+      apiRulesState &&
+      apiRulesState.tab === activeTab &&
+      apiRulesState.query === searchTerm
+    ) {
+      return apiRulesState.rules;
+    }
+
     return allRules.filter(rule => {
       const isDynamic = 'isSynthesizedFromLoss' in rule || rule.id.startsWith('RULE-KB-');
 
@@ -170,7 +183,6 @@ export const KnowledgeBaseModal: React.FC<KnowledgeBaseModalProps> = ({
       if (activeTab === 'FUNDAMENTAL' && (rule.category !== 'FUNDAMENTAL' || isDynamic)) return false;
       if (activeTab === 'CANDLESTICK_PATTERN' && (rule.category !== 'CANDLESTICK_PATTERN' || isDynamic)) return false;
       if (activeTab === 'INDIAN_MARKET' && rule.marketScope !== 'INDIAN_MARKET') return false;
-      if (activeTab === 'FAILURE_CONSTRAINTS' && !isDynamic) return false;
 
       // Search filter
       if (!searchTerm.trim()) return true;
@@ -182,7 +194,7 @@ export const KnowledgeBaseModal: React.FC<KnowledgeBaseModalProps> = ({
         rule.id.toLowerCase().includes(s)
       );
     });
-  }, [allRules, activeTab, searchTerm, verifiedTriggeredRules, apiRulesState]);
+  }, [allRules, dynamicRules, activeTab, searchTerm, verifiedTriggeredRules, apiRulesState]);
 
   if (!isOpen && !isFullPage) return null;
 
@@ -315,7 +327,7 @@ export const KnowledgeBaseModal: React.FC<KnowledgeBaseModalProps> = ({
                 activeTab === 'ALL' ? 'bg-indigo-600 text-white font-bold' : 'text-slate-400 hover:text-white'
               }`}
             >
-              All ({allRules.length})
+              All ({apiStats?.totalCount ?? allRules.length})
             </button>
             <button
               onClick={() => setActiveTab('TECHNICAL')}

@@ -33,6 +33,7 @@ import {
 } from 'lucide-react';
 import { CurrencyPair, ExecutionMode, MarketSegment, NavigationTab } from '@/lib/types';
 import { INITIAL_JOURNALS, JournalStorageManager } from '@/lib/journalStorage';
+import { knowledgeEngine } from '@/lib/knowledge/KnowledgeEngine';
 import { proximityValidationEngine, AtomicChartDeckSyncState } from '@/lib/proximityValidationEngine';
 
 export interface LeftNavigationDrawerProps {
@@ -260,12 +261,12 @@ export const LeftNavigationDrawer: React.FC<LeftNavigationDrawerProps> = ({
       id: 'knowledge',
       number: '02',
       label: 'Knowledge',
-      description: '1,454 Verified Quant Rules (2,240 Audited)',
+      description: `${knowledgeEngine.getTotalStats().totalCount.toLocaleString()} Verified Quant Rules (${knowledgeEngine.getTotalStats().auditedBaselineCount.toLocaleString()} Audited)`,
       icon: Database,
       color: 'text-teal-400',
       activeBg: 'bg-teal-500/15 border-teal-500/40 text-teal-300 font-semibold',
       isActive: activeTab === 'knowledge',
-      badge: '1,454 VERIFIED',
+      badge: `${knowledgeEngine.getTotalStats().totalCount.toLocaleString()} VERIFIED`,
       badgeColor: 'bg-teal-500/20 text-teal-300 border-teal-500/30',
       action: () => {
         setActiveTab('knowledge');
@@ -277,12 +278,12 @@ export const LeftNavigationDrawer: React.FC<LeftNavigationDrawerProps> = ({
       id: 'vision-atlas',
       number: '03',
       label: 'Vision Atlas Lab',
-      description: '1,454-Rule Multi-Factor Confluence & Quant Engine',
+      description: `${knowledgeEngine.getTotalStats().totalCount.toLocaleString()}-Rule Multi-Factor Confluence & Quant Engine`,
       icon: Compass,
       color: 'text-cyan-400',
       activeBg: 'bg-cyan-500/15 border-cyan-500/40 text-cyan-300 font-semibold',
       isActive: activeTab === 'vision-atlas' || activeTab === 'vision-atlas-lab',
-      badge: '1,454 CONFLUENCE',
+      badge: `${knowledgeEngine.getTotalStats().totalCount.toLocaleString()} CONFLUENCE`,
       badgeColor: 'bg-cyan-500/20 text-cyan-300 border-cyan-500/30',
       action: () => {
         setActiveTab('vision-atlas');

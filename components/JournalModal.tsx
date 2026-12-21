@@ -70,12 +70,21 @@ export const JournalModal: React.FC<JournalModalProps> = ({
   });
   const [pruneAlertMessage, setPruneAlertMessage] = useState<string | null>(null);
 
-  const handlePruneStrategies = () => {
+  const handlePruneStrategies = async () => {
     const liveAudit = JournalStorageManager.analyzeHistoricalJournals();
     const pruned = strategyRegistry.pruneUnderperformingStrategies(60.0, 2, liveAudit.strategyPermutationStats);
     setStrategies([...strategyRegistry.getAllStrategies()]);
     const totalPruned = strategyRegistry.getAllStrategies().filter(s => s.pruneStatus === 'PRUNED_UNDERPERFORMING').length;
     setPruneAlertMessage(`Strategy Governance Audit Completed: ${pruned.length} newly pruned (${totalPruned} total pruned <60% win-rate gate).`);
+    try {
+      await fetch('/api/knowledge', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'AUDIT_AND_REPLACE_LEGACY' }),
+      });
+    } catch {
+      // Local registry pruning already synchronized
+    }
     setTimeout(() => setPruneAlertMessage(null), 5000);
   };
 
@@ -315,11 +324,16 @@ export const JournalModal: React.FC<JournalModalProps> = ({
         </div>
 
         <div className="bg-terminal-900/90 p-2.5 rounded-lg border border-terminal-border">
-          <span className="text-slate-400 text-[10px] uppercase font-semibold block">Win Rate</span>
-          <span className={`text-lg font-bold font-mono ${analysis.winRate >= 50 ? 'text-emerald-400' : 'text-amber-400'}`}>
-            {analysis.winRate}%
+          <span className="text-slate-400 text-[10px] uppercase font-semibold block">Verified / Raw Win Rate</span>
+          <span className={`text-lg font-bold font-mono ${analysis.winRate >= 60 ? 'text-emerald-400' : 'text-amber-400'}`}>
+            {(() => {
+              const verifiedTrades = journals.filter(j => j.outcome !== 'OPEN' && j.isInstitutionalGrade !== false);
+              const verifiedWins = verifiedTrades.filter(j => j.outcome === 'WIN').length;
+              const postGovWr = verifiedTrades.length > 0 ? Math.round((verifiedWins / verifiedTrades.length) * 100) : analysis.winRate;
+              return `${postGovWr}% (${analysis.winRate}%)`;
+            })()}
           </span>
-          <span className="text-[10px] text-slate-400 block font-sans">Institutional filter</span>
+          <span className="text-[10px] text-slate-400 block font-sans">Post-&lt;60% prune vs All trades</span>
         </div>
 
         <div className="bg-terminal-900/90 p-2.5 rounded-lg border border-terminal-border">

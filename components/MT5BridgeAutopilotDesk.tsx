@@ -476,10 +476,16 @@ export const MT5BridgeAutopilotDesk: React.FC<MT5BridgeAutopilotDeskProps> = ({
               )}
             </div>
             {mtfData && (
-              <span className="text-[11px] font-mono text-cyan-400 font-bold">
-                Locked Entry: {mtfData.lockedEntryPrice} • SL: {mtfData.lockedStopLoss} • TP:{' '}
-                {mtfData.lockedTakeProfit} ({mtfData.riskRewardRatio}:1)
-              </span>
+              mtfData.authorized && !mtfData.conflictDetected && mtfData.unifiedDirection !== 'HOLD' ? (
+                <span className="text-[11px] font-mono text-cyan-400 font-bold">
+                  Locked Entry: {mtfData.lockedEntryPrice} • SL: {mtfData.lockedStopLoss} • TP:{' '}
+                  {mtfData.lockedTakeProfit} ({mtfData.riskRewardRatio}:1)
+                </span>
+              ) : (
+                <span className="text-[11px] font-mono text-rose-400 font-bold">
+                  CONFLICT / HOLD — LOCKED ENTRY SUPPRESSED ({mtfData.conflictReason || mtfData.status})
+                </span>
+              )
             )}
           </div>
 

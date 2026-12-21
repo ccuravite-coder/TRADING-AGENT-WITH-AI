@@ -80,7 +80,7 @@ export const SevenStagePipelineVisualizer: React.FC<SevenStagePipelineVisualizer
   const { stage1, stage2, stage3, stage4, stage5, stage6, stage7 } = pipeline;
 
   const stageTabs = [
-    { num: 1, name: '1,454 Strategies', badge: '1,454 Verified', status: stage1.status },
+    { num: 1, name: `${stage1.totalStrategiesEvaluated.toLocaleString()} Strategies`, badge: `${stage1.totalStrategiesEvaluated.toLocaleString()} Verified`, status: stage1.status },
     { num: 2, name: 'Congress & Order Flow', badge: `Grade ${stage2.orderFlowGovernance.selectedSetupGrade}`, status: stage2.status },
     { num: 3, name: 'Live Data & MT5', badge: `${stage3.exactLiveQuotes.spreadPips} pips`, status: stage3.status },
     { num: 4, name: 'Intermarket & News', badge: `${stage4.nlpSentimentScoring.sentimentScore > 0 ? '+' : ''}${stage4.nlpSentimentScoring.sentimentScore}`, status: stage4.status },
@@ -227,7 +227,7 @@ export const SevenStagePipelineVisualizer: React.FC<SevenStagePipelineVisualizer
                     STAGE 1 OF 7
                   </span>
                   <h4 className="font-extrabold text-sm text-cyan-300 uppercase">
-                    1,454 Verified Execution Strategies Exhaustive Analysis (2,240 Audited / 786 Pruned)
+                    {stage1.totalStrategiesEvaluated.toLocaleString()} Verified Execution Strategies Exhaustive Analysis (Pruned Active Gate)
                   </h4>
                 </div>
                 <span className="text-[10px] text-slate-400">Execution Latency: {stage1.latencyMs}ms</span>

@@ -457,14 +457,14 @@ export const IndicatorsModal: React.FC<IndicatorsModalProps> = ({
                 </div>
               )}
 
-              {/* Analysis Zones */}
+              {/* Single-Price Order Flow Execution Boundaries */}
               {isOpenSection && cat.id === 'analysis_zones' && (
                 <div className="p-3 border-t border-slate-200 dark:border-terminal-border bg-slate-50/50 dark:bg-terminal-900/40 space-y-2.5 text-xs">
                   {[
-                    { key: 'zones_danger', label: 'Danger Zone (Invalidation ceiling)' },
-                    { key: 'zones_caution', label: 'Caution Zone (Mixed structure)' },
-                    { key: 'zones_entry', label: 'Entry Trigger (Exact institutional confluence)' },
-                    { key: 'zones_safe', label: 'Safe Zone (Protected low)' },
+                    { key: 'zones_danger', label: 'Structural Invalidation Boundary (Single SL)' },
+                    { key: 'zones_caution', label: 'Order Flow POC / Value Area Gate' },
+                    { key: 'zones_entry', label: 'Exact Single-Price Order Flow Entry' },
+                    { key: 'zones_safe', label: 'Single Deterministic Target Projection (TP)' },
                   ].map(item => (
                     <div key={item.key} className="flex items-center justify-between">
                       <span className="text-slate-700 dark:text-slate-300 text-[11px]">{item.label}</span>

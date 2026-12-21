@@ -26,25 +26,30 @@ export const OpportunityScannerModal: React.FC<OpportunityScannerModalProps> = (
   isFullPage = false,
 }) => {
   const [filterSegment, setFilterSegment] = useState<'ALL' | MarketSegment>('ALL');
-  const [showGatedSub60, setShowGatedSub60] = useState<boolean>(false);
+  const [showGatedSub60, setShowGatedSub60] = useState<boolean>(true);
   const [localOpps, setLocalOpps] = useState<MarketScannerOpportunity[]>(opportunities);
   const [guardsSummary, setGuardsSummary] = useState<any>(null);
   const [isApiLoading, setIsApiLoading] = useState<boolean>(false);
+  const [scanError, setScanError] = useState<string | null>(null);
 
   const fetchScanFromApi = async (segment: 'ALL' | MarketSegment) => {
     setIsApiLoading(true);
+    setScanError(null);
     try {
       const segParam = segment !== 'ALL' ? `?segment=${encodeURIComponent(segment)}` : '';
-      const res = await fetch(`/api/scanner${segParam}`);
+      const res = await fetch(`/api/scanner${segParam}`, { cache: 'no-store' });
       const json = await res.json();
-      if (json.success && Array.isArray(json.data?.opportunities)) {
+      if (!res.ok || !json.success) {
+        throw new Error(json.error || `HTTP ${res.status}`);
+      }
+      if (Array.isArray(json.data?.opportunities)) {
         setLocalOpps(json.data.opportunities);
       }
-      if (json.success && json.data?.guardsSummary) {
+      if (json.data?.guardsSummary) {
         setGuardsSummary(json.data.guardsSummary);
       }
-    } catch (e) {
-      console.error('Failed to scan opportunities via API:', e);
+    } catch (e: any) {
+      setScanError(e?.message || 'Scanner API refresh failed');
     } finally {
       setIsApiLoading(false);
     }
@@ -267,6 +272,11 @@ export const OpportunityScannerModal: React.FC<OpportunityScannerModalProps> = (
 
         {/* Scanner Opportunities List (Ranked by Net Actionable Conviction) */}
         <div className="flex-1 overflow-y-auto p-3 sm:p-4 space-y-2.5 font-mono text-xs scrollbar-thin">
+          {scanError && (
+            <div className="p-2.5 rounded-lg bg-rose-500/15 border border-rose-500/40 text-rose-300 text-xs">
+              Scanner Refresh Error: {scanError} — Displaying last verified market snapshot.
+            </div>
+          )}
           {filteredOpps.map((opp, idx) => {
             const scores = [opp.technicalScore, opp.fundamentalScore, opp.forexScore];
             if (opp.newsScore) scores.push(opp.newsScore);

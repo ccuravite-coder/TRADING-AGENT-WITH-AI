@@ -15,7 +15,9 @@ export async function GET(req: NextRequest) {
     const maxDistancePips = searchParams.get('maxDistance') ? parseFloat(searchParams.get('maxDistance')!) : 3.0;
     const pairParam = (searchParams.get('pair') as CurrencyPair) || undefined;
     const livePriceParam = searchParams.get('livePrice') ? parseFloat(searchParams.get('livePrice')!) : undefined;
-    const consensusDirParam = (searchParams.get('consensusDir') as 'BUY' | 'SELL') || undefined;
+    const rawDir = searchParams.get('consensusDir');
+    const consensusDirParam: 'BUY' | 'SELL' | 'HOLD' | undefined =
+      rawDir === 'BUY' || rawDir === 'SELL' || rawDir === 'HOLD' ? rawDir : undefined;
     const consensusConfParam = searchParams.get('consensusConf') ? parseFloat(searchParams.get('consensusConf')!) : undefined;
 
     await hydrateServerAllQuotes();

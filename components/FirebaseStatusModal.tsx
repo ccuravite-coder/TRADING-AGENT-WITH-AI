@@ -61,44 +61,50 @@ export const FirebaseStatusModal: React.FC<FirebaseStatusModalProps> = ({
   const recommendedRules = `rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
+    function isAuthenticated() {
+      return request.auth != null;
+    }
     function hasValidTimestamp() {
       return !('updatedAt' in request.resource.data) || request.resource.data.updatedAt is number;
     }
     match /portfolios/{docId} {
-      allow read: if true;
-      allow write: if request.resource.data.balance is number
+      allow read: if isAuthenticated();
+      allow write: if isAuthenticated()
+                   && request.resource.data.balance is number
                    && request.resource.data.balance >= 0
                    && request.resource.data.balance <= 100000000
                    && hasValidTimestamp();
     }
     match /riskConfigs/{docId} {
-      allow read: if true;
-      allow write: if request.resource.data.maxDailyDrawdownPercent <= 15
+      allow read: if isAuthenticated();
+      allow write: if isAuthenticated()
+                   && request.resource.data.maxDailyDrawdownPercent <= 15
                    && request.resource.data.maxRiskPerTradePercent <= 5
                    && hasValidTimestamp();
     }
     match /riskRatioConfigs/{docId} {
-      allow read: if true;
-      allow write: if (!('zeroVetoEnforced' in request.resource.data) || request.resource.data.zeroVetoEnforced == false)
+      allow read: if isAuthenticated();
+      allow write: if isAuthenticated()
+                   && (!('zeroVetoEnforced' in request.resource.data) || request.resource.data.zeroVetoEnforced == false)
                    && hasValidTimestamp();
     }
     match /diagnostics/{docId} {
-      allow read: if true;
-      allow write: if request.resource.data.keys().size() <= 12 && hasValidTimestamp();
+      allow read: if isAuthenticated();
+      allow write: if isAuthenticated() && request.resource.data.keys().size() <= 12 && hasValidTimestamp();
     }
     match /synthesized_failure_rules/{docId} {
-      allow read: if true;
-      allow write: if request.resource.data.id is string && hasValidTimestamp();
+      allow read: if isAuthenticated();
+      allow write: if isAuthenticated() && request.resource.data.id is string && hasValidTimestamp();
     }
     match /{collection}/{docId} {
-      allow read: if collection in [
+      allow read: if isAuthenticated() && collection in [
         'settings', 'journals', 'trades', 'consensus_history',
         'unified_ledger', 'news_memories', 'narrative_threads',
         'news_24h_buffer', 'macro_historical_archive', 'latched_states',
         'execution_telemetry', 'invalid_criteria', 'diagnostic_reasoning',
         'vision_atlas_logs', 'macro_intelligence_history', 'qri_mt5_autopilot'
       ];
-      allow write: if collection in [
+      allow write: if isAuthenticated() && collection in [
         'settings', 'journals', 'trades', 'consensus_history',
         'unified_ledger', 'news_memories', 'narrative_threads',
         'news_24h_buffer', 'macro_historical_archive', 'latched_states',
