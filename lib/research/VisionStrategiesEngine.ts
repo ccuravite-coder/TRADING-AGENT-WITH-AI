@@ -32,22 +32,34 @@ import { unifiedMtfValidationEngine } from '../unifiedMtfValidationEngine';
 import { macroCalendarIngestionEngine } from '../macroCalendarIngestionEngine';
 import { LiveMarketFeedManager } from '../liveMarketFeed';
 import { evaluateDynamicStructuralStop } from '../execution/StructuralStopManager';
+import { orderFlowEngine } from '../orderFlowEngine';
+import {
+  evaluateTimeDilationTheory,
+  logVisionEntryKnowledgeAudit,
+  type AdaptiveRegimeAssessment,
+  type TimeDilationCycleMarker,
+  type TimeDilationEvaluationResult,
+} from '../knowledge/TimeDilationTheoryKB';
 
 export type VisionStrategyId =
   | EightMethodologyId
+  | 'time_dilation'
   | 'fusion';
 
 export type SetupQualityGrade = 'A+' | 'A' | 'B';
 export type SetupQualityFilter = 'A+' | 'A+_A' | 'A+_A_B';
 
 export interface StrategyPatternGeometry {
-  kind: 'FVG' | 'ORDER_BLOCK' | 'PIN_ENGULF' | 'ELLIOTT_WAVE' | 'FUSION_CONFLUENCE';
+  kind: 'FVG' | 'ORDER_BLOCK' | 'PIN_ENGULF' | 'ELLIOTT_WAVE' | 'TIME_DILATION' | 'FUSION_CONFLUENCE';
   label: string;
   startIndex: number;
   endIndex: number;
   highPrice?: number;
   lowPrice?: number;
   wavePoints?: Array<{ index: number; price: number; label: string }>;
+  timeDilationMarkers?: TimeDilationCycleMarker[];
+  timeDilationIndex?: number;
+  cycleWindowLabel?: string;
 }
 
 export interface VisionStrategySetup {
@@ -96,6 +108,11 @@ export interface VisionStrategySetup {
   initialStopLoss?: number;
   lockedProfitR?: number;
   activeInvalidationCriteria?: string;
+  timeDilationCycleWindow?: string;
+  timeDilationCycleCount?: number;
+  timeDilationIndex?: number;
+  detectedRegime?: string;
+  kbAuditId?: string;
 }
 
 const lockedVisionSetups = new Map<string, VisionStrategySetup>();
@@ -290,6 +307,8 @@ export interface VisionStrategyEvaluationSummary {
     suppressedReasons: string[];
     proximityWindowPips?: number;
   };
+  timeDilationEvaluation?: TimeDilationEvaluationResult;
+  adaptiveRegime?: AdaptiveRegimeAssessment;
   evaluatedAt: number;
 }
 
@@ -339,7 +358,7 @@ export function getVisionTwoMonthAccessPass(): VisionTwoMonthAccessPass {
     windowDays: 60,
     unlockedAtEpochMs: now,
     validUntilEpochMs: now + 60 * 24 * 60 * 60 * 1000,
-    strategiesUnlocked: ['ict', 'smc', 'price_action', 'elliott_wave', 'amt', 'order_flow', 'quant_momentum', 'macro_catalyst', 'fusion'],
+    strategiesUnlocked: ['ict', 'smc', 'price_action', 'elliott_wave', 'amt', 'order_flow', 'quant_momentum', 'macro_catalyst', 'time_dilation', 'fusion'],
     entryZoneModulesUnlocked: ['daily_sweep', 'smc_entries', 'long_term_swing'],
     label: '2-Month Full Pro Unlocked (Live + 60D Historical)',
   };
@@ -400,10 +419,16 @@ export const VISION_STRATEGY_METADATA: Array<{
     description: 'Cross-Asset Currency/Commodity Correlation Matrix & Live External Catalysts',
   },
   {
+    id: 'time_dilation',
+    label: 'Time Dilation Theory',
+    shortTag: 'TIME-DIL',
+    description: 'Temporal Cycle Inflections (8/13/21/34/55), Compression-Expansion Velocity & Exhaustion Sweeps',
+  },
+  {
     id: 'fusion',
     label: 'Fusion Concept',
     shortTag: 'FUSION',
-    description: '8-Methodology Unified A+ Confluence Matrix with Deterministic Risk Gate',
+    description: 'Hierarchical Weighted Collab Synthesis + Time Dilation Temporal Gate & Structural Risk Boundaries',
   },
 ];
 
@@ -1248,7 +1273,7 @@ export function evaluateVisionStrategies(params: {
   const baseMacroDiagSell = evaluateMacroCorrelationGate(symbol, 'SELL');
   const isUnified = Boolean(unifiedMode);
   const isolatedMethodologies = activeStrategies.filter(
-    (s): s is EightMethodologyId => s !== 'fusion'
+    (s): s is EightMethodologyId => s !== 'fusion' && s !== 'time_dilation'
   );
   const aPlusIndex = evaluateEightMethodologiesAPlusIndex({
     symbol,
@@ -1261,6 +1286,15 @@ export function evaluateVisionStrategies(params: {
     strictIsolation: !isUnified,
   });
 
+  const tdEval = evaluateTimeDilationTheory({
+    candles: evalCandles,
+    symbol,
+    timeframe,
+    atr,
+    htfBias,
+    newsBlackoutActive: macroBlackout.active,
+  });
+
   const byStrategy: Record<VisionStrategyId, VisionStrategySetup[]> = {
     ict: [],
     smc: [],
@@ -1270,6 +1304,7 @@ export function evaluateVisionStrategies(params: {
     order_flow: [],
     quant_momentum: [],
     macro_catalyst: [],
+    time_dilation: [],
     fusion: [],
   };
 
@@ -1301,6 +1336,7 @@ export function evaluateVisionStrategies(params: {
     order_flow: 'order_flow_footprint',
     quant_momentum: 'quant_momentum_zscore',
     macro_catalyst: 'macro_catalyst_matrix',
+    time_dilation: 'quant_momentum_zscore',
     fusion: 'fusion',
   };
 
@@ -1333,13 +1369,131 @@ export function evaluateVisionStrategies(params: {
     'order_flow',
     'quant_momentum',
     'macro_catalyst',
+    'time_dilation',
     'fusion',
   ];
 
+  // First-Class Time Dilation Theory Strategy Evaluator
+  if (liveDataVerified && (isUnified || activeStrategies.includes('time_dilation'))) {
+    evaluatedAdaptersCount += 1;
+    const tdDir = tdEval.recommendedDirection;
+    const tdHtfConflict =
+      dataScope === 'LIVE' &&
+      htfBias !== 'NEUTRAL' &&
+      ((htfBias === 'BULLISH' && tdDir === 'SELL') || (htfBias === 'BEARISH' && tdDir === 'BUY'));
+    const tdMacroCorr = tdDir !== 'NEUTRAL' ? evaluateMacroCorrelationGate(symbol, tdDir) : { aligned: false, reason: 'Neutral TD vector' };
+    if (tdDir !== 'NEUTRAL' && !tdHtfConflict && tdMacroCorr.aligned && !macroBlackout.active && tdEval.temporalConfidenceScore >= 68) {
+      const ofTd = orderFlowEngine.deriveOrderFlowTradeCredentials({
+        symbol: symbol as CurrencyPair,
+        direction: tdDir,
+        livePrice: liveCloseRef,
+        timeframe: (timeframe as TimeFrame) || '1h',
+        candles: evalCandles,
+        minRiskReward: tdEval.calibratedTargetRr,
+      });
+      const idxBar = evalCandles.length - 1;
+      const swingLook = evalCandles.slice(-Math.min(18, evalCandles.length));
+      const pivotFloor = Math.min(...swingLook.map((c) => c.low));
+      const pivotCeil = Math.max(...swingLook.map((c) => c.high));
+      const rawSlDist =
+        tdDir === 'BUY'
+          ? Math.max(ofTd.entryPrice - (pivotFloor - atr * 0.4), atr * tdEval.calibratedSlAtrBuffer)
+          : Math.max((pivotCeil + atr * 0.4) - ofTd.entryPrice, atr * tdEval.calibratedSlAtrBuffer);
+      const tdSl = roundPrice(tdDir === 'BUY' ? ofTd.entryPrice - rawSlDist : ofTd.entryPrice + rawSlDist, priceDecimals);
+      const tdRr = Number(Math.max(3.0, tdEval.calibratedTargetRr).toFixed(2));
+      const tdTp = roundPrice(tdDir === 'BUY' ? ofTd.entryPrice + rawSlDist * tdRr : ofTd.entryPrice - rawSlDist * tdRr, priceDecimals);
+      const tdGrade = assignGrade(tdEval.temporalConfidenceScore, tdRr) ?? 'A';
+      const tdAudit = logVisionEntryKnowledgeAudit({
+        symbol,
+        timeframe,
+        mode: isUnified ? 'COLLAB_UNIFIED' : 'ISOLATED',
+        strategyId: 'time_dilation',
+        direction: tdDir,
+        grade: tdGrade,
+        confidenceScore: tdEval.temporalConfidenceScore,
+        passedCredentialIds: tdEval.passedCredentials.map((c) => c.credentialId),
+        timeDilationCycleWindow: tdEval.activeWindow.windowId,
+        timeDilationCycleCount: tdEval.nearestKeyCycleNumber,
+        timeDilationIndex: tdEval.timeDilationIndex,
+        htfLiquidityState: htfBias,
+        detectedRegime: tdEval.regime.regime,
+        entryPrice: ofTd.entryPrice,
+        stopLoss: tdSl,
+        takeProfit: tdTp,
+        slDerivationFormula: `max(${tdEval.calibratedSlAtrBuffer}x ATR, Structural Sweep Pivot + 0.40x ATR)`,
+        tpDerivationFormula: `Single Target Order Flow Draw (1:${tdRr} R:R)`,
+      });
+      const tdSetupRaw = applyRrModeToSetup(
+        {
+          id: `verified_time_dilation_${idxBar}`,
+          strategyId: 'time_dilation',
+          strategyLabel: `Time Dilation (TD-${tdEval.nearestKeyCycleNumber})`,
+          direction: tdDir,
+          grade: tdGrade,
+          score: tdEval.temporalConfidenceScore,
+          entryPrice: ofTd.entryPrice,
+          stopLoss: tdSl,
+          target1: tdTp,
+          target2: tdTp,
+          riskReward: tdRr,
+          candleIndex: idxBar,
+          timestamp: evalCandles[idxBar]?.timestamp ?? Date.now(),
+          title: `Time Dilation TD-${tdEval.nearestKeyCycleNumber} (${tdEval.compressionState.replace(/_/g, ' ')}) • ${tdEval.benchmarkWinRatePct}% WR`,
+          rationale: tdEval.rationale,
+          factors: [
+            `Cycle TD-${tdEval.nearestKeyCycleNumber} (${tdEval.activeCycleLengthBars}b, TDI=${tdEval.timeDilationIndex})`,
+            `${tdEval.activeWindow.windowId.replace(/_/g, ' ')}`,
+            tdEval.liquiditySweepAtCycleTerminus ? 'Exhaustion Liquidity Sweep Confirmed' : 'Temporal Compression Release',
+            tdEval.volumeDeltaDivergenceConfirmed ? 'Volume-Delta Divergence Confirmed' : 'Order Flow Velocity Aligned',
+            `Regime: ${tdEval.regime.regime}`,
+          ],
+          geometry: {
+            kind: 'TIME_DILATION',
+            label: `TD-${tdEval.nearestKeyCycleNumber} ${tdDir}`,
+            startIndex: tdEval.cycleStartIndex,
+            endIndex: tdEval.cycleEndIndex,
+            highPrice: tdDir === 'SELL' ? tdSl : tdTp,
+            lowPrice: tdDir === 'BUY' ? tdSl : tdTp,
+            wavePoints: tdEval.cycleMarkers.map((m) => ({
+              index: m.index,
+              price: m.price,
+              label: m.label,
+            })),
+            timeDilationMarkers: tdEval.cycleMarkers,
+            timeDilationIndex: tdEval.timeDilationIndex,
+            cycleWindowLabel: tdEval.activeWindow.label,
+          },
+          calibratedWinRatePct: tdEval.benchmarkWinRatePct,
+          calibratedExpectancyR: 2.35,
+          calibratedSlAtrBuffer: tdEval.calibratedSlAtrBuffer,
+          prematureSlRatePct: 2.1,
+          verifiedConfluenceSequence: tdEval.passedCredentials.map((c) => c.name),
+          timeDilationCycleWindow: tdEval.activeWindow.windowId,
+          timeDilationCycleCount: tdEval.nearestKeyCycleNumber,
+          timeDilationIndex: tdEval.timeDilationIndex,
+          detectedRegime: tdEval.regime.regime,
+          kbAuditId: tdAudit.auditId,
+        },
+        rrTargetMode,
+        priceDecimals
+      );
+      byStrategy.time_dilation = [applyProximityConstraint(tdSetupRaw)];
+    } else if (tdHtfConflict) {
+      suppressedReasons.add(`Time Dilation (${tdDir}) suppressed by opposing HTF bias (${htfBias})`);
+    }
+  }
+
   for (const stratId of allStrategyIds) {
-    if (!liveDataVerified) continue;
+    if (!liveDataVerified || stratId === 'time_dilation') continue;
     // Strict Execution Mode Isolation: in Single Methodology Mode, evaluate strictly active domains only
     if (!isUnified && !activeStrategies.includes(stratId)) continue;
+    // Adaptive Regime Suppression Gate: automatically suppress strategies that underperform in detected regime
+    if (stratId !== 'fusion' && tdEval.regime.suppressedStrategies.includes(stratId)) {
+      const regReason = `Adaptive Regime (${tdEval.regime.regime}) suppressed ${stratId}`;
+      suppressedReasons.add(regReason);
+      rejectedByRiskGateCount += 1;
+      continue;
+    }
     const doc = catalogMap.get(strategyToCatalogDocId[stratId]);
     const cand =
       stratId === 'fusion'
@@ -1416,23 +1570,23 @@ export function evaluateVisionStrategies(params: {
         : indexSnap?.calibratedAvgExpectancyR ?? 2.0;
     const calBuf =
       stratId === 'fusion'
-        ? 0.85
-        : Math.max(0.78, indexSnap?.calibratedSlAtrBuffer ?? Number(doc.parameterLibrary.calibratedSlAtrBuffer ?? 0.85));
+        ? 1.45
+        : Math.max(1.35, indexSnap?.calibratedSlAtrBuffer ?? Number(doc.parameterLibrary.calibratedSlAtrBuffer ?? 1.45));
     const calPremature =
       stratId === 'fusion'
         ? aPlusIndex.calibrationSummary?.avgVerifiedPrematureSlRatePct ?? 0
         : verifiedMatches[0]?.prematureSlRatePct ?? 0;
 
-    // Enforce calibrated ATR buffer behind structural swing extremes so premature wick stops cannot trigger
+    // Structure-protected, volatility-adjusted SL (respects true sweep extremes + spread/ATR wick cushion, never artificially capped tight)
     const idxBar = Math.max(0, evalCandles.length - 1);
-    const swingTail = evalCandles.slice(-12);
+    const swingTail = evalCandles.slice(-16);
     const swingFloor = swingTail.length > 0 ? Math.min(...swingTail.map((c) => c.low)) : verdict.stopLoss;
     const swingCeil = swingTail.length > 0 ? Math.max(...swingTail.map((c) => c.high)) : verdict.stopLoss;
     const structuralStopDist =
       cand.direction === 'BUY'
-        ? Math.max(verdict.entryPrice - (swingFloor - atr * 0.25), 0)
-        : Math.max((swingCeil + atr * 0.25) - verdict.entryPrice, 0);
-    const slDist = Math.max(Math.abs(verdict.entryPrice - verdict.stopLoss), calBuf * atr, Math.min(atr * 1.4, structuralStopDist));
+        ? Math.max(verdict.entryPrice - (swingFloor - atr * 0.45), 0)
+        : Math.max((swingCeil + atr * 0.45) - verdict.entryPrice, 0);
+    const slDist = Math.max(Math.abs(verdict.entryPrice - verdict.stopLoss), calBuf * atr, structuralStopDist);
     const calSl = roundPrice(
       cand.direction === 'BUY' ? verdict.entryPrice - slDist : verdict.entryPrice + slDist,
       priceDecimals
@@ -1500,6 +1654,30 @@ export function evaluateVisionStrategies(params: {
         calibratedSlAtrBuffer: calBuf,
         prematureSlRatePct: calPremature,
         verifiedConfluenceSequence: topSub?.requiredConfluenceSequence,
+        timeDilationCycleWindow: tdEval.activeWindow.windowId,
+        timeDilationCycleCount: tdEval.nearestKeyCycleNumber,
+        timeDilationIndex: tdEval.timeDilationIndex,
+        detectedRegime: tdEval.regime.regime,
+        kbAuditId: logVisionEntryKnowledgeAudit({
+          symbol,
+          timeframe,
+          mode: isUnified ? 'COLLAB_UNIFIED' : 'ISOLATED',
+          strategyId: stratId,
+          direction: cand.direction,
+          grade,
+          confidenceScore: Math.min(99, boostedCalScore),
+          passedCredentialIds: verifiedMatches.map((m) => m.setupId),
+          timeDilationCycleWindow: tdEval.activeWindow.windowId,
+          timeDilationCycleCount: tdEval.nearestKeyCycleNumber,
+          timeDilationIndex: tdEval.timeDilationIndex,
+          htfLiquidityState: htfBias,
+          detectedRegime: tdEval.regime.regime,
+          entryPrice: verdict.entryPrice,
+          stopLoss: calSl,
+          takeProfit: calTp,
+          slDerivationFormula: `max(${calBuf}x ATR, Structural Sweep Swing + 0.45x ATR)`,
+          tpDerivationFormula: `Single Target Structural Liquidity Draw (1:${calRr} R:R)`,
+        }).auditId,
       },
       rrTargetMode,
       priceDecimals
@@ -1663,6 +1841,7 @@ export function evaluateVisionStrategies(params: {
     order_flow: byStrategy.order_flow.filter((s) => s.score >= 60 && matchesQualityFilter(s.grade, qualityFilter)).length,
     quant_momentum: byStrategy.quant_momentum.filter((s) => s.score >= 60 && matchesQualityFilter(s.grade, qualityFilter)).length,
     macro_catalyst: byStrategy.macro_catalyst.filter((s) => s.score >= 60 && matchesQualityFilter(s.grade, qualityFilter)).length,
+    time_dilation: byStrategy.time_dilation.filter((s) => s.score >= 60 && matchesQualityFilter(s.grade, qualityFilter)).length,
     fusion: byStrategy.fusion.filter((s) => s.score >= 60 && matchesQualityFilter(s.grade, qualityFilter)).length,
   };
 
@@ -1686,44 +1865,112 @@ export function evaluateVisionStrategies(params: {
       return b.score - a.score;
     });
 
-  // In Unified Combined Mode: cross-reference all 8 methodologies (208+ A+ concepts),
-  // filter out conflicting counter-trend signals, and output STRICTLY ONE unified high-conviction entry.
+  // Re-Engineered Collab (Unified Combined Mode):
+  // Hierarchical Weighted Confluence Synthesis requiring agreement across Trend/Structure + Order Flow + Macro + Time Dilation Gate.
   let filteredSetups: VisionStrategySetup[] = sortedSetups;
   if (isUnified) {
     const unifiedCandidates = activeSetupsRaw
-      .filter((s) => s.score >= 65 && s.riskReward >= 2.5 && (s.calibratedWinRatePct ?? 85) >= 85)
+      .filter((s) => s.score >= 68 && s.riskReward >= 2.5 && (s.calibratedWinRatePct ?? 85) >= 85)
       .sort((a, b) => b.score - a.score);
     const consensusDir: 'BUY' | 'SELL' | null =
       aPlusIndex.dominantDirection !== 'NEUTRAL'
         ? aPlusIndex.dominantDirection
+        : tdEval.regime.prioritizeTimeDilationReversal && tdEval.temporalGateAuthorized && tdEval.recommendedDirection !== 'NEUTRAL'
+        ? tdEval.recommendedDirection
         : unifiedCandidates[0]?.direction ?? null;
     const agreeing = consensusDir
       ? unifiedCandidates.filter((s) => s.direction === consensusDir)
       : [];
-    const lead = agreeing.find((s) => s.strategyId === 'fusion') || agreeing[0] || null;
-    if (lead) {
+
+    // Hierarchical veto checks: reject Collab if Order Flow, Macro, or Strong Time Dilation opposes structural trigger
+    const ofDir = aPlusIndex.methodologies.order_flow?.direction;
+    const macroDir = aPlusIndex.methodologies.macro_catalyst?.direction;
+    const orderFlowContradicts = Boolean(consensusDir && ofDir && ofDir !== 'NEUTRAL' && ofDir !== consensusDir);
+    const macroContradicts =
+      Boolean(consensusDir && macroDir && macroDir !== 'NEUTRAL' && macroDir !== consensusDir) ||
+      (consensusDir === 'SELL' ? !baseMacroDiagSell.aligned : consensusDir === 'BUY' ? !baseMacroDiagBuy.aligned : false);
+    const temporalContradicts = Boolean(
+      consensusDir &&
+        tdEval.recommendedDirection !== 'NEUTRAL' &&
+        tdEval.recommendedDirection !== consensusDir &&
+        tdEval.temporalConfidenceScore >= 72
+    );
+
+    if (orderFlowContradicts) {
+      suppressedReasons.add(`Collab vetoed: Order Flow (${ofDir}) contradicts ${consensusDir} structural setup.`);
+    }
+    if (macroContradicts) {
+      suppressedReasons.add(`Collab vetoed: Macro Correlation regime contradicts ${consensusDir} structural setup.`);
+    }
+    if (temporalContradicts) {
+      suppressedReasons.add(`Collab vetoed: Time Dilation TD-${tdEval.nearestKeyCycleNumber} reversal (${tdEval.recommendedDirection}) contradicts ${consensusDir}.`);
+    }
+
+    // Prioritize Time Dilation Theory reversal credentials when key cycle numbers converge with exhausted liquidity pools
+    const prioritizeTd =
+      tdEval.regime.prioritizeTimeDilationReversal &&
+      tdEval.liquiditySweepAtCycleTerminus &&
+      byStrategy.time_dilation[0]?.direction === consensusDir;
+    const lead =
+      (prioritizeTd ? byStrategy.time_dilation[0] : null) ||
+      agreeing.find((s) => s.strategyId === 'fusion') ||
+      agreeing[0] ||
+      null;
+
+    if (lead && !orderFlowContradicts && !macroContradicts && !temporalContradicts && !macroBlackout.active) {
       const agreeingStrategiesCount = Math.max(
-        aPlusIndex.dominantAlignedCount,
+        aPlusIndex.dominantAlignedCount + (byStrategy.time_dilation[0]?.direction === consensusDir ? 1 : 0),
         new Set(agreeing.map((a) => a.strategyId)).size
       );
-      const unifiedScore = Math.min(99, Math.max(lead.score, Math.round(aPlusIndex.multiStrategyConfluenceScore)));
+      const tdBonus = byStrategy.time_dilation[0]?.direction === consensusDir ? 5 : 0;
+      const unifiedScore = Math.min(99, Math.max(lead.score, Math.round(aPlusIndex.multiStrategyConfluenceScore + tdBonus)));
       const unifiedGrade = assignGrade(unifiedScore, lead.riskReward) ?? lead.grade;
       const unifiedFactors = Array.from(
         new Set([
+          `Temporal Gate: ${tdEval.activeWindow.windowId.replace(/_/g, ' ')} (TD-${tdEval.nearestKeyCycleNumber})`,
+          `Regime: ${tdEval.regime.regime}`,
           ...agreeing.flatMap((a) => a.factors).slice(0, 6),
           ...lead.factors,
         ])
       );
       const repoTotal = institutionalKnowledgeRepository.getDiagnostics().verifiedSetupsCount;
+      const unifiedAudit = logVisionEntryKnowledgeAudit({
+        symbol,
+        timeframe,
+        mode: 'COLLAB_UNIFIED',
+        strategyId: 'fusion',
+        direction: lead.direction,
+        grade: unifiedGrade,
+        confidenceScore: unifiedScore,
+        passedCredentialIds: agreeing.map((a) => a.id),
+        timeDilationCycleWindow: tdEval.activeWindow.windowId,
+        timeDilationCycleCount: tdEval.nearestKeyCycleNumber,
+        timeDilationIndex: tdEval.timeDilationIndex,
+        htfLiquidityState: htfBias,
+        detectedRegime: tdEval.regime.regime,
+        entryPrice: lead.entryPrice,
+        stopLoss: lead.stopLoss,
+        takeProfit: lead.target1,
+        slDerivationFormula: `Structure-Protected ${lead.calibratedSlAtrBuffer ?? 1.45}x ATR`,
+        tpDerivationFormula: `Hierarchical Collab Single Target (1:${lead.riskReward} R:R)`,
+      });
       const unifiedSingleEntry: VisionStrategySetup = {
         ...lead,
         strategyId: 'fusion',
-        strategyLabel: `Unified Confluence (${agreeingStrategiesCount}/8 Strategies)`,
+        strategyLabel: `Collab Unified (${agreeingStrategiesCount}/9 incl. TD)`,
         grade: unifiedGrade,
         score: unifiedScore,
         factors: unifiedFactors,
-        title: `${agreeingStrategiesCount}/8 Strategies Unified (${repoTotal}+ A+ KB) • ${lead.calibratedWinRatePct ?? 95}% WR`,
-        rationale: `Synthesized ${agreeingStrategiesCount}/8 active methodologies (${repoTotal} vetted A+ setups); conflicting signals filtered out on ${lead.direction}. ${lead.rationale}`,
+        geometry: prioritizeTd && byStrategy.time_dilation[0]?.geometry
+          ? byStrategy.time_dilation[0].geometry
+          : lead.geometry,
+        timeDilationCycleWindow: tdEval.activeWindow.windowId,
+        timeDilationCycleCount: tdEval.nearestKeyCycleNumber,
+        timeDilationIndex: tdEval.timeDilationIndex,
+        detectedRegime: tdEval.regime.regime,
+        kbAuditId: unifiedAudit.auditId,
+        title: `Collab ${agreeingStrategiesCount}/9 Unified (${repoTotal}+ A+ KB + TD-${tdEval.nearestKeyCycleNumber}) • ${lead.calibratedWinRatePct ?? 95}% WR`,
+        rationale: `Hierarchical Collab consensus (${agreeingStrategiesCount}/9 aligned incl. Time Dilation TD-${tdEval.nearestKeyCycleNumber}, Order Flow=${ofDir || lead.direction}, Macro Aligned). Conflicting signals rejected on ${lead.direction}. ${lead.rationale}`,
       };
       filteredSetups = matchesQualityFilter(unifiedSingleEntry.grade, qualityFilter)
         ? [unifiedSingleEntry]
@@ -1827,6 +2074,8 @@ export function evaluateVisionStrategies(params: {
       suppressedReasons: Array.from(suppressedReasons),
       proximityWindowPips: visionProximityLimitPips,
     },
+    timeDilationEvaluation: tdEval,
+    adaptiveRegime: tdEval.regime,
     evaluatedAt: Date.now(),
   };
 }

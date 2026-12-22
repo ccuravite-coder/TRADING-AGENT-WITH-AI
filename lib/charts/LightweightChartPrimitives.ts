@@ -604,7 +604,46 @@ class QriOverlayPaneRenderer implements ISeriesPrimitivePaneRenderer {
         const primary = so.setups?.[0];
         if (primary?.geometry) {
           const g = primary.geometry;
-          if (g.wavePoints && g.wavePoints.length >= 2) {
+          if (g.kind === 'TIME_DILATION' && g.timeDilationMarkers && g.timeDilationMarkers.length > 0) {
+            ctx.beginPath();
+            ctx.setLineDash([4, 3]);
+            ctx.strokeStyle = '#a855f7';
+            ctx.lineWidth = 1.9;
+            let tdStarted = false;
+            for (const tm of g.timeDilationMarkers) {
+              const px = this.toX(tm.index, width);
+              const py = this.toY(tm.price);
+              if (px === null || py === null) continue;
+              if (!tdStarted) {
+                ctx.moveTo(px, py);
+                tdStarted = true;
+              } else {
+                ctx.lineTo(px, py);
+              }
+            }
+            ctx.stroke();
+            ctx.setLineDash([]);
+            for (const tm of g.timeDilationMarkers) {
+              const px = this.toX(tm.index, width);
+              const py = this.toY(tm.price);
+              if (px === null || py === null) continue;
+              // Draw cycle-count vertical tick & reversal exhaustion halo
+              ctx.beginPath();
+              ctx.strokeStyle = tm.kind === 'REVERSAL_EXHAUSTION' ? '#f59e0b' : 'rgba(168, 85, 247, 0.55)';
+              ctx.setLineDash([2, 3]);
+              ctx.moveTo(px, 8);
+              ctx.lineTo(px, height - 8);
+              ctx.stroke();
+              ctx.setLineDash([]);
+
+              ctx.beginPath();
+              ctx.fillStyle = tm.kind === 'REVERSAL_EXHAUSTION' ? '#f59e0b' : '#a855f7';
+              ctx.arc(px, py, tm.kind === 'REVERSAL_EXHAUSTION' ? 5.5 : 3.5, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.fillStyle = isDark ? '#e9d5ff' : '#4c1d95';
+              ctx.fillText(tm.label, Math.max(6, px - 18), Math.max(14, py - 10));
+            }
+          } else if (g.wavePoints && g.wavePoints.length >= 2) {
             ctx.beginPath();
             ctx.strokeStyle = primary.direction === 'BUY' ? '#22d3ee' : '#fb7185';
             ctx.lineWidth = 1.8;

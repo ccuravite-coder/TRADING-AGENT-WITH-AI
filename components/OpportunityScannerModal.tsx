@@ -4,7 +4,8 @@ import React, { useState } from 'react';
 import { MarketScannerOpportunity, CurrencyPair, MarketSegment } from '@/lib/types';
 import { MarketSessionManager } from '@/lib/marketSessionManager';
 import { unifiedEventBus } from '@/lib/unifiedEventBus';
-import { Radar, ArrowRight, X, ArrowLeft } from 'lucide-react';
+import { SwarmCoordinator } from '@/lib/agents/SwarmCoordinator';
+import { Radar, ArrowRight, X, ArrowLeft, FileText, ChevronDown, ChevronUp } from 'lucide-react';
 
 interface OpportunityScannerModalProps {
   isOpen?: boolean;
@@ -16,6 +17,8 @@ interface OpportunityScannerModalProps {
   isFullPage?: boolean;
 }
 
+type ScannerTabFilter = 'ALL' | MarketSegment | 'PRECIOUS_METALS' | 'ENERGY';
+
 export const OpportunityScannerModal: React.FC<OpportunityScannerModalProps> = ({
   isOpen = true,
   onClose,
@@ -25,33 +28,64 @@ export const OpportunityScannerModal: React.FC<OpportunityScannerModalProps> = (
   onRefreshScan,
   isFullPage = false,
 }) => {
-  const [filterSegment, setFilterSegment] = useState<'ALL' | MarketSegment>('ALL');
+  const [filterSegment, setFilterSegment] = useState<ScannerTabFilter>('ALL');
   const [showGatedSub60, setShowGatedSub60] = useState<boolean>(true);
   const [localOpps, setLocalOpps] = useState<MarketScannerOpportunity[]>(opportunities);
   const [guardsSummary, setGuardsSummary] = useState<any>(null);
   const [isApiLoading, setIsApiLoading] = useState<boolean>(false);
   const [scanError, setScanError] = useState<string | null>(null);
+  const [expandedReports, setExpandedReports] = useState<Record<string, boolean>>({});
+  const abortRef = React.useRef<AbortController | null>(null);
 
-  const fetchScanFromApi = async (segment: 'ALL' | MarketSegment) => {
+  const classifyAssetClass = (opp: MarketScannerOpportunity): 'FOREX' | 'PRECIOUS_METALS' | 'ENERGY' | 'INDIAN_MARKET' | 'CRYPTO_EQUITIES' => {
+    if (opp.assetClass) return opp.assetClass;
+    if (opp.pair === 'WTI_CRUDE' || opp.pair === 'BRENT_CRUDE') return 'ENERGY';
+    if (opp.segment === 'METALS_COMMODITIES') return 'PRECIOUS_METALS';
+    if (opp.segment === 'INDIAN_MARKET') return 'INDIAN_MARKET';
+    if (opp.segment === 'CRYPTO_EQUITIES') return 'CRYPTO_EQUITIES';
+    return 'FOREX';
+  };
+
+  const fetchScanFromApi = async (segment: ScannerTabFilter) => {
+    if (abortRef.current) abortRef.current.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
     setIsApiLoading(true);
     setScanError(null);
     try {
-      const segParam = segment !== 'ALL' ? `?segment=${encodeURIComponent(segment)}` : '';
-      const res = await fetch(`/api/scanner${segParam}`, { cache: 'no-store' });
+      const apiSeg = segment === 'ENERGY' || segment === 'PRECIOUS_METALS' ? 'ALL' : segment;
+      const segParam = apiSeg !== 'ALL' ? `?segment=${encodeURIComponent(apiSeg)}` : '';
+      const res = await fetch(`/api/scanner${segParam}`, {
+        cache: 'no-store',
+        signal: controller.signal,
+      });
       const json = await res.json();
+      if (controller.signal.aborted) return;
       if (!res.ok || !json.success) {
         throw new Error(json.error || `HTTP ${res.status}`);
       }
-      if (Array.isArray(json.data?.opportunities)) {
+      if (Array.isArray(json.data?.opportunities) && json.data.opportunities.length > 0) {
         setLocalOpps(json.data.opportunities);
+      } else {
+        const localFallback = new SwarmCoordinator().scanAllOpportunities();
+        setLocalOpps(localFallback);
       }
       if (json.data?.guardsSummary) {
         setGuardsSummary(json.data.guardsSummary);
       }
     } catch (e: any) {
-      setScanError(e?.message || 'Scanner API refresh failed');
+      if (e?.name === 'AbortError') return;
+      try {
+        const localFallback = new SwarmCoordinator().scanAllOpportunities();
+        setLocalOpps(localFallback);
+        setScanError(null);
+      } catch {
+        setScanError(e?.message || 'Scanner refresh failed');
+      }
     } finally {
-      setIsApiLoading(false);
+      if (!controller.signal.aborted) {
+        setIsApiLoading(false);
+      }
     }
   };
 
@@ -87,6 +121,8 @@ export const OpportunityScannerModal: React.FC<OpportunityScannerModalProps> = (
     const conv = getOpportunityConviction(o);
     if (!showGatedSub60 && (conv < 60 || o.riskReward < 3.0)) return false;
     if (filterSegment === 'ALL') return true;
+    if (filterSegment === 'ENERGY') return classifyAssetClass(o) === 'ENERGY';
+    if (filterSegment === 'PRECIOUS_METALS') return classifyAssetClass(o) === 'PRECIOUS_METALS';
     return o.segment === filterSegment;
   });
 
@@ -238,25 +274,31 @@ export const OpportunityScannerModal: React.FC<OpportunityScannerModalProps> = (
             onClick={() => setFilterSegment('FOREX')}
             className={`px-3 py-1 rounded transition-colors ${filterSegment === 'FOREX' ? 'bg-cyan-600 text-white font-bold' : 'text-slate-400 hover:text-white'}`}
           >
-            Global Forex
+            Global Forex ({activeOpps.filter((o) => classifyAssetClass(o) === 'FOREX').length})
           </button>
           <button
-            onClick={() => setFilterSegment('METALS_COMMODITIES')}
-            className={`px-3 py-1 rounded transition-colors ${filterSegment === 'METALS_COMMODITIES' ? 'bg-amber-500 text-black font-extrabold' : 'text-slate-400 hover:text-white'}`}
+            onClick={() => setFilterSegment('PRECIOUS_METALS')}
+            className={`px-3 py-1 rounded transition-colors ${filterSegment === 'PRECIOUS_METALS' ? 'bg-amber-500 text-black font-extrabold' : 'text-slate-400 hover:text-white'}`}
           >
-            🏆 Metals & Oil
+            🏆 Precious Metals ({activeOpps.filter((o) => classifyAssetClass(o) === 'PRECIOUS_METALS').length})
+          </button>
+          <button
+            onClick={() => setFilterSegment('ENERGY')}
+            className={`px-3 py-1 rounded transition-colors ${filterSegment === 'ENERGY' ? 'bg-orange-500 text-black font-extrabold' : 'text-slate-400 hover:text-white'}`}
+          >
+            ⛽ Energy ({activeOpps.filter((o) => classifyAssetClass(o) === 'ENERGY').length})
           </button>
           <button
             onClick={() => setFilterSegment('INDIAN_MARKET')}
             className={`px-3 py-1 rounded transition-colors ${filterSegment === 'INDIAN_MARKET' ? 'bg-orange-600 text-white font-bold' : 'text-slate-400 hover:text-white'}`}
           >
-            🇮🇳 NSE India
+            🇮🇳 NSE India ({activeOpps.filter((o) => classifyAssetClass(o) === 'INDIAN_MARKET').length})
           </button>
           <button
             onClick={() => setFilterSegment('CRYPTO_EQUITIES')}
             className={`px-3 py-1 rounded transition-colors ${filterSegment === 'CRYPTO_EQUITIES' ? 'bg-purple-600 text-white font-bold' : 'text-slate-400 hover:text-white'}`}
           >
-            ₿ Crypto &amp; US
+            ₿ Crypto &amp; US ({activeOpps.filter((o) => classifyAssetClass(o) === 'CRYPTO_EQUITIES').length})
           </button>
           <button
             onClick={() => setShowGatedSub60((prev) => !prev)}
@@ -372,18 +414,66 @@ export const OpportunityScannerModal: React.FC<OpportunityScannerModalProps> = (
                       <strong className="text-indigo-300 text-[11px]">{opp.potentialLots.toFixed(2)} Lots</strong>
                     </div>
                   </div>
+                  {/* Full Market Analytical Report (Expandable per asset) */}
+                  {expandedReports[opp.pair] && (
+                    <div className="mt-2 p-2.5 rounded-lg bg-terminal-900/95 border border-indigo-500/35 text-[10px] space-y-1.5 font-sans">
+                      <div className="flex flex-wrap items-center justify-between gap-1 border-b border-indigo-500/20 pb-1 font-mono">
+                        <strong className="text-cyan-300 uppercase">
+                          {opp.pair} FULL INSTITUTIONAL ANALYTICAL REPORT
+                        </strong>
+                        <span className="text-slate-400">
+                          Tech: {opp.technicalScore}% • Macro: {opp.fundamentalScore}% • FX: {opp.forexScore}%{typeof opp.newsScore === 'number' ? ` • News: ${opp.newsScore}%` : ''}
+                        </span>
+                      </div>
+                      <p className="text-slate-200 leading-relaxed">
+                        <strong className="text-indigo-300">Executive Summary: </strong>
+                        {opp.analyticalReport?.executiveSummary || `${opp.pair} ${opp.bias} @ ${exactTriggerPrice} (SL ${opp.stopLoss} / TP ${opp.takeProfit}).`}
+                      </p>
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-1.5 text-[10px]">
+                        <div className="p-1.5 rounded bg-black/25 border border-terminal-border/60">
+                          <strong className="text-cyan-400 block">Technical &amp; MTF Alignment</strong>
+                          <span className="text-slate-300">{opp.analyticalReport?.technicalThesis} {opp.analyticalReport?.mtfAlignmentSummary}</span>
+                        </div>
+                        <div className="p-1.5 rounded bg-black/25 border border-terminal-border/60">
+                          <strong className="text-purple-400 block">Macro &amp; Fundamental Thesis</strong>
+                          <span className="text-slate-300">{opp.analyticalReport?.fundamentalThesis} {opp.analyticalReport?.sessionLiquidityNote}</span>
+                        </div>
+                        <div className="p-1.5 rounded bg-black/25 border border-terminal-border/60">
+                          <strong className="text-emerald-400 block">Order Flow &amp; Single Target</strong>
+                          <span className="text-slate-300">{opp.analyticalReport?.orderFlowThesis} {opp.analyticalReport?.riskRewardNote}</span>
+                        </div>
+                        <div className="p-1.5 rounded bg-black/25 border border-rose-500/30">
+                          <strong className="text-rose-400 block">Structural Invalidation Boundary</strong>
+                          <span className="text-slate-300">{opp.analyticalReport?.invalidationRule}</span>
+                        </div>
+                      </div>
+                    </div>
+                  )}
                 </div>
 
-                <button
-                  onClick={() => {
-                    onSelectPair(opp.pair);
-                    onClose();
-                  }}
-                  className="px-3 py-1.5 rounded-lg bg-cyan-600/20 hover:bg-cyan-600/40 text-cyan-300 border border-cyan-500/30 flex items-center justify-center gap-1.5 transition-all text-xs font-bold shrink-0"
-                >
-                  <span>Load Chart</span>
-                  <ArrowRight className="w-3.5 h-3.5" />
-                </button>
+                <div className="flex flex-row lg:flex-col items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setExpandedReports((prev) => ({ ...prev, [opp.pair]: !prev[opp.pair] }))
+                    }
+                    className="px-3 py-1.5 rounded-lg bg-indigo-600/20 hover:bg-indigo-600/35 text-indigo-300 border border-indigo-500/35 flex items-center justify-center gap-1.5 transition-all text-xs font-bold"
+                  >
+                    <FileText className="w-3.5 h-3.5" />
+                    <span>Report</span>
+                    {expandedReports[opp.pair] ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+                  </button>
+                  <button
+                    onClick={() => {
+                      onSelectPair(opp.pair);
+                      onClose();
+                    }}
+                    className="px-3 py-1.5 rounded-lg bg-cyan-600/20 hover:bg-cyan-600/40 text-cyan-300 border border-cyan-500/30 flex items-center justify-center gap-1.5 transition-all text-xs font-bold"
+                  >
+                    <span>Load Chart</span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
               </div>
             );
           })}

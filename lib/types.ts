@@ -2126,9 +2126,22 @@ export interface LatchedTradeState {
   };
 }
 
+export interface MarketScannerAnalyticalReport {
+  executiveSummary: string;
+  technicalThesis: string;
+  fundamentalThesis: string;
+  orderFlowThesis: string;
+  mtfAlignmentSummary: string;
+  sessionLiquidityNote: string;
+  invalidationRule: string;
+  riskRewardNote: string;
+  generatedAt: string;
+}
+
 export interface MarketScannerOpportunity {
   pair: CurrencyPair;
   segment: MarketSegment;
+  assetClass?: 'FOREX' | 'PRECIOUS_METALS' | 'ENERGY' | 'INDIAN_MARKET' | 'CRYPTO_EQUITIES';
   price: number;
   bias: SignalDirection;
   technicalScore: number;
@@ -2155,6 +2168,7 @@ export interface MarketScannerOpportunity {
   status: 'EXECUTABLE_HIGH_CONVICTION' | 'EXECUTABLE_TIERED_CONVICTION' | 'MONITORING_PULLBACK' | 'GUARD_PAUSED';
   triggerStatus?: 'TRIGGERED' | 'MONITORING';
   triggerDistancePips?: number;
+  analyticalReport?: MarketScannerAnalyticalReport;
 }
 
 export interface PositionInvalidationStatus {

@@ -9,11 +9,14 @@ import { MarketSegment } from '@/lib/types';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
+export const maxDuration = 30;
 
 export async function GET(req: NextRequest) {
   try {
     const { searchParams } = new URL(req.url);
     const rawSegment = searchParams.get('segment');
+    const isEnergyFilter = rawSegment === 'ENERGY';
+    const isPreciousMetalsFilter = rawSegment === 'PRECIOUS_METALS';
     const segment: MarketSegment | undefined = (
       rawSegment === 'FOREX' || 
       rawSegment === 'METALS_COMMODITIES' || 
@@ -21,19 +24,27 @@ export async function GET(req: NextRequest) {
       rawSegment === 'CRYPTO_EQUITIES'
     ) ? (rawSegment as MarketSegment) : undefined;
 
-    // Derive quotes strictly from Terminal WebSocket SSOT (no independent downstream quote polling)
+    // Derive quotes strictly from Terminal WebSocket SSOT with resilient timeout so refresh never hangs
     try {
       const wsTicks = institutionalWsFeedRouter.getAllLiveTicks();
       const anyStale = wsTicks.length === 0 || wsTicks.every((t) => t.provider === 'SSOT_ANCHOR');
       if (anyStale) {
-        await hydrateServerAllQuotes();
+        await Promise.race([
+          hydrateServerAllQuotes(),
+          new Promise((resolve) => setTimeout(resolve, 3500)),
+        ]);
       }
     } catch {
       // Proceed cleanly with latest canonical WS SSOT snapshot
     }
 
     const coordinator = new SwarmCoordinator();
-    const opportunities = coordinator.scanAllOpportunities(segment);
+    const allScanned = coordinator.scanAllOpportunities(segment);
+    const opportunities = isEnergyFilter
+      ? allScanned.filter((o) => o.assetClass === 'ENERGY')
+      : isPreciousMetalsFilter
+      ? allScanned.filter((o) => o.assetClass === 'PRECIOUS_METALS')
+      : allScanned;
     const primaryPair = opportunities[0]?.pair || 'XAU/USD';
     const primaryOpp = opportunities[0];
     const [guardsSummary, structureParity] = await Promise.all([

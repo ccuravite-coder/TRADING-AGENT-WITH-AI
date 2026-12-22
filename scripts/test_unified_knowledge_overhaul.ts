@@ -10,6 +10,16 @@ import {
 } from '../lib/knowledge/UnifiedKnowledgeStore';
 import { knowledgeQueryGateway } from '../lib/knowledge/KnowledgeQueryGateway';
 import { postgresHybridStore } from '../lib/db/postgresHybridStore';
+import {
+  TIME_DILATION_CREDENTIALS_KB,
+  classifyAdaptiveMarketRegime,
+  evaluateTimeDilationTheory,
+  getVisionEntryKnowledgeAuditTrails,
+} from '../lib/knowledge/TimeDilationTheoryKB';
+import { evaluateVisionStrategies } from '../lib/research/VisionStrategiesEngine';
+import { SwarmCoordinator } from '../lib/agents/SwarmCoordinator';
+import { BASE_PRICES } from '../lib/marketData';
+import type { Candle } from '../lib/types';
 
 function buildSyntheticFlatePdf(text: string): Buffer {
   const compressed = deflateSync(Buffer.from(`BT (${text}) Tj ET`, 'latin1'));
@@ -187,6 +197,79 @@ async function run() {
   assert.equal(telRes.recorded.outcome, 'TP_HIT');
   assert.ok(telRes.recorded.constituentPdfIds.length >= 0);
 
+  console.log('--- Testing Layer 4: Module 12 Multi-Asset Scanner & Complete Analytical Reports ---');
+  const scannerCoord = new SwarmCoordinator();
+  const scanResults = scannerCoord.scanAllOpportunities();
+  const totalUniverseCount = Object.keys(BASE_PRICES).length;
+  assert.equal(scanResults.length, totalUniverseCount, `All ${totalUniverseCount} assets must populate without hidden rows`);
+  const assetClassesPresent = new Set(scanResults.map((r) => r.assetClass));
+  assert.ok(assetClassesPresent.has('FOREX'), 'Forex populated');
+  assert.ok(assetClassesPresent.has('PRECIOUS_METALS'), 'Precious Metals populated');
+  assert.ok(assetClassesPresent.has('ENERGY'), 'Energy populated');
+  assert.ok(assetClassesPresent.has('INDIAN_MARKET'), 'Indian Market populated');
+  assert.ok(assetClassesPresent.has('CRYPTO_EQUITIES'), 'Crypto & Equities populated');
+  for (const row of scanResults) {
+    assert.ok(row.analyticalReport?.executiveSummary, `Missing analytical report on ${row.pair}`);
+    assert.ok(row.entryZoneMin === row.entryPrice && row.entryZoneMax === row.entryPrice, `Single-price entry invariant on ${row.pair}`);
+    if (row.bias === 'BUY') assert.ok(row.stopLoss < row.entryPrice && row.entryPrice < row.takeProfit, `BUY geometry valid on ${row.pair}`);
+    if (row.bias === 'SELL') assert.ok(row.takeProfit < row.entryPrice && row.entryPrice < row.stopLoss, `SELL geometry valid on ${row.pair}`);
+  }
+
+  console.log('--- Testing Layer 5: Time Dilation Theory KB, Adaptive Regime & Refactored Vision Collab ---');
+  assert.ok(TIME_DILATION_CREDENTIALS_KB.length >= 4, 'Time Dilation KB credentials seeded');
+  const syntheticTrendCandles: Candle[] = Array.from({ length: 42 }, (_, idx) => {
+    const base = 3720 + idx * 1.4 + (idx === 41 ? -3.5 : 0);
+    return {
+      time: new Date(Date.UTC(2026, 11, 21, 13, 0) + idx * 900_000).toISOString(),
+      timestamp: Date.UTC(2026, 11, 21, 13, 0) + idx * 900_000,
+      open: Number((base - 1.2).toFixed(2)),
+      high: Number((base + 2.8).toFixed(2)),
+      low: Number((base - (idx === 41 ? 8.2 : 1.9)).toFixed(2)),
+      close: Number((base + 1.9).toFixed(2)),
+      volume: idx === 41 ? 2400 : 1200 + (idx % 5) * 90,
+    };
+  });
+  const tdRes = evaluateTimeDilationTheory({
+    candles: syntheticTrendCandles,
+    symbol: 'XAU/USD',
+    timeframe: '15m',
+    atr: 5.5,
+    htfBias: 'BULLISH',
+  });
+  assert.ok(tdRes.cycleMarkers.length >= 3, 'Time Dilation cycle markers built');
+  assert.ok(tdRes.calibratedSlAtrBuffer >= 1.4, 'Structure-protected SL ATR cushion active');
+
+  const regimeCheck = classifyAdaptiveMarketRegime({
+    candles: syntheticTrendCandles,
+    atr: 5.5,
+  });
+  assert.ok(['TRENDING', 'RANGING', 'HIGH_VOLATILITY_NEWS', 'LOW_LIQUIDITY_CONSOLIDATION'].includes(regimeCheck.regime));
+
+  const isolatedTdEval = evaluateVisionStrategies({
+    candles: syntheticTrendCandles,
+    symbol: 'XAU/USD',
+    timeframe: '15m',
+    priceDecimals: 2,
+    activeStrategies: ['time_dilation'],
+    qualityFilter: 'A+_A_B',
+    unifiedMode: false,
+  });
+  assert.equal(isolatedTdEval.executionMode, 'ISOLATED_SINGLE');
+  assert.ok(isolatedTdEval.timeDilationEvaluation, 'Time Dilation telemetry attached');
+
+  const collabEval = evaluateVisionStrategies({
+    candles: syntheticTrendCandles,
+    symbol: 'XAU/USD',
+    timeframe: '15m',
+    priceDecimals: 2,
+    activeStrategies: ['ict', 'smc', 'order_flow', 'time_dilation', 'fusion'],
+    qualityFilter: 'A+_A_B',
+    unifiedMode: true,
+  });
+  assert.equal(collabEval.executionMode, 'UNIFIED_COMBINATION');
+  assert.ok(collabEval.adaptiveRegime, 'Adaptive regime telemetry returned');
+  assert.ok(getVisionEntryKnowledgeAuditTrails(5).length > 0, 'KB audit trail logged');
+
   console.log('ALL UNIFIED KNOWLEDGE BASE OVERHAUL TESTS PASSED!', {
     baselineActive: summary.baselineActiveCount,
     pdfDocs: summary.pdfDocumentsIngested,
@@ -195,7 +278,11 @@ async function run() {
     quarantined: summary.unifiedQuarantinedCount,
     enrichedComposites: summary.enrichedCompositeCount,
     confluenceEdges: summary.confluenceGraphEdgesCount,
+    scannerAssetsPopulated: scanResults.length,
+    timeDilationCycle: tdRes.nearestKeyCycleNumber,
+    auditTrailsLogged: getVisionEntryKnowledgeAuditTrails(20).length,
   });
+  process.exit(0);
 }
 
 run().catch((err) => {

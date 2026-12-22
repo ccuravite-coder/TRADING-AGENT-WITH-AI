@@ -7,6 +7,7 @@ import {
   BarChart3,
   ChevronDown,
   ChevronRight,
+  Clock,
   Cpu,
   Crosshair,
   Eye,
@@ -70,6 +71,7 @@ const STRATEGY_ICONS: Record<VisionStrategyId, React.ReactNode> = {
   order_flow: <Crosshair className="w-3.5 h-3.5" />,
   quant_momentum: <Cpu className="w-3.5 h-3.5" />,
   macro_catalyst: <Globe className="w-3.5 h-3.5" />,
+  time_dilation: <Clock className="w-3.5 h-3.5" />,
   fusion: <GitMerge className="w-3.5 h-3.5" />,
 };
 
@@ -270,20 +272,35 @@ export const VisionToolsDropdown: React.FC<VisionToolsDropdownProps> = ({
                 </button>
               </div>
 
-              {/* Institutional Entry Gate Telemetry (MTF, DXY/US10Y, Event Blackout, >=85% WR) */}
-              {summary.institutionalGateTelemetry && (
+              {/* Institutional Entry Gate Telemetry (MTF, DXY/US10Y, Event Blackout, Time Dilation & Regime) */}
+              {(summary.institutionalGateTelemetry || summary.timeDilationEvaluation) && (
                 <div className="px-2.5 py-1.5 rounded-lg border border-slate-500/20 bg-slate-500/5 text-[9.5px] font-mono space-y-1">
-                  <div className="flex items-center justify-between gap-1.5 flex-wrap">
-                    <span className={summary.institutionalGateTelemetry.mtfAligned ? 'text-emerald-400 font-bold' : 'text-amber-400 font-bold'}>
-                      MTF: {summary.institutionalGateTelemetry.htfBias}/{summary.institutionalGateTelemetry.ltfBias}
-                    </span>
-                    <span className={summary.institutionalGateTelemetry.macroCorrelationAligned ? 'text-cyan-400' : 'text-rose-400 font-bold'}>
-                      DXY:{summary.institutionalGateTelemetry.dxyStance} • US10Y:{summary.institutionalGateTelemetry.us10yStance}
-                    </span>
-                    <span className={summary.institutionalGateTelemetry.eventBlackoutActive ? 'text-rose-400 font-bold' : 'text-emerald-400 font-bold'}>
-                      {summary.institutionalGateTelemetry.eventBlackoutActive ? 'EVENT BLACKOUT' : 'GATE: >=85% WR'}
-                    </span>
-                  </div>
+                  {summary.institutionalGateTelemetry && (
+                    <div className="flex items-center justify-between gap-1.5 flex-wrap">
+                      <span className={summary.institutionalGateTelemetry.mtfAligned ? 'text-emerald-400 font-bold' : 'text-amber-400 font-bold'}>
+                        MTF: {summary.institutionalGateTelemetry.htfBias}/{summary.institutionalGateTelemetry.ltfBias}
+                      </span>
+                      <span className={summary.institutionalGateTelemetry.macroCorrelationAligned ? 'text-cyan-400' : 'text-rose-400 font-bold'}>
+                        DXY:{summary.institutionalGateTelemetry.dxyStance} • US10Y:{summary.institutionalGateTelemetry.us10yStance}
+                      </span>
+                      <span className={summary.institutionalGateTelemetry.eventBlackoutActive ? 'text-rose-400 font-bold' : 'text-emerald-400 font-bold'}>
+                        {summary.institutionalGateTelemetry.eventBlackoutActive ? 'EVENT BLACKOUT' : 'GATE: >=85% WR'}
+                      </span>
+                    </div>
+                  )}
+                  {summary.timeDilationEvaluation && (
+                    <div className="flex items-center justify-between gap-1.5 flex-wrap pt-1 border-t border-slate-500/15">
+                      <span className="text-violet-300 font-bold">
+                        TD-{summary.timeDilationEvaluation.nearestKeyCycleNumber} ({summary.timeDilationEvaluation.compressionState.replace(/_/g, ' ')})
+                      </span>
+                      <span className="text-cyan-300">
+                        TDI: {summary.timeDilationEvaluation.timeDilationIndex}
+                      </span>
+                      <span className="text-amber-300 font-bold">
+                        Regime: {summary.adaptiveRegime?.regime || summary.timeDilationEvaluation.regime.regime}
+                      </span>
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -651,8 +668,8 @@ export const VisionToolsDropdown: React.FC<VisionToolsDropdownProps> = ({
                 )}
                 <p className="text-[11px] leading-snug text-slate-400">
                   {unifiedMode
-                    ? 'Unified Combined Mode: synthesizes all 8 methodologies (208+ vetted A+ concepts) & outputs strictly 1 ultra-high-conviction entry.'
-                    : 'Single-Strategy Mode: isolates strictly the selected methodology against its 26+ stored A+ concepts.'}
+                    ? 'Collab Unified Mode: Hierarchical weighted consensus across Structural, Order Flow, Macro & Time Dilation Temporal Gate — rejects conflicting setups.'
+                    : 'Single-Strategy Mode: Isolates the selected methodology (incl. Time Dilation Theory) against its calibrated A+ Knowledge Base & regime gate.'}
                 </p>
               </div>
             </div>

@@ -34,6 +34,10 @@ import { BASE_PRICES } from '../marketData';
 import type { CurrencyPair, TimeFrame } from '../types';
 import { strategyPlatformService } from '../strategy-platform/StrategyPlatformService';
 import { externalSourceHub } from '../connectors/ExternalSourceHub';
+import {
+  evaluateTimeDilationTheory,
+  logVisionEntryKnowledgeAudit,
+} from '../knowledge/TimeDilationTheoryKB';
 
 export class ResearchEngineOrchestrator {
   private static instance: ResearchEngineOrchestrator;
@@ -84,6 +88,7 @@ export class ResearchEngineOrchestrator {
     };
     const rawStratId = String(options?.strategyId || '').toLowerCase();
     const mappedIso = stratMap[rawStratId];
+    const isTimeDilationSelected = rawStratId === 'time_dilation';
     const strictIsolation =
       options?.executionMode === 'SINGLE_STRATEGY' && Boolean(mappedIso);
 
@@ -552,6 +557,67 @@ export class ResearchEngineOrchestrator {
       { agent: 'Thesis', category: 'Edge', score: subVal(thesisOk, thesisRes.subScores?.edge), maxScore: 20, label: 'Proprietary Market Edge', interpretation: 'Synthesized confluence across all disciplines' },
       { agent: 'Thesis', category: 'Conviction', score: subVal(thesisOk, thesisRes.subScores?.conviction), maxScore: 20, label: 'Overall Swarm Conviction', interpretation: 'Deterministic risk firewall clearance' },
     ];
+
+    const tdEval = liveCandlesForMtf.length >= 18
+      ? evaluateTimeDilationTheory({
+          candles: liveCandlesForMtf.map((c, idx) => ({
+            time: String(c.time ?? idx),
+            timestamp: typeof c.timestamp === 'number' ? c.timestamp : idx * 3600000,
+            open: Number(c.open),
+            high: Number(c.high),
+            low: Number(c.low),
+            close: Number(c.close),
+            volume: Number(c.volume ?? 100),
+          })),
+          symbol: resolvedSym,
+          timeframe: effectiveTf,
+          atr: Math.max(brief.volatility.atr14 || brief.pricing.currentPrice * 0.0025, 1e-6),
+          htfBias:
+            mtfGate.unifiedDirection === 'BUY'
+              ? 'BULLISH'
+              : mtfGate.unifiedDirection === 'SELL'
+              ? 'BEARISH'
+              : 'NEUTRAL',
+        })
+      : null;
+
+    if (tdEval) {
+      const thesisCheckIdx = roleCrossChecks.findIndex((c) => c.role === 'Thesis');
+      if (thesisCheckIdx >= 0) {
+        roleCrossChecks[thesisCheckIdx] = {
+          ...roleCrossChecks[thesisCheckIdx],
+          aPlusMethodologyFocus: `8-Methodology Confluence + Time Dilation (TD-${tdEval.nearestKeyCycleNumber}) & Regime (${tdEval.regime.regime})`,
+          verdictSummary: `${roleCrossChecks[thesisCheckIdx].verdictSummary} • ${tdEval.activeWindow.windowId.replace(/_/g, ' ')} (${tdEval.compressionState.replace(/_/g, ' ')}, TDI=${tdEval.timeDilationIndex}, ${tdEval.benchmarkWinRatePct}% WR)`,
+        };
+      }
+      if (isTimeDilationSelected && tdEval.temporalGateAuthorized && tdEval.recommendedDirection !== 'NEUTRAL') {
+        grade = tdEval.temporalConfidenceScore >= 85 ? 'A+' : 'A';
+        signal = tdEval.recommendedDirection === 'BUY' ? 'STRONG_BUY' : 'AVOID';
+        gradeDescription = `Time Dilation Theory (TD-${tdEval.nearestKeyCycleNumber}) active window ${tdEval.activeWindow.windowId} (${tdEval.benchmarkWinRatePct}% calibrated KB win rate).`;
+      }
+      if (validTech?.tradePlan) {
+        logVisionEntryKnowledgeAudit({
+          symbol: resolvedSym,
+          timeframe: effectiveTf,
+          mode: strictIsolation || isTimeDilationSelected ? 'ISOLATED' : 'COLLAB_UNIFIED',
+          strategyId: options?.strategyId || 'research_5agent_collab',
+          direction: validTech.tradePlan.takeProfit >= validTech.tradePlan.entryPrice ? 'BUY' : 'SELL',
+          grade,
+          confidenceScore: Math.max(compositeScore, tdEval.temporalConfidenceScore),
+          passedCredentialIds: tdEval.passedCredentials.map((c) => c.credentialId),
+          timeDilationCycleWindow: tdEval.activeWindow.windowId,
+          timeDilationCycleCount: tdEval.nearestKeyCycleNumber,
+          timeDilationIndex: tdEval.timeDilationIndex,
+          htfLiquidityState: mtfGate.unifiedDirection,
+          detectedRegime: tdEval.regime.regime,
+          entryPrice: validTech.tradePlan.entryPrice,
+          stopLoss: validTech.tradePlan.stopLoss,
+          takeProfit: validTech.tradePlan.takeProfit,
+          slDerivationFormula: `Order Flow + Structure-Protected ${tdEval.calibratedSlAtrBuffer}x ATR`,
+          tpDerivationFormula: `Single Target Order Flow Liquidity Draw (1:${validTech.tradePlan.riskRewardRatio} R:R)`,
+        });
+      }
+    }
 
     const reportSnapshot: ResearchReportSnapshot = {
       reportId: `qri_report_${resolvedSym}_${Date.now()}`,

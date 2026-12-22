@@ -21,6 +21,10 @@ import { getDefaultSpreadPips, getSymbolDecimals } from '../marketData';
 import { proximityValidationEngine } from '../proximityValidationEngine';
 import { pdfIngestionPipeline } from './PdfIngestionPipeline';
 import { ALL_KNOWLEDGE_SILOS, unifiedKnowledgeStore } from './UnifiedKnowledgeStore';
+import {
+  evaluateTimeDilationTheory,
+  logVisionEntryKnowledgeAudit,
+} from './TimeDilationTheoryKB';
 import type {
   GatewaySignalSynthesisRequest,
   KnowledgeAttributionBadge,
@@ -388,6 +392,47 @@ export class KnowledgeQueryGateway {
       immediateExitOnBreach: true,
     };
 
+    // Enforce Time Dilation Theory Temporal Gate & Adaptive Regime Filter when candles available
+    const tdEval = req.candles && req.candles.length >= 18
+      ? evaluateTimeDilationTheory({
+          candles: req.candles.map((c, idx) => ({
+            time: String(c.time ?? idx),
+            timestamp: idx * 3600000,
+            open: c.open,
+            high: c.high,
+            low: c.low,
+            close: c.close,
+            volume: c.volume ?? 100,
+          })),
+          symbol: req.symbol,
+          timeframe: req.timeframe,
+          atr,
+          htfBias: direction === 'BUY' ? 'BULLISH' : 'BEARISH',
+          spreadPips: liveSpread,
+          newsBlackoutActive: Boolean(req.newsBlackoutActive),
+        })
+      : null;
+
+    if (tdEval && tdEval.regime.regime === 'LOW_LIQUIDITY_CONSOLIDATION' && req.mode === 'UNIFIED_COMBINED') {
+      return makeBlockedResponse(
+        `ADAPTIVE_REGIME_LOCKOUT: Low-Liquidity Consolidation detected (${tdEval.regime.rationale}). Capital preserved.`,
+        {}
+      );
+    }
+
+    if (
+      tdEval &&
+      req.mode === 'UNIFIED_COMBINED' &&
+      tdEval.recommendedDirection !== 'NEUTRAL' &&
+      tdEval.recommendedDirection !== direction &&
+      tdEval.temporalConfidenceScore >= 75
+    ) {
+      return makeBlockedResponse(
+        `TIME_DILATION_TEMPORAL_VETO: Key Cycle TD-${tdEval.nearestKeyCycleNumber} reversal (${tdEval.recommendedDirection}) contradicts structural ${direction} trigger.`,
+        {}
+      );
+    }
+
     // Enforce Single Target & directional geometry sanity
     if (
       (direction === 'BUY' && !(calibratedSl < finalEntry && finalEntry < calibratedTp)) ||
@@ -395,6 +440,27 @@ export class KnowledgeQueryGateway {
     ) {
       return makeBlockedResponse('GEOMETRY_INVARIANT_VIOLATION', {});
     }
+
+    logVisionEntryKnowledgeAudit({
+      symbol: String(req.symbol),
+      timeframe: req.timeframe,
+      mode: req.mode === 'SINGLE_STRATEGY_ISOLATION' ? 'ISOLATED' : 'COLLAB_UNIFIED',
+      strategyId: req.isolatedSilo || 'UNIFIED_COMBINED',
+      direction,
+      grade,
+      confidenceScore,
+      passedCredentialIds: finalConverged.map((c) => c.unifiedId),
+      timeDilationCycleWindow: tdEval?.activeWindow.windowId ?? 'LONDON_NY_COMPRESSION_OVERLAP',
+      timeDilationCycleCount: tdEval?.nearestKeyCycleNumber ?? 21,
+      timeDilationIndex: tdEval?.timeDilationIndex ?? 1.0,
+      htfLiquidityState: direction === 'BUY' ? 'BULLISH' : 'BEARISH',
+      detectedRegime: tdEval?.regime.regime ?? 'TRENDING',
+      entryPrice: finalEntry,
+      stopLoss: calibratedSl,
+      takeProfit: calibratedTp,
+      slDerivationFormula: `ATR Buffer ${leadBuffer}x`,
+      tpDerivationFormula: `Single Target 1:${Number(leadTargetRr.toFixed(2))} R:R`,
+    });
 
     return {
       gatewayVersion: summaryMeta.gatewayVersion,

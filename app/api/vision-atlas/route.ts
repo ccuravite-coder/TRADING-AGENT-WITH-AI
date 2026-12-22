@@ -13,6 +13,7 @@ import {
   SetupQualityFilter,
   VisionStrategyId,
 } from '@/lib/research/VisionStrategiesEngine';
+import { getVisionEntryKnowledgeAuditTrails } from '@/lib/knowledge/TimeDilationTheoryKB';
 import { CurrencyPair, TimeFrame } from '@/lib/types';
 import { geminiBackendClient } from '@/lib/ai/GeminiBackendClient';
 import { geminiStructureReasoningEngine } from '@/lib/ai/GeminiStructureReasoningEngine';
@@ -61,6 +62,7 @@ export async function GET(req: NextRequest) {
       'order_flow',
       'quant_momentum',
       'macro_catalyst',
+      'time_dilation',
       'fusion',
     ];
     const strategyIdParam = searchParams.get('strategyId');
@@ -134,6 +136,7 @@ export async function GET(req: NextRequest) {
       order_flow: 'ORDER_FLOW',
       quant_momentum: 'QUANT_MOMENTUM',
       macro_catalyst: 'MACRO_CATALYSTS',
+      time_dilation: 'QUANT_MOMENTUM',
     };
     const knowledgeGateway = knowledgeQueryGateway.synthesizeSignal({
       symbol,
@@ -172,6 +175,9 @@ export async function GET(req: NextRequest) {
       scenarioProjection,
       structureParity,
       knowledgeGateway,
+      timeDilationEvaluation: strategyEvaluation.timeDilationEvaluation ?? null,
+      adaptiveRegime: strategyEvaluation.adaptiveRegime ?? null,
+      visionEntryAuditTrails: getVisionEntryKnowledgeAuditTrails(15),
       immutableReport: platformExec?.report ?? null,
       externalMetrics: externalSourceHub.getNormalizedMetrics(symbol, 15),
       geminiTelemetry: {
