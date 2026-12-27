@@ -32,7 +32,7 @@ import {
   Cpu
 } from 'lucide-react';
 import { CurrencyPair, ExecutionMode, MarketSegment, NavigationTab } from '@/lib/types';
-import { INITIAL_JOURNALS, JournalStorageManager } from '@/lib/journalStorage';
+import { JournalStorageManager } from '@/lib/journalStorage';
 import { knowledgeEngine } from '@/lib/knowledge/KnowledgeEngine';
 import { proximityValidationEngine, AtomicChartDeckSyncState } from '@/lib/proximityValidationEngine';
 
@@ -90,7 +90,7 @@ export const LeftNavigationDrawer: React.FC<LeftNavigationDrawerProps> = ({
   journalCount,
 }) => {
   const [liveJournalCount, setLiveJournalCount] = useState<number>(
-    journalCount ?? INITIAL_JOURNALS.length
+    journalCount ?? 0
   );
   useEffect(() => {
     setLiveJournalCount(journalCount ?? JournalStorageManager.getJournals().length);

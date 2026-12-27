@@ -60,7 +60,16 @@ export class BrowserStorageManager {
       const docRef = doc(db, 'portfolios', 'default');
       const docSnap = await getDoc(docRef);
       if (docSnap.exists()) {
-        const data = { ...INITIAL_PORTFOLIO, ...(docSnap.data() as PortfolioState) };
+        const raw = docSnap.data() as PortfolioState;
+        const data: PortfolioState = {
+          balance: typeof raw.balance === 'number' ? raw.balance : 0,
+          equity: typeof raw.equity === 'number' ? raw.equity : 0,
+          freeMargin: typeof raw.freeMargin === 'number' ? raw.freeMargin : 0,
+          marginUsed: typeof raw.marginUsed === 'number' ? raw.marginUsed : 0,
+          dailyStartingBalance: typeof raw.dailyStartingBalance === 'number' ? raw.dailyStartingBalance : 0,
+          positions: Array.isArray(raw.positions) ? raw.positions : [],
+          tradeHistory: Array.isArray(raw.tradeHistory) ? raw.tradeHistory : [],
+        };
         this.memoryPortfolio = data;
         this.lastSyncTimestamp = Date.now();
         this.isFirestoreAvailable = true;
@@ -102,7 +111,16 @@ export class BrowserStorageManager {
         docRef,
         (docSnap) => {
           if (docSnap.exists()) {
-            const data = { ...INITIAL_PORTFOLIO, ...(docSnap.data() as PortfolioState) };
+            const raw = docSnap.data() as PortfolioState;
+            const data: PortfolioState = {
+              balance: typeof raw.balance === 'number' ? raw.balance : 0,
+              equity: typeof raw.equity === 'number' ? raw.equity : 0,
+              freeMargin: typeof raw.freeMargin === 'number' ? raw.freeMargin : 0,
+              marginUsed: typeof raw.marginUsed === 'number' ? raw.marginUsed : 0,
+              dailyStartingBalance: typeof raw.dailyStartingBalance === 'number' ? raw.dailyStartingBalance : 0,
+              positions: Array.isArray(raw.positions) ? raw.positions : [],
+              tradeHistory: Array.isArray(raw.tradeHistory) ? raw.tradeHistory : [],
+            };
             this.memoryPortfolio = data;
             this.lastSyncTimestamp = Date.now();
             onUpdate(data);
@@ -327,14 +345,31 @@ export class BrowserStorageManager {
   // ==========================================================
   // 7. Reset Cloud & Runtime State
   // ==========================================================
+  public static clearLocalBrowserCaches(): void {
+    if (!isBrowser) return;
+    try {
+      const keysToRemove: string[] = [];
+      for (let i = 0; i < window.localStorage.length; i++) {
+        const k = window.localStorage.key(i);
+        if (k && (k.startsWith('qri_') || k.startsWith('apex_') || k.includes('journal') || k.includes('knowledge'))) {
+          keysToRemove.push(k);
+        }
+      }
+      keysToRemove.forEach((k) => window.localStorage.removeItem(k));
+    } catch {
+      // ignore storage access issues
+    }
+  }
+
   public static resetAll(): void {
-    this.memoryPortfolio = INITIAL_PORTFOLIO;
+    this.memoryPortfolio = { ...INITIAL_PORTFOLIO, positions: [], tradeHistory: [] };
     this.memoryRiskConfig = DEFAULT_RISK_CONFIG;
     this.memoryExecutionMode = 'MANUAL';
     this.memoryConsensusHistory = [];
+    this.clearLocalBrowserCaches();
 
     if (db) {
-      writeFirestoreDoc('portfolios', 'default', INITIAL_PORTFOLIO, false);
+      writeFirestoreDoc('portfolios', 'default', this.memoryPortfolio, false);
       writeFirestoreDoc('riskConfigs', 'default', DEFAULT_RISK_CONFIG, false);
       writeFirestoreDoc('settings', 'executionMode', { mode: 'MANUAL' }, false);
     }

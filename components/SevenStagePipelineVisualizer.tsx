@@ -237,7 +237,7 @@ export const SevenStagePipelineVisualizer: React.FC<SevenStagePipelineVisualizer
                 <div className={`p-3 rounded-xl border ${theme === 'light' ? 'bg-slate-50 border-slate-200' : 'bg-terminal-900 border-terminal-border'}`}>
                   <span className="text-[10px] text-slate-400 block font-semibold">Total Strategies Evaluated</span>
                   <span className="text-base font-extrabold text-cyan-400">{stage1.totalStrategiesEvaluated} Rules</span>
-                  <span className="text-[9px] text-slate-500 block mt-0.5">720 Technical + 627 Fundamental + 107 Candlestick</span>
+                  <span className="text-[9px] text-slate-500 block mt-0.5">Live Knowledge Base Corpus</span>
                 </div>
 
                 <div className={`p-3 rounded-xl border ${theme === 'light' ? 'bg-slate-50 border-slate-200' : 'bg-terminal-900 border-terminal-border'}`}>

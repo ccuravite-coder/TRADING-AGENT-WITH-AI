@@ -33,6 +33,7 @@ import { macroCalendarIngestionEngine } from '../macroCalendarIngestionEngine';
 import { LiveMarketFeedManager } from '../liveMarketFeed';
 import { evaluateDynamicStructuralStop } from '../execution/StructuralStopManager';
 import { orderFlowEngine } from '../orderFlowEngine';
+import { knowledgeEngine } from '../knowledge/KnowledgeEngine';
 import {
   evaluateTimeDilationTheory,
   logVisionEntryKnowledgeAudit,
@@ -752,6 +753,11 @@ export function evaluateEntryZoneModules(params: {
     smc_entries: [],
     long_term_swing: [],
   };
+  const hasStoredKb =
+    knowledgeEngine.getTotalStats().totalCount > 0 ||
+    institutionalKnowledgeRepository.listAllVerified().length > 0 ||
+    postgresHybridStore.listStrategiesSync({ status: 'ACTIVE' }).length > 0;
+  if (!hasStoredKb) return empty;
   if (!candles || candles.length < 12) return empty;
 
   const atr = computeAtr14(candles);
@@ -1308,17 +1314,97 @@ export function evaluateVisionStrategies(params: {
     fusion: [],
   };
 
-  // Exclusively consume DB-verified, non-purged strategy parameter trees
+  // Strictly enforce Knowledge Base dependency:
+  // When KB is empty, NO fallback to hardcoded catalogs — all strategies remain inert empty shells.
   const storeDocs = postgresHybridStore
     .listStrategiesSync()
     .filter((d) => d.status === 'ACTIVE' || d.status === 'CANDIDATE');
-  const catalogDocs =
-    storeDocs.length > 0
-      ? storeDocs
-      : buildInstitutionalRuleTreeCatalog().filter(
-          (d) => d.status === 'ACTIVE' || d.status === 'CANDIDATE'
-        );
+  const hasStoredKb =
+    knowledgeEngine.getTotalStats().totalCount > 0 ||
+    storeDocs.length > 0 ||
+    institutionalKnowledgeRepository.listAllVerified().length > 0;
+  const catalogDocs = hasStoredKb ? storeDocs : [];
   const catalogMap = new Map(catalogDocs.map((d) => [d.id, d]));
+
+  if (!hasStoredKb) {
+    lockedVisionSetups.clear();
+    return {
+      symbol,
+      timeframe,
+      priceDecimals,
+      rrTargetMode,
+      dataScope,
+      accessPass: getVisionTwoMonthAccessPass(),
+      totalTodayByStrategy: {
+        ict: 0,
+        smc: 0,
+        price_action: 0,
+        elliott_wave: 0,
+        amt: 0,
+        order_flow: 0,
+        quant_momentum: 0,
+        macro_catalyst: 0,
+        time_dilation: 0,
+        fusion: 0,
+      },
+      allQualifiedSetups: [],
+      filteredSetups: [],
+      prioritySetups: [],
+      primarySetup: null,
+      entryZonesByCategory: {
+        daily_sweep: [],
+        smc_entries: [],
+        long_term_swing: [],
+      },
+      historicalStats: {
+        lookbackDays: 60,
+        totalEvaluatedBars: evalCandles.length,
+        byStrategyCount: {
+          ict: 0,
+          smc: 0,
+          price_action: 0,
+          elliott_wave: 0,
+          amt: 0,
+          order_flow: 0,
+          quant_momentum: 0,
+          macro_catalyst: 0,
+          time_dilation: 0,
+          fusion: 0,
+        },
+        estimatedHitRatePct: 0,
+        recentSetupsPreview: [],
+      },
+      adapterDiagnostics: {
+        evaluatedAdapters: 0,
+        normalizedSpotPrice: liveCloseRef > 0 ? liveCloseRef : 0,
+        ruleTreeBackedCount: 0,
+        rejectedByRiskGateCount: 0,
+      },
+      executionMode: isUnified ? 'UNIFIED_COMBINATION' : 'ISOLATED_SINGLE',
+      knowledgeRepoDiagnostics: institutionalKnowledgeRepository.getDiagnostics(),
+      deduplicatedSetupsCount: 0,
+      invalidatedExits: [],
+      aPlusIndex,
+      calibrationSummary: aPlusIndex.calibrationSummary,
+      institutionalGateTelemetry: {
+        mtfAligned: false,
+        htfBias,
+        ltfBias,
+        dxyStance: baseMacroDiagBuy.dxyStance,
+        us10yStance: baseMacroDiagBuy.us10yStance,
+        macroCorrelationAligned: false,
+        eventBlackoutActive: macroBlackout.active,
+        blackoutEventName: macroBlackout.eventName,
+        suppressedReasons: [
+          'Knowledge Base is empty (0 rules). All strategy shells (ICT, SMC, Price Action, etc.) are inert until user concepts/rules are added.',
+        ],
+        proximityWindowPips: visionProximityLimitPips,
+      },
+      timeDilationEvaluation: tdEval,
+      adaptiveRegime: tdEval.regime,
+      evaluatedAt: Date.now(),
+    };
+  }
   const normalizedInput = normalizeMarketForAdapters({
     symbol,
     timeframe,

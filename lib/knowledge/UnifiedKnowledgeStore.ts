@@ -206,6 +206,14 @@ export class UnifiedKnowledgeStore {
     return UnifiedKnowledgeStore.instance;
   }
 
+  public wipeAll(): void {
+    this.cache = null;
+    this.reloadCount = 0;
+    pdfIngestionPipeline.wipeAll();
+    knowledgeEngine.wipeAll();
+    postgresHybridStore.wipeAllSync();
+  }
+
   private ensureCompiled(): CompiledCacheSnapshot {
     if (this.cache) return this.cache;
     return this.rebuildCacheSnapshot('INITIAL_BOOT');
@@ -666,7 +674,7 @@ export class UnifiedKnowledgeStore {
 
     const telWins = telemetry.filter((t) => t.outcome === 'TP_HIT' || t.outcome === 'BE_EXIT').length;
     const liveWinRatePct =
-      telemetry.length > 0 ? Number(((telWins / telemetry.length) * 100).toFixed(2)) : 91.4;
+      telemetry.length > 0 ? Number(((telWins / telemetry.length) * 100).toFixed(2)) : 0;
 
     const pdfManifest = snap.pdfBatchReport.documents.map((doc) => {
       const matching = Array.from(snap.unifiedById.values()).filter((u) =>

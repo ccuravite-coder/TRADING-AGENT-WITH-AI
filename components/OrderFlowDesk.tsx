@@ -707,7 +707,7 @@ export const OrderFlowDesk: React.FC<OrderFlowDeskProps> = ({
                 ORDER-FLOW ANCHORED EXECUTION PARAMETERS
               </span>
               <span className="text-[10px] px-2 py-0.5 rounded bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 font-bold">
-                R:R 1:{report?.dualConfirmation.riskRewardRatio || 2.4}
+                R:R 1:{report?.dualConfirmation.isEntryAuthorized ? (report?.dualConfirmation.riskRewardRatio ?? 0) : 0}
               </span>
             </div>
 
@@ -715,15 +715,21 @@ export const OrderFlowDesk: React.FC<OrderFlowDeskProps> = ({
               <div className="p-2.5 rounded-lg bg-terminal-950 border border-terminal-border">
                 <span className="text-[10px] text-slate-400 block uppercase">Exact Order Flow Entry</span>
                 <span className="text-base font-bold text-white">
-                  ${report?.dualConfirmation.recommendedEntryPrice.toFixed(symbol.includes('XAU') ? 2 : 4)}
+                  {report?.dualConfirmation.isEntryAuthorized && (report?.dualConfirmation.recommendedEntryPrice ?? 0) > 0
+                    ? `$${report.dualConfirmation.recommendedEntryPrice.toFixed(symbol.includes('XAU') ? 2 : 4)}`
+                    : '0 (No Active Entry)'}
                 </span>
-                <span className="text-[9px] text-slate-500 block">Single-price institutional fill</span>
+                <span className="text-[9px] text-slate-500 block">
+                  {report?.dualConfirmation.isEntryAuthorized ? 'Single-price institutional fill' : 'Awaiting Knowledge Base & Confluence'}
+                </span>
               </div>
 
               <div className="p-2.5 rounded-lg bg-terminal-950 border border-rose-500/40">
                 <span className="text-[10px] text-rose-300 block uppercase font-semibold">Hard Stop-Loss</span>
                 <span className="text-base font-bold text-rose-400">
-                  ${report?.dualConfirmation.orderFlowAnchorStopLoss.toFixed(symbol.includes('XAU') ? 2 : 4)}
+                  {report?.dualConfirmation.isEntryAuthorized && (report?.dualConfirmation.orderFlowAnchorStopLoss ?? 0) > 0
+                    ? `$${report.dualConfirmation.orderFlowAnchorStopLoss.toFixed(symbol.includes('XAU') ? 2 : 4)}`
+                    : '0'}
                 </span>
                 <span className="text-[9px] text-rose-400/80 block">Anchored outside VA</span>
               </div>
@@ -731,7 +737,9 @@ export const OrderFlowDesk: React.FC<OrderFlowDeskProps> = ({
               <div className="p-2.5 rounded-lg bg-terminal-950 border border-emerald-500/40">
                 <span className="text-[10px] text-emerald-300 block uppercase font-semibold">Single Order Flow Target</span>
                 <span className="text-base font-bold text-emerald-400">
-                  ${report?.dualConfirmation.orderFlowTarget1.toFixed(symbol.includes('XAU') ? 2 : 4)}
+                  {report?.dualConfirmation.isEntryAuthorized && (report?.dualConfirmation.orderFlowTarget1 ?? 0) > 0
+                    ? `$${report.dualConfirmation.orderFlowTarget1.toFixed(symbol.includes('XAU') ? 2 : 4)}`
+                    : '0'}
                 </span>
                 <span className="text-[9px] text-slate-500 block">Primary institutional TP (&ge;1:3.0 R:R)</span>
               </div>

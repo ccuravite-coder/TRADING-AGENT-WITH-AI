@@ -56,7 +56,7 @@ export const JournalModal: React.FC<JournalModalProps> = ({
   selectedPair,
   isFullPage = false,
 }) => {
-  const [journals, setJournals] = useState<JournalEntry[]>(() => JournalStorageManager.getJournals());
+  const [journals, setJournals] = useState<JournalEntry[]>([]);
   const [activeTab, setActiveTab] = useState<'LEDGER' | 'STRATEGY_REGISTRY' | 'SYNTHESIZED_RULES' | 'DIAGNOSTIC_AUDIT'>('LEDGER');
   const [filterOutcome, setFilterOutcome] = useState<'ALL' | 'WIN' | 'LOSS' | 'OPEN'>('ALL');
   const [filterSymbol, setFilterSymbol] = useState<string>('ALL');
@@ -110,9 +110,9 @@ export const JournalModal: React.FC<JournalModalProps> = ({
         const ledgerJson = await ledgerRes.json();
         if (ledgerJson?.ledger) {
           setUnifiedLedger({
-            balance: Number(ledgerJson.ledger.accountBalance || 25000),
-            equity: Number(ledgerJson.ledger.equity || ledgerJson.ledger.accountBalance || 25000),
-            freeMargin: Number(ledgerJson.ledger.freeMargin || ledgerJson.ledger.accountBalance || 25000),
+            balance: Number(ledgerJson.ledger.accountBalance ?? 0),
+            equity: Number(ledgerJson.ledger.equity ?? ledgerJson.ledger.accountBalance ?? 0),
+            freeMargin: Number(ledgerJson.ledger.freeMargin ?? ledgerJson.ledger.accountBalance ?? 0),
           });
         }
       }

@@ -162,15 +162,63 @@ export default function Home() {
     setTimeout(() => setNotification(null), 4500);
   };
 
-  // 1. Initial Runtime State & Real-Time Firebase Firestore Hydration
+  // 1. Initial Runtime State & Authoritative Backend + Cloud Sync
   useEffect(() => {
-    setPortfolio(BrowserStorageManager.loadPortfolio());
+    const syncFromBackend = async () => {
+      try {
+        const [ledgerRes, kbRes] = await Promise.all([
+          fetch('/api/ledger', { cache: 'no-store' }),
+          fetch('/api/knowledge?limit=3000', { cache: 'no-store' }),
+        ]);
+
+        if (ledgerRes.ok) {
+          const ledgerJson = await ledgerRes.json();
+          const l = ledgerJson?.ledger;
+          if (l) {
+            setPortfolio((prev) => ({
+              balance: Number(l.accountBalance ?? 0),
+              equity: Number(l.equity ?? 0),
+              freeMargin: Number(l.freeMargin ?? 0),
+              marginUsed: Number(l.marginUsed ?? 0),
+              dailyStartingBalance: Number(l.dailyStartingBalance ?? 0),
+              positions: Array.isArray(l.closedTrades) && l.closedTrades.length === 0 && Number(l.accountBalance ?? 0) === 0
+                ? []
+                : prev.positions,
+              tradeHistory: Array.isArray(l.closedTrades) ? l.closedTrades : [],
+            }));
+          }
+        }
+
+        if (kbRes.ok) {
+          const kbJson = await kbRes.json();
+          const serverStats = kbJson?.data?.stats;
+          const serverRules = Array.isArray(kbJson?.data?.rules) ? kbJson.data.rules : [];
+          const { knowledgeEngine } = await import('@/lib/knowledge/KnowledgeEngine');
+          if (serverStats && serverStats.totalCount === 0) {
+            knowledgeEngine.wipeAll();
+          } else if (serverRules.length > 0) {
+            knowledgeEngine.wipeAll();
+            knowledgeEngine.ingestRules(serverRules);
+          }
+        }
+      } catch {
+        // Keep current authoritative state on transient network errors
+      }
+    };
+
+    void syncFromBackend();
+    const syncTimer = setInterval(() => {
+      void syncFromBackend();
+    }, 8000);
+
     setRiskConfig(BrowserStorageManager.loadRiskConfig());
     setExecutionMode(BrowserStorageManager.loadExecutionMode());
 
-    // Asynchronous Cloud Firestore Hydration
+    // Asynchronous Cloud Firestore Hydration (only when Firestore holds real persisted state)
     BrowserStorageManager.loadPortfolioFromCloud().then(cloudPort => {
-      if (cloudPort) setPortfolio(cloudPort);
+      if (cloudPort && (cloudPort.positions.length > 0 || cloudPort.tradeHistory.length > 0 || cloudPort.balance > 0)) {
+        setPortfolio(cloudPort);
+      }
     });
     BrowserStorageManager.loadRiskConfigFromCloud().then(cloudRisk => {
       if (cloudRisk) setRiskConfig(cloudRisk);
@@ -198,6 +246,7 @@ export default function Home() {
       .catch(() => {});
 
     return () => {
+      clearInterval(syncTimer);
       if (unsubscribe) unsubscribe();
     };
   }, []);

@@ -14,9 +14,6 @@ import {
   KnowledgeRule,
   CandlestickPatternAnalysis
 } from './types';
-import { TECHNICAL_KNOWLEDGE_BASE } from './knowledge/technicalKnowledge';
-import { FUNDAMENTAL_KNOWLEDGE_BASE } from './knowledge/fundamentalKnowledge';
-import { CANDLESTICK_KNOWLEDGE_BASE } from './knowledge/candlestickKnowledge';
 import { diagnosticReasoningEngine } from './diagnosticReasoningEngine';
 import { OrderFlowEngine } from './orderFlowEngine';
 import { PIP_VALUES } from './marketData';
@@ -24,7 +21,6 @@ import { strategyRegistry } from './strategyRegistry';
 import { multiTieredScreeningEngine } from './screeningEngine';
 import { invalidCriteriaMemoryManager } from './invalidCriteriaMemory';
 import { unifiedSetupEngine } from './unifiedSetupEngine';
-import { partitionHealthyKnowledgeRules } from './knowledge/pruningPolicy';
 
 export class ExhaustiveStrategyCorpusEngine {
   private static instance: ExhaustiveStrategyCorpusEngine;
@@ -61,17 +57,85 @@ export class ExhaustiveStrategyCorpusEngine {
     candlestickRules?: KnowledgeRule[];
     permanentlyPrunedCount?: number;
   }): ExhaustiveStrategyCorpusEvaluation {
-    const activeTechnicalRules =
-      params.technicalRules ?? partitionHealthyKnowledgeRules(TECHNICAL_KNOWLEDGE_BASE).retained;
-    const activeFundamentalRules =
-      params.fundamentalRules ?? partitionHealthyKnowledgeRules(FUNDAMENTAL_KNOWLEDGE_BASE).retained;
-    const activeCandlestickRules =
-      params.candlestickRules ?? partitionHealthyKnowledgeRules(CANDLESTICK_KNOWLEDGE_BASE).retained;
-    const runtimePrunedCount =
-      params.permanentlyPrunedCount ??
-      (TECHNICAL_KNOWLEDGE_BASE.length - activeTechnicalRules.length) +
-        (FUNDAMENTAL_KNOWLEDGE_BASE.length - activeFundamentalRules.length) +
-        (CANDLESTICK_KNOWLEDGE_BASE.length - activeCandlestickRules.length);
+    const activeTechnicalRules = params.technicalRules ?? [];
+    const activeFundamentalRules = params.fundamentalRules ?? [];
+    const activeCandlestickRules = params.candlestickRules ?? [];
+    const runtimePrunedCount = params.permanentlyPrunedCount ?? 0;
+
+    if (
+      activeTechnicalRules.length === 0 &&
+      activeFundamentalRules.length === 0 &&
+      activeCandlestickRules.length === 0
+    ) {
+      const zeroBreakdown: ExhaustiveCategoryBreakdown[] = [];
+      const zeroScreening = multiTieredScreeningEngine.screenAndRankModels({
+        symbol: params.pair,
+        direction: 'HOLD',
+        technical: params.technical,
+        fundamental: params.fundamental,
+      });
+      const zeroGate = invalidCriteriaMemoryManager.evaluatePreTradeGate({
+        symbol: params.pair,
+        direction: 'HOLD',
+        currentPrice: params.currentPrice,
+        technical: params.technical,
+        fundamental: params.fundamental,
+        news: params.news,
+      });
+      const zeroGrading = strategyRegistry.evaluateCorpus({
+        symbol: params.pair,
+        marketSegment: params.marketSegment,
+        timeframe: '15m',
+        currentPrice: params.currentPrice,
+        candles: params.candles,
+        technical: params.technical,
+        fundamental: params.fundamental,
+        forex: params.forex,
+        news: params.news,
+        direction: 'HOLD',
+        agreeDeskCount: 0,
+        metaConsensusScore: 0,
+        debateFrictionIndex: 0,
+        liquidityWalls: {
+          bidWallPrice: 0,
+          bidWallVolume: 0,
+          askWallPrice: 0,
+          askWallVolume: 0,
+          wallThicknessMultiplier: 0,
+          anchoredStopLossLevel: 0,
+          anchoredTakeProfitLevel: 0,
+          volatilityAtrBufferPips: 0,
+          liquidityWallDistancePips: 0,
+        },
+        calculatedRRR: 0,
+      });
+      return {
+        totalEvaluatedStrategies: 0,
+        technicalEvaluatedCount: 0,
+        fundamentalEvaluatedCount: 0,
+        candlestickEvaluatedCount: 0,
+        dynamicFailureConstraintsCount: diagnosticReasoningEngine.getDynamicRules().length,
+        technicalConcordance: { bullishCount: 0, bearishCount: 0, neutralCount: 0, concordanceRatio: 0, dominantBias: 'NEUTRAL' },
+        fundamentalConcordance: { bullishCount: 0, bearishCount: 0, neutralCount: 0, concordanceRatio: 0, dominantBias: 'NEUTRAL' },
+        candlestickConcordance: { bullishCount: 0, bearishCount: 0, neutralCount: 0, concordanceRatio: 0, dominantBias: 'NEUTRAL' },
+        metaConsensusScore: 0,
+        metaConsensusDirection: 'HOLD',
+        debateFrictionIndex: 0,
+        zeroPruningCertified: false,
+        aggressivePruningActive: true,
+        permanentlyPrunedCount: runtimePrunedCount,
+        synchronousExecutionVerified: true,
+        evaluationTimestamp: Date.now(),
+        categoryPerformanceBreakdown: zeroBreakdown,
+        institutionalGrading: { ...zeroGrading.gradingResult, grade: 'E', metaConsensusProbability: 0, primaryInstitutionalCatalysts: [] },
+        institutionalOrderFlow: zeroGrading.institutionalMetrics,
+        activeStrategyPermutations: [],
+        prunedStrategyPermutationsCount: 0,
+        multiTierScreening: zeroScreening,
+        preTradeValidationGate: zeroGate,
+        unifiedProfitableSetup: undefined,
+      };
+    }
     const {
       pair,
       marketSegment,

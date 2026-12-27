@@ -59,8 +59,6 @@ import {
 import { visionAtlasEngine } from '@/lib/visionAtlasEngine';
 import { StreamWorkerBridge, WorkerStreamSnapshot } from '@/lib/streaming/StreamWorkerBridge';
 import { BASE_PRICES, FOREX_PAIRS, METALS_COMMODITIES, INDIAN_MARKET_ASSETS } from '@/lib/marketData';
-import { TECHNICAL_KNOWLEDGE_BASE } from '@/lib/knowledge/technicalKnowledge';
-import { FUNDAMENTAL_KNOWLEDGE_BASE } from '@/lib/knowledge/fundamentalKnowledge';
 import { knowledgeEngine } from '@/lib/knowledge/KnowledgeEngine';
 import { StrategyPlatformPanel } from './StrategyPlatformPanel';
 import { diagnosticReasoningEngine } from '@/lib/diagnosticReasoningEngine';
@@ -886,12 +884,12 @@ export const VisionAtlasWorkspace: React.FC<VisionAtlasWorkspaceProps> = ({
                             Macro-Fundamental Stream
                           </h4>
                           <span className="text-[10px] text-slate-400 font-mono">
-                            627 Verified Macro Models across 8 Orthogonal Families • Central Banks • Indian Market Flow
+                            {payload?.multiFactorConfluence?.fundamentalStream.totalRulesEvaluated ?? 0} Verified Macro Models
                           </span>
                         </div>
                       </div>
                       <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">
-                        {payload?.multiFactorConfluence?.fundamentalStream.streamConfidence || 91.8}% CONFIDENCE
+                        {payload?.multiFactorConfluence?.fundamentalStream.streamConfidence ?? 0}% CONFIDENCE
                       </span>
                     </div>
 
@@ -903,7 +901,7 @@ export const VisionAtlasWorkspace: React.FC<VisionAtlasWorkspaceProps> = ({
                           <span>CENTRAL BANK MONETARY POLICY & RATE DIFFERENTIALS</span>
                         </span>
                         <span className="text-[10px] text-indigo-400 font-bold">
-                          Spread: {payload?.multiFactorConfluence?.fundamentalStream.centralBankPolicyStance.rateDifferentialBps || 125} bps
+                          Spread: {payload?.multiFactorConfluence?.fundamentalStream.centralBankPolicyStance.rateDifferentialBps ?? 0} bps
                         </span>
                       </div>
 
@@ -1010,7 +1008,7 @@ export const VisionAtlasWorkspace: React.FC<VisionAtlasWorkspaceProps> = ({
                     <div className="space-y-1.5 font-mono">
                       <div className="text-[11px] font-bold text-slate-300 flex items-center justify-between">
                         <span>TOP ACTIVE FUNDAMENTAL RULES ({payload?.multiFactorConfluence?.fundamentalStream.topMatchedRules.length || 0})</span>
-                        <span className="text-[10px] text-slate-400">Citations from 627 Verified Models</span>
+                        <span className="text-[10px] text-slate-400">Citations from {payload?.multiFactorConfluence?.fundamentalStream.totalRulesEvaluated ?? 0} Models</span>
                       </div>
                       <div className="space-y-1.5">
                         {payload?.multiFactorConfluence?.fundamentalStream.topMatchedRules.slice(0, 3).map(rule => (
@@ -1047,12 +1045,12 @@ export const VisionAtlasWorkspace: React.FC<VisionAtlasWorkspaceProps> = ({
                             High-Accuracy Technical Setups
                           </h4>
                           <span className="text-[10px] text-slate-400 font-mono">
-                            720 Verified Technical Rules across 8 Orthogonal Families
+                            {payload?.multiFactorConfluence?.technicalStream.totalRulesEvaluated ?? 0} Verified Technical Rules
                           </span>
                         </div>
                       </div>
                       <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-cyan-500/20 text-cyan-300 border border-cyan-500/30">
-                        {payload?.multiFactorConfluence?.technicalStream.streamConfidence || 93.1}% CONFIDENCE
+                        {payload?.multiFactorConfluence?.technicalStream.streamConfidence ?? 0}% CONFIDENCE
                       </span>
                     </div>
 
@@ -1063,7 +1061,7 @@ export const VisionAtlasWorkspace: React.FC<VisionAtlasWorkspaceProps> = ({
                           <BarChart3 className="w-3.5 h-3.5 text-cyan-400" />
                           <span>8-FAMILY TECHNICAL QUANTITATIVE HEATMAP</span>
                         </span>
-                        <span className="text-[10px] text-cyan-300 font-bold">720 VERIFIED RULES</span>
+                        <span className="text-[10px] text-cyan-300 font-bold">{payload?.multiFactorConfluence?.technicalStream.totalRulesEvaluated ?? 0} VERIFIED RULES</span>
                       </div>
 
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1.5 pt-1">

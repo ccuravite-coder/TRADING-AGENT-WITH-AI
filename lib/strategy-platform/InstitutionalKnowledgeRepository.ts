@@ -785,9 +785,42 @@ export class InstitutionalKnowledgeRepository {
     return this.diagnosticsCache;
   }
 
+  public wipeAll(): void {
+    this.byId.clear();
+    this.allSetups = [];
+    for (const k of Object.keys(this.byMethodology) as EightMethodologyId[]) {
+      this.byMethodology[k] = [];
+    }
+    this.diagnosticsCache = {
+      version: 'ZERO_DATA_WIPED',
+      totalCatalogEvaluated: 0,
+      verifiedSetupsCount: 0,
+      purgedHeuristicsCount: 0,
+      perMethodologyCounts: {
+        ict: 0,
+        smc: 0,
+        price_action: 0,
+        elliott_wave: 0,
+        amt: 0,
+        order_flow: 0,
+        quant_momentum: 0,
+        macro_catalyst: 0,
+      },
+      avgWinRatePct: 0,
+      avgProfitFactor: 0,
+      avgExpectancyR: 0,
+      avgStructuralPrecisionPct: 0,
+      yearsBacktested: 0,
+      candlesSimulated: 0,
+      inMemoryCacheHitLatencyUs: 0,
+      compiledAt: new Date(0).toISOString(),
+    };
+    this.initialized = true;
+  }
+
   private ensureCompiled(): void {
     if (!this.initialized) {
-      this.compileMultiYearRepository();
+      this.wipeAll();
     }
   }
 

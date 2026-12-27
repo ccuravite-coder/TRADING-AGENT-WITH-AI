@@ -130,14 +130,12 @@ export class InvalidCriteriaMemoryManager {
   }
 
   private loadFromStorage(): void {
-    INITIAL_INVALID_CRITERIA.forEach(c => this.criteria.set(c.criterionId, c));
+    this.criteria.clear();
     import('./firebaseStore')
       .then(({ readFirestoreDoc }) => readFirestoreDoc<{ items?: InvalidCriterionRecord[] }>('invalid_criteria', 'default'))
       .then((cloud) => {
         if (cloud?.items && Array.isArray(cloud.items)) {
           cloud.items.forEach(c => this.criteria.set(c.criterionId, c));
-        } else {
-          this.saveToStorage();
         }
       })
       .catch(() => {});
@@ -284,6 +282,22 @@ export class InvalidCriteriaMemoryManager {
 
   public getActiveCount(): number {
     return Array.from(this.criteria.values()).filter(c => c.status === 'ACTIVE_GATE_LOCK').length;
+  }
+
+  public wipeAll(): void {
+    this.criteria.clear();
+    if (isBrowser) {
+      try {
+        window.localStorage.removeItem(STORAGE_KEY);
+      } catch {
+        // ignore
+      }
+    }
+    import('./firebaseStore')
+      .then(({ writeFirestoreDoc }) => {
+        void writeFirestoreDoc('invalid_criteria', 'default', { items: [] });
+      })
+      .catch(() => {});
   }
 }
 

@@ -31,6 +31,7 @@ import {
   partitionHealthyKnowledgeRules,
   PrunedKnowledgeRuleRecord,
 } from './pruningPolicy';
+import { setActiveKbRuleCount } from './kbStateSignal';
 
 export class KnowledgeEngine {
   private technicalRules: KnowledgeRule[];
@@ -41,12 +42,49 @@ export class KnowledgeEngine {
   private auditedBaselineCount = 0;
 
   constructor() {
-    this.technicalRules = [...TECHNICAL_KNOWLEDGE_BASE, ...QRI_INSTITUTIONAL_QUANT_EXPANSION_RULES];
-    this.fundamentalRules = [...FUNDAMENTAL_KNOWLEDGE_BASE];
-    this.candlestickRules = [...CANDLESTICK_KNOWLEDGE_BASE];
+    this.technicalRules = [];
+    this.fundamentalRules = [];
+    this.candlestickRules = [];
+    this.auditedBaselineCount = 0;
+    setActiveKbRuleCount(0);
+  }
+
+  public wipeAll(): void {
+    this.technicalRules = [];
+    this.fundamentalRules = [];
+    this.candlestickRules = [];
+    this.permanentlyPrunedRules = [];
+    this.runtimeStopLossCounts.clear();
+    this.auditedBaselineCount = 0;
+    setActiveKbRuleCount(0);
+    StrategyCorpusBacktester.resetReport();
+  }
+
+  public ingestRules(rules: KnowledgeRule[]): { addedCount: number; totalCount: number } {
+    let addedCount = 0;
+    for (const rule of rules) {
+      if (!rule || !rule.id) continue;
+      if (rule.category === 'FUNDAMENTAL') {
+        if (!this.fundamentalRules.some((r) => r.id === rule.id)) {
+          this.fundamentalRules.push(rule);
+          addedCount++;
+        }
+      } else if (rule.category === 'CANDLESTICK_PATTERN') {
+        if (!this.candlestickRules.some((r) => r.id === rule.id)) {
+          this.candlestickRules.push(rule);
+          addedCount++;
+        }
+      } else {
+        if (!this.technicalRules.some((r) => r.id === rule.id)) {
+          this.technicalRules.push(rule);
+          addedCount++;
+        }
+      }
+    }
     this.auditedBaselineCount =
       this.technicalRules.length + this.fundamentalRules.length + this.candlestickRules.length;
-    this.executeAggressivePruning();
+    setActiveKbRuleCount(this.auditedBaselineCount);
+    return { addedCount, totalCount: this.auditedBaselineCount };
   }
 
   /**
@@ -317,9 +355,11 @@ export class KnowledgeEngine {
     const topRules = matched.slice(0, 5);
     const avgWinRate = topRules.length > 0
       ? topRules.reduce((sum, r) => sum + r.expectedWinRate, 0) / topRules.length
-      : 70.0;
+      : 0;
 
-    const highConfidenceScore = Math.min(98, Math.round(avgWinRate + Math.min(topRules.length * 2, 10)));
+    const highConfidenceScore = topRules.length > 0
+      ? Math.min(98, Math.round(avgWinRate + Math.min(topRules.length * 2, 10)))
+      : 0;
 
     return {
       matchedCount: matched.length,
@@ -384,9 +424,11 @@ export class KnowledgeEngine {
     const topRules = matched.slice(0, 5);
     const avgWinRate = topRules.length > 0
       ? topRules.reduce((sum, r) => sum + r.expectedWinRate, 0) / topRules.length
-      : 72.0;
+      : 0;
 
-    const highConfidenceScore = Math.min(98, Math.round(avgWinRate + Math.min(topRules.length * 2, 10)));
+    const highConfidenceScore = topRules.length > 0
+      ? Math.min(98, Math.round(avgWinRate + Math.min(topRules.length * 2, 10)))
+      : 0;
 
     return {
       matchedCount: matched.length,

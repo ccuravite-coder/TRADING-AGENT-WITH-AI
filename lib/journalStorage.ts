@@ -34,234 +34,10 @@ function cleanForFirestore<T>(data: T): any {
   return cleanObj;
 }
 
-export const INITIAL_JOURNALS: JournalEntry[] = [
-  {
-    id: 'jrn-101',
-    symbol: 'EUR/USD',
-    segment: 'FOREX',
-    orderType: 'BUY',
-    lots: 0.5,
-    entryPrice: 1.08100,
-    exitPrice: 1.08530,
-    stopLoss: 1.07800,
-    takeProfit: 1.09000,
-    riskRewardRatio: 3.0,
-    dollarRisk: 150,
-    potentialDollarGain: 450.0,
-    executionMode: 'SEMI_AUTONOMOUS',
-    entryTimestamp: Date.now() - 86400000 * 3,
-    entryTimeStr: '3 days ago 14:15',
-    exitTimestamp: Date.now() - 86400000 * 3 + 3600000 * 5,
-    exitTimeStr: '3 days ago 19:15',
-    realizedPnl: 215.00,
-    pnlPercent: 0.86,
-    outcome: 'WIN',
-    confluenceGrade: 'A+',
-    confidenceScore: 84,
-    confluenceScore: 88,
-    isInstitutionalGrade: true,
-    strategyPermutations: ['SMC-MSS-01', 'SMC-OB-02', 'AMT-VWAP-01', 'MACRO-YIELD-01'],
-    swarmDirection: 'BUY',
-    riskManagerVerdict: 'APPROVED',
-    keyReasons: [
-      'ECB monetary policy divergence guidance',
-      'H1 Bullish Order block respected at 1.0802',
-      'DXY rejection at structural resistance ceiling'
-    ],
-    lossReasonCategory: 'NONE_DISCIPLINED_WIN',
-    lessonLearned: 'Patience rewarded: entry at retest of 50-EMA with confirmed liquidity sweep.',
-    notes: 'Clean execution. Target reached with minimal drawdown on entry.',
-    tags: ['SMC', 'OrderBlock', 'ECB', 'HighConfidence']
-  },
-  {
-    id: 'jrn-102',
-    symbol: 'EUR/USD',
-    segment: 'FOREX',
-    orderType: 'BUY',
-    lots: 0.4,
-    entryPrice: 1.08500,
-    exitPrice: 1.08050,
-    stopLoss: 1.08050,
-    takeProfit: 1.09850,
-    riskRewardRatio: 3.0,
-    dollarRisk: 180,
-    potentialDollarGain: 540,
-    executionMode: 'MANUAL',
-    entryTimestamp: Date.now() - 86400000 * 2,
-    entryTimeStr: '2 days ago 13:28',
-    exitTimestamp: Date.now() - 86400000 * 2 + 3600000 * 2,
-    exitTimeStr: '2 days ago 15:30',
-    realizedPnl: -180.00,
-    pnlPercent: -0.72,
-    outcome: 'LOSS',
-    confluenceGrade: 'B',
-    confidenceScore: 68,
-    confluenceScore: 66,
-    isInstitutionalGrade: false,
-    strategyPermutations: ['CONF-RSI-01', 'DEP-MACROSS-STANDALONE'],
-    swarmDirection: 'BUY',
-    riskManagerVerdict: 'MODIFIED',
-    keyReasons: [
-      'US Core CPI release came out hotter than forecast at 3.3% YoY',
-      'Fed rate cut odds postponed'
-    ],
-    lossReasonCategory: 'NEWS_SLIPPAGE',
-    lessonLearned: 'Trading right into US High-Impact CPI releases without sufficient stop buffer leads to stop out.',
-    notes: 'Hot CPI print triggered an aggressive USD spike, invalidating setup immediately.',
-    tags: ['CPI', 'NewsSpike', 'MistakeAttribution']
-  },
-  {
-    id: 'jrn-103',
-    symbol: 'XAU/USD',
-    segment: 'METALS_COMMODITIES',
-    orderType: 'BUY',
-    lots: 0.3,
-    entryPrice: 3504.20,
-    exitPrice: 3538.90,
-    stopLoss: 3488.70,
-    takeProfit: 3543.70,
-    riskRewardRatio: 2.5,
-    dollarRisk: 465,
-    potentialDollarGain: 1162.5,
-    executionMode: 'FULL_AUTOPILOT',
-    entryTimestamp: Date.now() - 86400000 * 1.5,
-    entryTimeStr: 'Yesterday 10:10',
-    exitTimestamp: Date.now() - 86400000 * 1.5 + 3600000 * 8,
-    exitTimeStr: 'Yesterday 18:10',
-    realizedPnl: 1041.00,
-    pnlPercent: 7.71,
-    outcome: 'WIN',
-    confluenceGrade: 'A+',
-    confidenceScore: 91,
-    confluenceScore: 93,
-    isInstitutionalGrade: true,
-    strategyPermutations: ['SMC-SWEEP-04', 'AMT-CVD-03', 'HARM-GARTLEY-01', 'MACRO-YIELD-01'],
-    swarmDirection: 'BUY',
-    riskManagerVerdict: 'APPROVED',
-    keyReasons: [
-      'Central bank sovereign bullion accumulation accelerated',
-      'Real US 10Y yields slipped below 1.78%',
-      'Bullion breakout above previous swing high'
-    ],
-    lossReasonCategory: 'NONE_DISCIPLINED_WIN',
-    lessonLearned: 'Strong fundamental de-dollarization tailwind with Technical trend continuation offers supreme R:R.',
-    notes: 'Autopilot executed smoothly. Trailing stop captured 90% of move.',
-    tags: ['Gold', 'Autopilot', 'CentralBank']
-  },
-  {
-    id: 'jrn-104',
-    symbol: 'USD/JPY',
-    segment: 'FOREX',
-    orderType: 'BUY',
-    lots: 0.3,
-    entryPrice: 157.80,
-    exitPrice: 156.90,
-    stopLoss: 156.90,
-    takeProfit: 160.50,
-    riskRewardRatio: 3.0,
-    dollarRisk: 172.08,
-    potentialDollarGain: 516.24,
-    executionMode: 'MANUAL',
-    entryTimestamp: Date.now() - 86400000 * 4,
-    entryTimeStr: '4 days ago 16:30',
-    exitTimestamp: Date.now() - 86400000 * 4 + 3600000 * 3,
-    exitTimeStr: '4 days ago 19:30',
-    realizedPnl: -172.08,
-    pnlPercent: -0.69,
-    outcome: 'LOSS',
-    confluenceGrade: 'B',
-    confidenceScore: 65,
-    isInstitutionalGrade: false,
-    strategyPermutations: ['CONF-EMA-02', 'CONF-RSI-01', 'DEP-MACROSS-STANDALONE'],
-    swarmDirection: 'BUY',
-    riskManagerVerdict: 'MODIFIED',
-    keyReasons: [
-      'BOJ Governor surprise jawboning warning against excessive Yen weakness',
-      'Intervention speculation triggered unwinding'
-    ],
-    lossReasonCategory: 'COUNTER_TREND',
-    lessonLearned: 'Buying USD/JPY near psychological intervention barriers (154.00-155.00) carries asymmetric downside.',
-    notes: 'Risk manager warned of intervention risk. Stopped out cleanly.',
-    tags: ['BOJ', 'YenIntervention', 'MacroShift']
-  },
-  {
-    id: 'jrn-105',
-    symbol: 'GBP/USD',
-    segment: 'FOREX',
-    orderType: 'BUY',
-    lots: 0.4,
-    entryPrice: 1.30420,
-    exitPrice: 1.31470,
-    stopLoss: 1.30070,
-    takeProfit: 1.31470,
-    riskRewardRatio: 3.0,
-    dollarRisk: 140,
-    potentialDollarGain: 420,
-    executionMode: 'SEMI_AUTONOMOUS',
-    entryTimestamp: Date.now() - 86400000 * 1.1,
-    entryTimeStr: 'Yesterday 08:30',
-    exitTimestamp: Date.now() - 86400000 * 1.1 + 3600000 * 4,
-    exitTimeStr: 'Yesterday 12:30',
-    realizedPnl: 420.00,
-    pnlPercent: 1.68,
-    outcome: 'WIN',
-    confluenceGrade: 'A+',
-    confidenceScore: 87,
-    confluenceScore: 89,
-    isInstitutionalGrade: true,
-    strategyPermutations: ['SMC-MSS-01', 'SMC-OB-02', 'AMT-CVD-03', 'MACRO-CB-03'],
-    swarmDirection: 'BUY',
-    riskManagerVerdict: 'APPROVED',
-    keyReasons: [
-      'Order Flow CVD absorption at London session VAL',
-      '15M Bullish CHoCH + unmitigated Demand OB single-target exit'
-    ],
-    lossReasonCategory: 'NONE_DISCIPLINED_WIN',
-    lessonLearned: 'Exact single-price Order Flow VAL entry captured clean 3.0:1 single target.',
-    notes: 'Executed post-<60% pruning governance. Zero heat drawdown.',
-    tags: ['OrderFlow', 'SingleTarget', 'A+']
-  },
-  {
-    id: 'jrn-106',
-    symbol: 'XAU/USD',
-    segment: 'METALS_COMMODITIES',
-    orderType: 'SELL',
-    lots: 0.25,
-    entryPrice: 3682.40,
-    exitPrice: 3666.80,
-    stopLoss: 3687.60,
-    takeProfit: 3666.80,
-    riskRewardRatio: 3.0,
-    dollarRisk: 130,
-    potentialDollarGain: 390,
-    executionMode: 'FULL_AUTOPILOT',
-    entryTimestamp: Date.now() - 3600000 * 10,
-    entryTimeStr: 'Today 01:45',
-    exitTimestamp: Date.now() - 3600000 * 6,
-    exitTimeStr: 'Today 05:45',
-    realizedPnl: 390.00,
-    pnlPercent: 1.56,
-    outcome: 'WIN',
-    confluenceGrade: 'A',
-    confidenceScore: 82,
-    confluenceScore: 84,
-    isInstitutionalGrade: true,
-    strategyPermutations: ['SMC-SWEEP-04', 'SMC-DISP-FVG-05', 'AMT-VWAP-01'],
-    swarmDirection: 'SELL',
-    riskManagerVerdict: 'APPROVED',
-    keyReasons: [
-      'BSL sweep above Asian session VAH with negative CVD divergence',
-      'Exact single-price Order Flow supply entry -> single demand target'
-    ],
-    lossReasonCategory: 'NONE_DISCIPLINED_WIN',
-    lessonLearned: 'Strict SELL orientation (TP < Entry < SL) with single target locked 3.0:1.',
-    notes: 'Automated Order Flow single-target execution completed cleanly.',
-    tags: ['Gold', 'OrderFlow', 'Short', 'SingleTarget']
-  }
-];
+export const INITIAL_JOURNALS: JournalEntry[] = [];
 
 export class JournalStorageManager {
-  private static memoryJournals: JournalEntry[] = [...INITIAL_JOURNALS];
+  private static memoryJournals: JournalEntry[] = [];
   private static cloudHydrationStarted = false;
 
   private static hydrateFromCloud(): void {
@@ -274,8 +50,8 @@ export class JournalStorageManager {
           const rows: JournalEntry[] = [];
           snap.forEach((d) => rows.push(d.data() as JournalEntry));
           this.memoryJournals = rows.sort((a, b) => b.entryTimestamp - a.entryTimestamp);
-        } else if (!isFirestorePermissionBlocked()) {
-          INITIAL_JOURNALS.forEach((j) => void this.syncToFirestore(j));
+        } else {
+          this.memoryJournals = [];
         }
       })
       .catch((e: any) => {
@@ -593,6 +369,17 @@ export class JournalStorageManager {
       }
     }
 
+    let maxConsecutiveLosses = 0;
+    let currentLossStreak = 0;
+    for (const j of [...all].sort((a, b) => a.entryTimestamp - b.entryTimestamp)) {
+      if (j.outcome === 'LOSS') {
+        currentLossStreak += 1;
+        if (currentLossStreak > maxConsecutiveLosses) maxConsecutiveLosses = currentLossStreak;
+      } else if (j.outcome === 'WIN') {
+        currentLossStreak = 0;
+      }
+    }
+
     return {
       totalTrades,
       winningTrades,
@@ -602,7 +389,7 @@ export class JournalStorageManager {
       netPnl,
       avgWin,
       avgLoss,
-      maxConsecutiveLosses: 2,
+      maxConsecutiveLosses,
       symbolStats,
       primaryLossCauses,
       recurringMistakesWarning,
@@ -619,10 +406,30 @@ export class JournalStorageManager {
     console.warn(`[IMMUTABLE_LEDGER_AUDIT] Delete rejected for journal record '${id}'. Historical executions cannot be manually purged.`);
   }
 
-  // Reset to initial seed
+  // Permanently clear all trading journal entries & local/cloud caches
+  public static async wipeAllJournals(): Promise<void> {
+    this.memoryJournals = [];
+    this.cloudHydrationStarted = false;
+    if (isBrowser) {
+      try {
+        window.localStorage.removeItem(STORAGE_KEY);
+        window.localStorage.removeItem(LEGACY_STORAGE_KEY);
+      } catch {
+        // ignore
+      }
+    }
+    if (db && !isFirestorePermissionBlocked()) {
+      try {
+        const snap = await getDocs(collection(db, 'journals'));
+        await Promise.all(snap.docs.map((d) => deleteDoc(d.ref)));
+      } catch (e: any) {
+        if (isPermissionDeniedError(e)) markFirestorePermissionBlocked(e);
+      }
+    }
+  }
+
   public static resetJournals(): void {
-    this.memoryJournals = [...INITIAL_JOURNALS];
-    INITIAL_JOURNALS.forEach((entry) => void this.syncToFirestore(entry));
+    void this.wipeAllJournals();
   }
 
   // Export all journals as formatted JSON

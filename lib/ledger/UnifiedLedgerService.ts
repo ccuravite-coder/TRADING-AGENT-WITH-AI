@@ -59,11 +59,11 @@ export class UnifiedLedgerService {
   public static readonly MAX_PER_TRADE_RISK_PERCENT = 1.5;
 
   private state: UnifiedLedgerState = {
-    accountBalance: 25000,
-    equity: 25000,
-    dailyStartingBalance: 25000,
+    accountBalance: 0,
+    equity: 0,
+    dailyStartingBalance: 0,
     marginUsed: 0,
-    freeMargin: 25000,
+    freeMargin: 0,
     realizedPnlUsd: 0,
     unrealizedPnlUsd: 0,
     currentDrawdownPercent: 0,
@@ -75,6 +75,27 @@ export class UnifiedLedgerService {
     enforcementEvents: [],
     lastUpdated: Date.now(),
   };
+
+  public resetLedger(): UnifiedLedgerState {
+    this.state = {
+      accountBalance: 0,
+      equity: 0,
+      dailyStartingBalance: 0,
+      marginUsed: 0,
+      freeMargin: 0,
+      realizedPnlUsd: 0,
+      unrealizedPnlUsd: 0,
+      currentDrawdownPercent: 0,
+      maxAllowedDrawdownPercent: UnifiedLedgerService.DEFAULT_MAX_DAILY_DRAWDOWN_PERCENT,
+      zuluGuardHardStopPct: 6.0,
+      circuitBreakerTripped: false,
+      closedTrades: [],
+      lastBacktestRun: null,
+      enforcementEvents: [],
+      lastUpdated: Date.now(),
+    };
+    return this.getSnapshot();
+  }
 
   private constructor() {}
 

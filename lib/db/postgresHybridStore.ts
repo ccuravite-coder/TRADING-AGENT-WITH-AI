@@ -49,6 +49,12 @@ declare global {
 function getServerModule<T = any>(specifier: string): T | null {
   if (typeof window !== 'undefined') return null;
   try {
+    const builtin = (process as any)?.getBuiltinModule?.(specifier);
+    if (builtin) return builtin as T;
+  } catch {
+    // fallback to require
+  }
+  try {
     const req = (0, eval)('require') as NodeRequire;
     return req(specifier) as T;
   } catch {
@@ -77,6 +83,8 @@ export interface HybridStoreDiagnostics {
 }
 
 interface PersistedFallbackSnapshot {
+  zeroDataMode?: boolean;
+  wipedAt?: string;
   strategies: StrategyMethodologyDocument[];
   auditLedger: StrategyAuditRecord[];
   reports: ImmutableExecutionReport[];
@@ -132,9 +140,50 @@ export class PostgresHybridStore {
   private pendingPgWrites = new Set<Promise<void>>();
   private lastPgError: string | undefined;
   private seeded = false;
+  private zeroDataMode = true;
 
   private constructor() {
     this.hydrateLocalFallbackSync();
+  }
+
+  public wipeAllSync(): void {
+    this.strategies.clear();
+    this.auditLedger = [];
+    this.reports = [];
+    this.externalMetrics = [];
+    this.calibratedSubConcepts.clear();
+    this.knowledgeRepository.clear();
+    this.unifiedKnowledge.clear();
+    this.confluenceEdges = [];
+    this.knowledgeTelemetry = [];
+    this.seeded = true;
+    this.zeroDataMode = true;
+    this.persistLocalFallbackBestEffort();
+  }
+
+  public async wipeAllAsync(): Promise<void> {
+    this.wipeAllSync();
+    await this.ensureReady();
+    if (this.pgPool) {
+      try {
+        await this.pgPool.query(`
+          TRUNCATE TABLE
+            strategy_methodologies,
+            strategy_audit_ledger,
+            immutable_execution_reports,
+            external_data_metrics,
+            calibrated_sub_concepts,
+            institutional_knowledge_setups,
+            unified_knowledge_strategies,
+            knowledge_confluence_edges,
+            knowledge_post_trade_telemetry
+          CASCADE
+        `);
+      } catch (err: any) {
+        this.lastPgError = err?.message || 'PostgreSQL truncate warning';
+      }
+    }
+    this.persistLocalFallbackBestEffort();
   }
 
   public static getInstance(): PostgresHybridStore {
@@ -179,8 +228,12 @@ export class PostgresHybridStore {
       const paths = getFallbackPaths();
       if (fsMod && paths && fsMod.existsSync(paths.file)) {
         const parsed = JSON.parse(fsMod.readFileSync(paths.file, 'utf8')) as PersistedFallbackSnapshot;
+        if (typeof parsed.zeroDataMode === 'boolean') {
+          this.zeroDataMode = parsed.zeroDataMode;
+        }
         if (Array.isArray(parsed.strategies) && parsed.strategies.length > 0) {
           for (const s of parsed.strategies) this.strategies.set(s.id, s);
+          this.zeroDataMode = false;
         }
         if (Array.isArray(parsed.auditLedger)) this.auditLedger = parsed.auditLedger;
         if (Array.isArray(parsed.reports)) {
@@ -215,25 +268,7 @@ export class PostgresHybridStore {
     } catch {
       // Ignore read issues on serverless/ephemeral storage
     }
-
-    if (this.strategies.size === 0) {
-      for (const doc of buildInstitutionalRuleTreeCatalog()) {
-        this.strategies.set(doc.id, doc);
-      }
-    }
-
-    if (this.calibratedSubConcepts.size === 0) {
-      const { records } = historicalCalibrationEngine.runDeterministicCalibrationSuite();
-      for (const rec of records) {
-        this.calibratedSubConcepts.set(rec.subConceptId, rec);
-      }
-    }
-
-    if (this.knowledgeRepository.size === 0) {
-      for (const setup of institutionalKnowledgeRepository.listAllIncludingPurged()) {
-        this.knowledgeRepository.set(setup.setupId, setup);
-      }
-    }
+    // Strict zero-data policy: never auto-seed default catalogs, strategies, or historical setups.
   }
 
   private persistLocalFallbackBestEffort(): void {
@@ -246,6 +281,8 @@ export class PostgresHybridStore {
         fsMod.mkdirSync(paths.dir, { recursive: true });
       }
       const snapshot: PersistedFallbackSnapshot = {
+        zeroDataMode: this.zeroDataMode,
+        wipedAt: this.zeroDataMode ? new Date().toISOString() : undefined,
         strategies: Array.from(this.strategies.values()),
         auditLedger: this.auditLedger.slice(0, 400),
         reports: this.reports.slice(0, 250),
@@ -320,17 +357,6 @@ export class PostgresHybridStore {
         this.pgPool = pool;
         this.pgInitialized = true;
         this.lastPgError = undefined;
-
-        // Seed defaults only if not already present in PostgreSQL so pruned/replaced status persists across cold lambdas
-        for (const strat of this.strategies.values()) {
-          await this.seedStrategyIfMissingInPostgres(strat);
-        }
-        for (const sub of this.calibratedSubConcepts.values()) {
-          await this.seedSubConceptIfMissingInPostgres(sub);
-        }
-        for (const kSetup of this.knowledgeRepository.values()) {
-          await this.seedKnowledgeSetupIfMissingInPostgres(kSetup);
-        }
         await this.syncFromPostgres();
       } catch (err: any) {
         this.lastPgError = err?.message || 'PostgreSQL connection unavailable; using JSONB fallback store';
@@ -1472,9 +1498,9 @@ export class PostgresHybridStore {
       calibratedSubConceptsCount: subConcepts.length,
       verifiedSubConceptsCount: verifiedSubs.length,
       purgedSubConceptsCount: purgedSubs.length,
-      knowledgeRepoVersion: repoDiag.version,
-      knowledgeRepoTotalSetups: this.knowledgeRepository.size || repoDiag.totalCatalogEvaluated,
-      knowledgeRepoVerifiedSetups: repoDiag.verifiedSetupsCount,
+      knowledgeRepoVersion: this.knowledgeRepository.size > 0 ? repoDiag.version : 'ZERO_DATA_WIPED',
+      knowledgeRepoTotalSetups: this.knowledgeRepository.size,
+      knowledgeRepoVerifiedSetups: Array.from(this.knowledgeRepository.values()).filter((s) => s.status === 'VERIFIED').length,
       lastError: this.lastPgError,
     };
   }

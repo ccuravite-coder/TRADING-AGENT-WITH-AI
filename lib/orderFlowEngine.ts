@@ -25,6 +25,7 @@ import { BASE_PRICES } from './marketData';
 import { realTimeNewsEngine } from './newsEngine';
 import { LiveMarketFeedManager } from './liveMarketFeed';
 import { liveMarketAnchorConstraintEngine } from './liveMarketAnchorConstraintEngine';
+import { getActiveKbRuleCount } from './knowledge/kbStateSignal';
 
 export class OrderFlowEngine {
   private static instance: OrderFlowEngine;
@@ -353,6 +354,23 @@ export class OrderFlowEngine {
     let isEntryAuthorized = false;
     let verdictDescription = '';
 
+    if (getActiveKbRuleCount() === 0) {
+      return {
+        compositeScore: 0,
+        technicalWeight,
+        fundamentalWeight,
+        entryConfirmationStatus: 'CONSOLIDATION_NEUTRAL',
+        isEntryAuthorized: false,
+        verdictDescription:
+          'KNOWLEDGE BASE EMPTY (0 rules): Order Flow dual-confirmation entry triggers remain inert until concepts/rules are added.',
+        recommendedEntryPrice: 0,
+        orderFlowAnchorStopLoss: 0,
+        orderFlowTarget1: 0,
+        orderFlowTarget2: 0,
+        riskRewardRatio: 0,
+      };
+    }
+
     if (isTechBull && isFundBull && compositeScore >= 62) {
       entryConfirmationStatus = 'CONFIRMED_BUY';
       isEntryAuthorized = true;
@@ -412,6 +430,22 @@ export class OrderFlowEngine {
     const riskDistance = Math.abs(currentPrice - orderFlowAnchorStopLoss);
     const rewardDistance = Math.abs(orderFlowTarget1 - currentPrice);
     const riskRewardRatio = riskDistance > 0 ? Number((rewardDistance / riskDistance).toFixed(2)) : 2.5;
+
+    if (!isEntryAuthorized) {
+      return {
+        compositeScore,
+        technicalWeight,
+        fundamentalWeight,
+        entryConfirmationStatus,
+        isEntryAuthorized: false,
+        verdictDescription,
+        recommendedEntryPrice: 0,
+        orderFlowAnchorStopLoss: 0,
+        orderFlowTarget1: 0,
+        orderFlowTarget2: 0,
+        riskRewardRatio: 0,
+      };
+    }
 
     return {
       compositeScore,
@@ -820,14 +854,28 @@ export class OrderFlowEngine {
     const dec = spec.decimals;
     const roundP = (v: number) => Number(v.toFixed(dec));
 
-    const effectiveDir: 'BUY' | 'SELL' =
-      params.direction === 'SELL'
-        ? 'SELL'
-        : params.direction === 'BUY'
-        ? 'BUY'
-        : (session.cumulativeDelta ?? 0) < 0
-        ? 'SELL'
-        : 'BUY';
+    // When no directional entry is active (HOLD), never fabricate an active BUY/SELL entry credential
+    if (params.direction === 'HOLD') {
+      return {
+        symbol: params.symbol,
+        direction: 'HOLD',
+        entryPrice: 0,
+        stopLoss: 0,
+        takeProfit: 0,
+        riskRewardRatio: 0,
+        pocPrice: roundP(session.pocPrice),
+        valueAreaHigh: roundP(session.valueAreaHigh),
+        valueAreaLow: roundP(session.valueAreaLow),
+        cumulativeDelta: session.cumulativeVolumeDelta,
+        cvdTrend: session.cvdTrend,
+        buyVolumeRatioPercent: session.buyVolumeRatioPercent,
+        sellVolumeRatioPercent: session.sellVolumeRatioPercent,
+        orderFlowBasis: 'NO_ACTIVE_ENTRY (HOLD — awaiting directional Knowledge Base confluence)',
+        decimals: dec,
+      };
+    }
+
+    const effectiveDir: 'BUY' | 'SELL' = params.direction;
 
     // Select exact single-price Order Flow entry node within tight executable proximity of spot
     const maxEntryOffset = spec.maxEntryVariancePoints;

@@ -83,6 +83,49 @@ export async function POST(req: NextRequest) {
     const body = await req.json().catch(() => ({}));
     const action = body?.action || 'RUN_TRADINGVIEW_BACKTEST_AUDIT';
 
+    if (action === 'WIPE_ALL') {
+      const { unifiedKnowledgeStore } = await import('@/lib/knowledge/UnifiedKnowledgeStore');
+      const { institutionalKnowledgeRepository } = await import('@/lib/strategy-platform/InstitutionalKnowledgeRepository');
+      unifiedKnowledgeStore.wipeAll();
+      await postgresHybridStore.wipeAllAsync();
+      institutionalKnowledgeRepository.wipeAll();
+      strategyRegistry.wipeAll();
+      diagnosticReasoningEngine.wipeAll();
+      return NextResponse.json({
+        success: true,
+        data: {
+          stats: knowledgeEngine.getTotalStats(),
+          auditReport: knowledgeEngine.getAuditReport(),
+          registryStats: strategyRegistry.getRegistryStats(),
+          hybridStoreDiagnostics: postgresHybridStore.getDiagnosticsSync(),
+          unifiedKnowledgeSummary: knowledgeQueryGateway.getSanitizedSummary(),
+        },
+      });
+    }
+
+    if (action === 'INGEST_RULE') {
+      const rule = body?.rule;
+      if (!rule || !rule.id || !rule.ruleName) {
+        return NextResponse.json(
+          { success: false, error: 'Rule payload requires id and ruleName' },
+          { status: 400 }
+        );
+      }
+      const res = knowledgeEngine.ingestRules([rule]);
+      const reloadedUnified = knowledgeQueryGateway.hotReloadPdfBatch();
+      strategyLifecycleManager.syncVerifiedCorpusIntoStore(40);
+      await postgresHybridStore.flushPostgresWrites();
+      return NextResponse.json({
+        success: true,
+        data: {
+          ingested: res,
+          stats: knowledgeEngine.getTotalStats(),
+          unifiedKnowledgeSummary: reloadedUnified.summary,
+          hybridStoreDiagnostics: postgresHybridStore.getDiagnosticsSync(),
+        },
+      });
+    }
+
     if (action === 'RUN_TRADINGVIEW_BACKTEST_AUDIT' || action === 'AUDIT_AND_REPLACE_LEGACY') {
       const prunedRegistry = strategyRegistry.pruneUnderperformingStrategies(70.0, 10);
       const pruningPass = knowledgeEngine.executeAggressivePruning();

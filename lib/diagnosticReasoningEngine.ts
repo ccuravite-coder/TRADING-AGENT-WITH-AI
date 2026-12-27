@@ -540,8 +540,8 @@ export class DiagnosticReasoningEngine {
     const tech = this.diagnosticAudits.filter(a => a.failureClassification === 'TECHNICAL_BREAKDOWN').length;
     const fund = this.diagnosticAudits.filter(a => a.failureClassification === 'FUNDAMENTAL_MISALIGNMENT').length;
     const hybrid = this.diagnosticAudits.filter(a => a.failureClassification === 'HYBRID_CONFLUENCE_FAILURE').length;
-    const totalRules = 1454 + this.dynamicRules.length;
-    const latestRuleIndex = this.dynamicRules.length > 0 ? this.dynamicRules[0].failureAudit.ruleIndex : 1454;
+    const totalRules = this.dynamicRules.length;
+    const latestRuleIndex = this.dynamicRules.length > 0 ? this.dynamicRules[0].failureAudit.ruleIndex : 0;
 
     return {
       totalLossesDiagnosed: totalLosses,
@@ -551,6 +551,28 @@ export class DiagnosticReasoningEngine {
       totalOperativeRules: totalRules,
       latestRuleIndex,
     };
+  }
+
+  public wipeAll(): void {
+    this.entrySnapshots.clear();
+    this.dynamicRules = [];
+    this.diagnosticAudits = [];
+    if (isBrowser) {
+      try {
+        window.localStorage.removeItem(SNAPSHOTS_STORAGE_KEY);
+        window.localStorage.removeItem(DYNAMIC_RULES_STORAGE_KEY);
+        window.localStorage.removeItem(AUDITS_STORAGE_KEY);
+      } catch {
+        // ignore
+      }
+    }
+    import('./firebaseStore')
+      .then(({ writeFirestoreDoc }) => {
+        void writeFirestoreDoc('diagnostic_reasoning', 'rules', { rules: [] });
+        void writeFirestoreDoc('diagnostic_reasoning', 'audits', { audits: [] });
+        void writeFirestoreDoc('diagnostic_reasoning', 'snapshots', { snapshots: [] });
+      })
+      .catch(() => {});
   }
 }
 

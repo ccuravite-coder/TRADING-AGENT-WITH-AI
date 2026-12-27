@@ -9,6 +9,7 @@ import {
   institutionalKnowledgeRepository,
   type RepositoryDiagnostics,
 } from './InstitutionalKnowledgeRepository';
+import { knowledgeEngine } from '../knowledge/KnowledgeEngine';
 
 export type EightMethodologyId =
   | 'ict'
@@ -322,6 +323,88 @@ export function evaluateEightMethodologiesAPlusIndex(params: {
   const lows = pivots.filter((p) => p.type === 'LOW');
 
   const hasEnoughBars = candles.length >= 16 && spotPrice > 0;
+  const hasStoredKnowledge =
+    institutionalKnowledgeRepository.listAllVerified().length > 0 ||
+    postgresHybridStore.listKnowledgeSetupsSync({ status: 'VERIFIED' }).length > 0 ||
+    postgresHybridStore.listStrategiesSync({ status: 'ACTIVE' }).length > 0 ||
+    knowledgeEngine.getTotalStats().totalCount > 0;
+
+  if (!hasStoredKnowledge) {
+    const emptySnap = (
+      methodologyId: EightMethodologyId,
+      label: string,
+      shortTag: string
+    ): EightMethodologySnapshot => ({
+      methodologyId,
+      label,
+      shortTag,
+      direction: 'NEUTRAL',
+      score: 0,
+      grade: 'REJECTED',
+      matchedAPlusCount: 0,
+      totalCatalogSetups: 0,
+      matchedSetups: [],
+      allEvaluatedSetups: [],
+      calibratedAvgWinRatePct: 0,
+      calibratedAvgExpectancyR: 0,
+      calibratedSlAtrBuffer: 0,
+      summary: 'Knowledge Base empty (0 rules) — inert shell awaiting user-added concepts.',
+    });
+
+    return {
+      symbol,
+      timeframe,
+      evaluatedAt: Date.now(),
+      liveDataVerified: liveDataVerified && hasEnoughBars,
+      liveCandleCount: candles.length,
+      spotPrice,
+      priceDecimals,
+      methodologies: {
+        ict: emptySnap('ict', 'ICT IPDA Suite', 'ICT'),
+        smc: emptySnap('smc', 'Smart Money Concepts', 'SMC'),
+        price_action: emptySnap('price_action', 'Advanced Price Action', 'PA'),
+        elliott_wave: emptySnap('elliott_wave', 'Elliott Wave & Harmonics', 'EW'),
+        amt: emptySnap('amt', 'Auction Market Theory', 'AMT'),
+        order_flow: emptySnap('order_flow', 'Order Flow Analysis', 'OF'),
+        quant_momentum: emptySnap('quant_momentum', 'Quantitative Momentum', 'QUANT'),
+        macro_catalyst: emptySnap('macro_catalyst', 'Macro Catalyst Matrix', 'MACRO'),
+      },
+      alignedBullishCount: 0,
+      alignedBearishCount: 0,
+      dominantDirection: 'NEUTRAL',
+      dominantAlignedCount: 0,
+      multiStrategyConfluenceScore: 0,
+      executionMode: strictIsolation ? 'ISOLATED_SINGLE' : 'UNIFIED_COMBINATION',
+      isolatedMethodologies,
+      knowledgeRepositoryDiagnostics: institutionalKnowledgeRepository.getDiagnostics(),
+      calibrationSummary: postgresHybridStore.getCalibrationAuditSummarySync(),
+      volumeProfile: {
+        poc: 0,
+        vah: 0,
+        val: 0,
+        hvnLevels: [],
+        lvnLevels: [],
+        anchoredVwap: 0,
+        avwapUpper1Sigma: 0,
+        avwapLower1Sigma: 0,
+      },
+      quantMomentum: {
+        atr14: 0,
+        atrPct: 0,
+        isVolatilitySqueeze: false,
+        bbBandwidthPct: 0,
+        zScore20: 0,
+        regime: 'EQUILIBRIUM',
+      },
+      macroMatrix: {
+        pairDriverLabel: '',
+        correlationBias: 'NEUTRAL',
+        externalCompositeScore: 0,
+        activeCatalystCount: 0,
+      },
+      aPlusQualifiedSetups: [],
+    };
+  }
   const closes = candles.map((c) => c.close);
   const recent20 = closes.slice(-20);
   const mean20 = recent20.length > 0 ? recent20.reduce((s, x) => s + x, 0) / recent20.length : spotPrice;

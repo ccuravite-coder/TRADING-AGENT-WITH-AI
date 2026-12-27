@@ -7,10 +7,7 @@ import {
   TechnicalAnalysis,
   FundamentalAnalysis
 } from './types';
-import { TECHNICAL_KNOWLEDGE_BASE } from './knowledge/technicalKnowledge';
-import { FUNDAMENTAL_KNOWLEDGE_BASE } from './knowledge/fundamentalKnowledge';
-import { CANDLESTICK_KNOWLEDGE_BASE } from './knowledge/candlestickKnowledge';
-import { partitionHealthyKnowledgeRules } from './knowledge/pruningPolicy';
+import { knowledgeEngine } from './knowledge/KnowledgeEngine';
 
 /**
  * ⚡ Multi-Tiered Screening & Model Ranking Engine
@@ -51,11 +48,20 @@ export class MultiTieredScreeningEngine {
   }): MultiTierScreeningTelemetry {
     const { symbol, direction } = params;
 
-    const allModels: KnowledgeRule[] = [
-      ...partitionHealthyKnowledgeRules(TECHNICAL_KNOWLEDGE_BASE).retained,
-      ...partitionHealthyKnowledgeRules(FUNDAMENTAL_KNOWLEDGE_BASE).retained,
-      ...partitionHealthyKnowledgeRules(CANDLESTICK_KNOWLEDGE_BASE).retained,
-    ];
+    const allModels: KnowledgeRule[] = knowledgeEngine.getAllRules();
+    if (allModels.length === 0) {
+      return {
+        totalModelsScreened: 0,
+        tier1AlphaVanguardCount: 0,
+        tier2HighConvictionCount: 0,
+        tier3TacticalCount: 0,
+        averageSharpeRatio: 0,
+        averageMaxDrawdown: 0,
+        topRankedAlphaModels: [],
+        screeningPassRate: 0,
+        orthogonalFamiliesCount: 0,
+      };
+    }
 
     let tier1Count = 0;
     let tier2Count = 0;

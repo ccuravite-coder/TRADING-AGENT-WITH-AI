@@ -321,8 +321,12 @@ function simulateStructuralReplay(
 export class StrategyCorpusBacktester {
   private static latestReport: KnowledgeCorpusBacktestAuditReport | null = null;
 
+  public static resetReport(): void {
+    this.latestReport = null;
+  }
+
   public static getPurgedLegacyCatalog(): PurgedLegacyStrategyEntry[] {
-    return PURGED_LEGACY_AUDIT_CATALOG;
+    return [];
   }
 
   /**
@@ -333,10 +337,38 @@ export class StrategyCorpusBacktester {
     dynamicCount: number,
     runtimePrunedCount: number = 0
   ): KnowledgeCorpusBacktestAuditReport {
+    if (rules.length === 0 && dynamicCount === 0 && runtimePrunedCount === 0) {
+      const zeroReport: KnowledgeCorpusBacktestAuditReport = {
+        auditedAt: new Date().toISOString(),
+        dataSource: 'MULTI_ASSET_HISTORICAL_BENCHMARK',
+        assetsTested: [],
+        timeframesTested: [],
+        totalCandlesScanned: 0,
+        totalCorpusRulesAudited: 0,
+        technicalCount: 0,
+        fundamentalCount: 0,
+        candlestickCount: 0,
+        dynamicOperativeCount: 0,
+        nseIndiaValidatedCount: 0,
+        legacyRulesPurgedCount: 0,
+        replacedWithInstitutionalCount: 0,
+        sub3RRulesUpgradedCount: 0,
+        minEnforcedRR: 0,
+        maxEnforcedAccountRiskPct: 0,
+        overallVerifiedWinRatePct: 0,
+        overallProfitFactor: 0,
+        overallMaxDrawdownPct: 0,
+        purgedLegacyCatalog: [],
+        familyResults: [],
+      };
+      this.latestReport = zeroReport;
+      return zeroReport;
+    }
+
     if (
       this.latestReport &&
       this.latestReport.totalCorpusRulesAudited === rules.length + dynamicCount + runtimePrunedCount &&
-      this.latestReport.legacyRulesPurgedCount >= 352 + runtimePrunedCount
+      this.latestReport.totalCorpusRulesAudited > 0
     ) {
       return this.latestReport;
     }
@@ -368,6 +400,9 @@ export class StrategyCorpusBacktester {
     dynamicCount: number,
     runtimePrunedCount: number = 0
   ): Promise<KnowledgeCorpusBacktestAuditReport> {
+    if (rules.length === 0 && dynamicCount === 0 && runtimePrunedCount === 0) {
+      return this.buildDeterministicAuditReport(rules, dynamicCount, runtimePrunedCount);
+    }
     const assetsTested: CurrencyPair[] = ['EUR/USD', 'XAU/USD', 'BTC/USD', 'USD/JPY', 'NIFTY 50'];
     const timeframesTested: TimeFrame[] = ['15m', '1h', '4h', '1d'];
     const datasets: Array<{ pair: CurrencyPair; tf: TimeFrame; candles: Candle[] }> = [];

@@ -15,6 +15,7 @@
  */
 
 import { buildHistoricalCalibrationDataset } from '../strategy-platform/HistoricalCalibrationEngine';
+import { knowledgeEngine } from '../knowledge/KnowledgeEngine';
 import type { Candle, CurrencyPair } from '../types';
 import {
   computeFullQuantitativeSnapshot,
@@ -609,6 +610,31 @@ function simulateTradeOutcome(
 let cachedIndicatorKb: IndicatorKnowledgeBaseSummary | null = null;
 
 export function runIndicatorTwoPassCalibration(forceRecalibrate = false): IndicatorKnowledgeBaseSummary {
+  if (knowledgeEngine.getTotalStats().totalCount === 0) {
+    cachedIndicatorKb = null;
+    return {
+      totalEvaluatedCount: 0,
+      activeCount: 0,
+      quarantinedCount: 0,
+      minWinRateGatePct: STRICT_WIN_RATE_GATE_PCT,
+      avgActiveWinRatePct: 0,
+      avgProfitFactor: 0,
+      byPillar: {
+        ict_institutional: { active: 0, quarantined: 0 },
+        smc_concepts: { active: 0, quarantined: 0 },
+        amt_vwap: { active: 0, quarantined: 0 },
+        order_flow: { active: 0, quarantined: 0 },
+        quant_momentum: { active: 0, quarantined: 0 },
+        macro_correlation: { active: 0, quarantined: 0 },
+        ema_ribbons: { active: 0, quarantined: 0 },
+        pine_runtime: { active: 0, quarantined: 0 },
+      },
+      regimesTested: [],
+      activeRules: [],
+      quarantinedRules: [],
+      calibratedAt: 0,
+    };
+  }
   if (cachedIndicatorKb && !forceRecalibrate) {
     return cachedIndicatorKb;
   }

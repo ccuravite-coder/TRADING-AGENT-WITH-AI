@@ -688,6 +688,11 @@ def execute_trade(order: TradeOrder, authorization: str | None = Header(default=
     return {"ok": True, "ticket": res.order, "price": res.price}
 `;
   }
+  public wipeHistory(): void {
+    this.replicatedOrders = [];
+    this.verifiedReportSnapshots = [];
+    void writeFirestoreDoc(FIRESTORE_COLLECTION, FIRESTORE_ORDERS_DOC, { orders: [] });
+  }
 }
 
 export const mt5BridgeEngine = MT5BridgeEngine.getInstance();

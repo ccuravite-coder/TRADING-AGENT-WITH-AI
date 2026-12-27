@@ -11,6 +11,7 @@
 
 import type { Candle, CurrencyPair, MarketSegment, TimeFrame } from '../types';
 import { getMarketSegmentForSymbol } from '../marketData';
+import { knowledgeEngine } from './KnowledgeEngine';
 
 export const TIME_DILATION_KB_VERSION = 'TD_KB_2026.12.21_V1';
 
@@ -455,6 +456,39 @@ export function evaluateTimeDilationTheory(params: {
       ? (lastCandle.time > 1e12 ? lastCandle.time : lastCandle.time * 1000)
       : Date.now();
   const activeWindow = getActiveTimeDilationWindow(symbol, lastTs);
+
+  if (knowledgeEngine.getTotalStats().totalCount === 0) {
+    return {
+      kbVersion: 'ZERO_DATA_WIPED',
+      symbol,
+      timeframe,
+      regime,
+      activeWindow,
+      cycleStartIndex: 0,
+      cycleEndIndex: Math.max(0, candles.length - 1),
+      activeCycleLengthBars: 0,
+      nearestKeyCycleNumber: 0,
+      cycleAlignmentProximityBars: 0,
+      cycleProgressPct: 0,
+      timeDilationIndex: 0,
+      compressionState: 'EQUILIBRIUM',
+      bodyToWickExhaustionRatio: 0,
+      reversalCandleIndex: 0,
+      reversalCandleDirection: 'NEUTRAL',
+      volumeDeltaDivergenceConfirmed: false,
+      liquiditySweepAtCycleTerminus: false,
+      temporalGateAuthorized: false,
+      temporalConfidenceScore: 0,
+      recommendedDirection: 'NEUTRAL',
+      cycleMarkers: [],
+      passedCredentials: [],
+      benchmarkWinRatePct: 0,
+      benchmarkProfitFactor: 0,
+      calibratedSlAtrBuffer: 0,
+      calibratedTargetRr: 0,
+      rationale: 'Knowledge Base is empty (0 rules). Time Dilation Theory evaluation is inert until rules are added.',
+    };
+  }
 
   if (candles.length < 18) {
     const fallbackCred = TIME_DILATION_CREDENTIALS_KB[0];

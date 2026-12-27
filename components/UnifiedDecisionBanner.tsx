@@ -86,7 +86,7 @@ export const UnifiedDecisionBanner: React.FC<UnifiedDecisionBannerProps> = ({
 
   const rawInstitutionalGrading = consensus.exhaustiveStrategyCorpus?.institutionalGrading || consensus.unifiedDecision.institutionalGrading;
   const rawInstitutionalOrderFlow = consensus.exhaustiveStrategyCorpus?.institutionalOrderFlow || consensus.unifiedDecision.institutionalOrderFlow;
-  const activePermutations = consensus.exhaustiveStrategyCorpus?.activeStrategyPermutations ?? consensus.unifiedDecision.activeStrategyPermutations ?? 15;
+  const activePermutations = consensus.exhaustiveStrategyCorpus?.activeStrategyPermutations ?? consensus.unifiedDecision.activeStrategyPermutations ?? [];
   const prunedPermutations = consensus.exhaustiveStrategyCorpus?.prunedStrategyPermutationsCount ?? 0;
 
   const { unifiedDecision, agents, currentPrice, pair, timeframe } = consensus;
@@ -97,115 +97,103 @@ export const UnifiedDecisionBanner: React.FC<UnifiedDecisionBannerProps> = ({
 
   const institutionalOrderFlow: InstitutionalOrderFlowMetrics = rawInstitutionalOrderFlow || {
     marketStructureShift: {
-      detected: true,
-      timeframe: '15m / 1h',
-      type: isBuy ? 'BULLISH_CHoCH' : 'BEARISH_CHoCH',
-      displacementPips: 32.5,
+      detected: false,
+      timeframe: timeframe || '1h',
+      type: 'NONE',
+      displacementPips: 0,
     },
     orderBlock: {
-      detected: true,
-      zoneType: isBuy ? 'BULLISH_DEMAND' : 'BEARISH_SUPPLY',
-      priceLevel: isBuy ? Number((currentPrice * 0.9982).toFixed(5)) : Number((currentPrice * 1.0018).toFixed(5)),
+      detected: false,
+      zoneType: 'NONE',
+      priceLevel: 0,
       mitigated: false,
-      volumeMultiplier: 2.8,
+      volumeMultiplier: 0,
     },
     fairValueGap: {
-      detected: true,
-      type: isBuy ? 'BULLISH_FVG' : 'BEARISH_FVG',
-      top: Number((currentPrice * 1.0008).toFixed(5)),
-      bottom: Number((currentPrice * 0.9995).toFixed(5)),
-      filledPercent: 35,
+      detected: false,
+      type: 'NONE',
+      top: 0,
+      bottom: 0,
+      filledPercent: 0,
     },
     liquiditySweep: {
-      detected: true,
-      side: isBuy ? 'SELL_SIDE' : 'BUY_SIDE',
-      sweepPrice: isBuy ? Number((currentPrice * 0.9975).toFixed(5)) : Number((currentPrice * 1.0025).toFixed(5)),
-      fakeoutReversal: true,
+      detected: false,
+      side: 'NONE',
+      sweepPrice: 0,
+      fakeoutReversal: false,
     },
     vwapBands: {
-      vwap: Number((currentPrice * 0.9995).toFixed(5)),
-      upper1Sigma: Number((currentPrice * 1.0015).toFixed(5)),
-      lower1Sigma: Number((currentPrice * 0.9975).toFixed(5)),
-      upper2Sigma: Number((currentPrice * 1.0030).toFixed(5)),
-      lower2Sigma: Number((currentPrice * 0.9960).toFixed(5)),
-      upper3Sigma: Number((currentPrice * 1.0045).toFixed(5)),
-      lower3Sigma: Number((currentPrice * 0.9945).toFixed(5)),
-      currentBand: isBuy ? '+1σ Value Area Expansion' : '-1σ Value Area Compression',
+      vwap: 0,
+      upper1Sigma: 0,
+      lower1Sigma: 0,
+      upper2Sigma: 0,
+      lower2Sigma: 0,
+      upper3Sigma: 0,
+      lower3Sigma: 0,
+      currentBand: 'NONE (Inert / No Active Setup)',
     },
     pointOfControl: {
-      pocPrice: Number(currentPrice.toFixed(5)),
-      vahPrice: Number((currentPrice * 1.0020).toFixed(5)),
-      valPrice: Number((currentPrice * 0.9980).toFixed(5)),
-      acceptanceStatus: isBuy ? 'ABOVE_VAH' : 'BELOW_VAL',
+      pocPrice: 0,
+      vahPrice: 0,
+      valPrice: 0,
+      acceptanceStatus: 'IN_VALUE',
     },
     cumulativeVolumeDelta: {
-      cvdValue: isBuy ? 4850 : isSell ? -4200 : 120,
-      divergenceDetected: !isHold,
-      divergenceType: isBuy ? 'BULLISH_ABSORPTION' : 'BEARISH_EXHAUSTION',
+      cvdValue: 0,
+      divergenceDetected: false,
+      divergenceType: 'NONE',
     },
     depthImbalance: {
-      bidAskDepthRatio: isBuy ? 1.85 : isSell ? 0.54 : 1.02,
-      heavyQueueSide: isBuy ? 'BIDS' : 'ASKS',
+      bidAskDepthRatio: 1.0,
+      heavyQueueSide: 'BALANCED',
       imbalanceTriggered: false,
     },
     harmonicPattern: {
-      patternName: 'Gartley',
-      completionLevel: Number((currentPrice * (isBuy ? 0.9975 : 1.0025)).toFixed(5)),
-      fibonacciConfluence: 0.618,
-      validated: true,
+      patternName: 'None',
+      completionLevel: 0,
+      fibonacciConfluence: 0,
+      validated: false,
     },
     atrVolatilityFilter: {
-      atr14: 18.5,
-      volatilityState: 'EXPANSION',
-      gatingPassed: true,
+      atr14: 0,
+      volatilityState: 'NORMAL',
+      gatingPassed: false,
     },
     crossAssetMacro: {
-      realYieldDifferentialBps: 45,
+      realYieldDifferentialBps: 0,
       cotInstitutionalPositioning: {
-        commercialNetLongPct: isBuy ? 68.5 : isSell ? 31.5 : 50.0,
+        commercialNetLongPct: 0,
         extremeDetected: false,
-        stance: isBuy ? 'BULLISH_EXTREME' : 'BEARISH_EXTREME',
+        stance: 'NEUTRAL',
       },
       centralBankRateProbabilityShift: {
-        hikeProbPct: 36,
-        cutProbPct: 29,
-        impliedShiftBps: 15,
+        hikeProbPct: 0,
+        cutProbPct: 0,
+        impliedShiftBps: 0,
       },
     },
   };
 
-  const fallbackConfidence = Math.round(consensus.overallConfidence || 50);
-  const fallbackRR = Number((consensus.agents?.risk?.parameters?.riskRewardRatio || 0).toFixed(2));
+  const fallbackConfidence = Math.round(consensus.overallConfidence ?? 0);
+  const fallbackRR = Number((consensus.agents?.risk?.parameters?.riskRewardRatio ?? 0).toFixed(2));
   const institutionalGrading: StrictInstitutionalGradingResult = rawInstitutionalGrading || {
-    grade: consensus.confluenceGrade || 'C',
-    isGradeAPlus: fallbackConfidence >= 80 && fallbackRR >= 3.0,
-    isGradeA: fallbackConfidence >= 70 && fallbackRR >= 3.0,
+    grade: consensus.confluenceGrade || 'E',
+    isGradeAPlus: false,
+    isGradeA: false,
     isRetailFiltered: true,
     metaConsensusProbability: fallbackConfidence,
-    dialecticalFriction: consensus.overallConfidence >= 70 ? 12.0 : 28.0,
-    deskAgreementRatio: isApproved ? 0.875 : 0.375,
-    agreeDeskCount: isApproved ? 7 : 3,
-    liquidityWallVerified: true,
-    htfStructuralAlignment: consensus.overallConfidence >= 65,
+    dialecticalFriction: 0,
+    deskAgreementRatio: 0,
+    agreeDeskCount: 0,
+    liquidityWallVerified: false,
+    htfStructuralAlignment: false,
     hasConflictingNewsCatalyst: Boolean(consensus.agents?.news?.breakingAlert),
-    structuralFloorCeilingHeld: consensus.overallConfidence >= 60,
+    structuralFloorCeilingHeld: false,
     riskRewardRatio: fallbackRR,
-    primaryInstitutionalCatalysts: [
-      'Smart Money Concepts (MSS & Unmitigated Demand OB)',
-      'Auction Market Theory (VWAP POC & Depth Queue Skew)',
-      'Harmonic Golden Pocket (0.618 Fib Confluence)',
-      'Real Sovereign Yield Differential & COT Extreme',
-      'Verified Institutional Candlestick Pattern Alignment (107 Verified Rules)',
-    ],
-    secondaryConfirmationFilters: [
-      'RSI Momentum Ribbon (Secondary Filter Only)',
-      'MA Ribbon Crossover (Secondary Filter Only)',
-    ],
-    deprecatedTriggersPenalized: [
-      'Standalone Single RSI Oscillator (Penalized)',
-      'Basic Moving Average Crossover (Penalized)',
-    ],
-    gradingRationale: 'Deterministic multi-desk evaluation requiring >=5/8 desk alignment, >=70% probability, <=15% friction, and >=1:3.0 R:R for Grade A/A+ (>=3/8 desks, >=60% net conviction, <=35% friction, >=1:3.0 R:R for Tiered Dispatch).',
+    primaryInstitutionalCatalysts: [],
+    secondaryConfirmationFilters: [],
+    deprecatedTriggersPenalized: [],
+    gradingRationale: 'Awaiting live Knowledge Base rules and Order Flow confluence.',
   };
 
   const canonicalDisplayGrade: ConfluenceGrade = unifiedDecision.confluenceGrade || consensus.confluenceGrade || institutionalGrading.grade;
@@ -244,15 +232,20 @@ export const UnifiedDecisionBanner: React.FC<UnifiedDecisionBannerProps> = ({
     checkStructuralOk &&
     checkRrrOk;
 
-  const entryRefPrice = Number(consensus.executionSignal?.entry || currentPrice || 1);
-  const rawUnifiedTp = consensus.unifiedProfitableSetup?.singleHighConfidenceTarget || consensus.executionSignal?.takeProfit || consensus.agents.risk.parameters.takeProfit1;
-  const rawUnifiedSl = consensus.unifiedProfitableSetup?.anchoredStopLoss || consensus.executionSignal?.stopLoss || consensus.agents.risk.parameters.stopLoss;
-  const verifiedUnifiedTp = isSell
-    ? (rawUnifiedTp < entryRefPrice ? rawUnifiedTp : consensus.executionSignal.takeProfit)
+  const entryRefPrice = Number(consensus.executionSignal?.entry ?? 0);
+  const rawUnifiedTp = consensus.unifiedProfitableSetup?.singleHighConfidenceTarget ?? consensus.executionSignal?.takeProfit ?? 0;
+  const rawUnifiedSl = consensus.unifiedProfitableSetup?.anchoredStopLoss ?? consensus.executionSignal?.stopLoss ?? 0;
+  const hasActiveEntryLevels = !isHold && entryRefPrice > 0;
+  const verifiedUnifiedTp = !hasActiveEntryLevels
+    ? 0
+    : isSell
+    ? (rawUnifiedTp > 0 && rawUnifiedTp < entryRefPrice ? rawUnifiedTp : consensus.executionSignal.takeProfit)
     : (rawUnifiedTp > entryRefPrice ? rawUnifiedTp : consensus.executionSignal.takeProfit);
-  const verifiedUnifiedSl = isSell
+  const verifiedUnifiedSl = !hasActiveEntryLevels
+    ? 0
+    : isSell
     ? (rawUnifiedSl > entryRefPrice ? rawUnifiedSl : consensus.executionSignal.stopLoss)
-    : (rawUnifiedSl < entryRefPrice ? rawUnifiedSl : consensus.executionSignal.stopLoss);
+    : (rawUnifiedSl > 0 && rawUnifiedSl < entryRefPrice ? rawUnifiedSl : consensus.executionSignal.stopLoss);
 
   const bgGradient =
     theme === 'light'
@@ -410,12 +403,12 @@ export const UnifiedDecisionBanner: React.FC<UnifiedDecisionBannerProps> = ({
           }`}>
             <Database className="w-3 h-3 text-purple-400" />
             <span>
-              {(consensus.knowledgeSummary?.totalTechnicalRulesLoaded ?? 720) +
-                (consensus.knowledgeSummary?.totalFundamentalRulesLoaded ?? 627) +
-                (consensus.knowledgeSummary?.totalCandlestickRulesLoaded ?? 107)}{' '}
-              VERIFIED STRATEGIES ({consensus.knowledgeSummary?.totalTechnicalRulesLoaded ?? 720} TECH +{' '}
-              {consensus.knowledgeSummary?.totalFundamentalRulesLoaded ?? 627} FUND +{' '}
-              {consensus.knowledgeSummary?.totalCandlestickRulesLoaded ?? 107} CANDLE)
+              {(consensus.knowledgeSummary?.totalTechnicalRulesLoaded ?? 0) +
+                (consensus.knowledgeSummary?.totalFundamentalRulesLoaded ?? 0) +
+                (consensus.knowledgeSummary?.totalCandlestickRulesLoaded ?? 0)}{' '}
+              VERIFIED STRATEGIES ({consensus.knowledgeSummary?.totalTechnicalRulesLoaded ?? 0} TECH +{' '}
+              {consensus.knowledgeSummary?.totalFundamentalRulesLoaded ?? 0} FUND +{' '}
+              {consensus.knowledgeSummary?.totalCandlestickRulesLoaded ?? 0} CANDLE)
             </span>
           </span>
 
@@ -804,14 +797,16 @@ export const UnifiedDecisionBanner: React.FC<UnifiedDecisionBannerProps> = ({
                 <div className="flex items-center justify-between text-[10px] text-emerald-400 mb-0.5 font-bold">
                   <span>HIGH-CONFIDENCE TARGET</span>
                   <span className="text-amber-300 font-mono">
-                    {consensus.unifiedProfitableSetup?.riskRewardRatio || 3.2}:1 R:R
+                    {hasActiveEntryLevels ? (consensus.unifiedProfitableSetup?.riskRewardRatio ?? consensus.executionSignal.riskReward ?? 0) : 0}:1 R:R
                   </span>
                 </div>
                 <div className="font-bold text-emerald-300 text-sm font-mono tracking-tight">
-                  {formatInstrumentPrice(pair, verifiedUnifiedTp)}
+                  {hasActiveEntryLevels ? formatInstrumentPrice(pair, verifiedUnifiedTp) : '0 (No Active Entry)'}
                 </div>
                 <span className="text-[9px] text-emerald-400/90 block mt-0.5 font-semibold">
-                  {isSell ? 'BELOW ENTRY' : 'ABOVE ENTRY'} • {consensus.unifiedProfitableSetup?.targetDistancePips || 24} Pips • Single Target
+                  {hasActiveEntryLevels
+                    ? `${isSell ? 'BELOW ENTRY' : 'ABOVE ENTRY'} • ${consensus.unifiedProfitableSetup?.targetDistancePips ?? 0} Pips • Single Target`
+                    : '0 Pips • No Entry Triggered'}
                 </span>
               </div>
 
@@ -821,24 +816,24 @@ export const UnifiedDecisionBanner: React.FC<UnifiedDecisionBannerProps> = ({
               }`}>
                 <div className="flex items-center justify-between text-[10px] text-rose-400 mb-0.5 font-bold">
                   <span>ANCHORED STOP LOSS</span>
-                  <span className="text-slate-400 font-mono">{isSell ? 'ABOVE ENTRY' : 'BELOW ENTRY'}</span>
+                  <span className="text-slate-400 font-mono">{hasActiveEntryLevels ? (isSell ? 'ABOVE ENTRY' : 'BELOW ENTRY') : 'NONE'}</span>
                 </div>
                 <div className="font-bold text-rose-300 text-sm font-mono tracking-tight">
-                  {formatInstrumentPrice(pair, verifiedUnifiedSl)}
+                  {hasActiveEntryLevels ? formatInstrumentPrice(pair, verifiedUnifiedSl) : '0 (No Active Entry)'}
                 </div>
                 <span className="text-[9px] text-rose-400/90 block mt-0.5 font-semibold">
-                  -{consensus.unifiedProfitableSetup?.stopDistancePips || 14} Pips • S1/R1 Structural Barrier
+                  {hasActiveEntryLevels ? `-${consensus.unifiedProfitableSetup?.stopDistancePips ?? 0} Pips • S1/R1 Structural Barrier` : '0 Pips • Inert'}
                 </span>
               </div>
 
               {/* Card 3: Single-Ticket Expected Yield */}
               {(() => {
-                const activeLots = consensus.unifiedProfitableSetup?.proportionalLotSize ?? consensus.executionSignal.lots ?? 0;
+                const activeLots = hasActiveEntryLevels ? (consensus.unifiedProfitableSetup?.proportionalLotSize ?? consensus.executionSignal.lots ?? 0) : 0;
                 const currencySym = isIndianSymbol(pair) ? '₹' : '$';
                 const projectedYield = activeLots <= 0
                   ? '0.00'
                   : String((consensus.unifiedProfitableSetup?.projectedProfitUsd ?? Number((consensus.executionSignal.riskAmountUsd * (consensus.unifiedProfitableSetup?.riskRewardRatio || 3.0)).toFixed(2))));
-                const projectedRoi = activeLots <= 0 ? '0.0' : String(consensus.unifiedProfitableSetup?.projectedRoiPercent ?? '16.0');
+                const projectedRoi = activeLots <= 0 ? '0.0' : String(consensus.unifiedProfitableSetup?.projectedRoiPercent ?? 0);
                 return (
                   <div className={`p-2.5 rounded-lg border ${
                     theme === 'light' ? 'bg-cyan-50/80 border-cyan-300' : 'bg-cyan-950/30 border-cyan-500/40'
@@ -853,7 +848,7 @@ export const UnifiedDecisionBanner: React.FC<UnifiedDecisionBannerProps> = ({
                       +{currencySym}{projectedYield}
                     </div>
                     <span className="text-[9px] text-slate-300 block mt-0.5 font-semibold">
-                      {activeLots > 0 ? `Full Lot (${activeLots} Lots) Single Exit` : '0.00 Lots (Risk Gated / Hold)'}
+                      {activeLots > 0 ? `Full Lot (${activeLots} Lots) Single Exit` : '0.00 Lots (No Active Entry)'}
                     </span>
                   </div>
                 );
@@ -871,11 +866,11 @@ export const UnifiedDecisionBanner: React.FC<UnifiedDecisionBannerProps> = ({
                 </div>
                 <div className="font-bold text-indigo-300 text-xs font-mono truncate">
                   {consensus.preTradeValidationGate?.passed !== false
-                    ? '0 Invalid Criteria Matched'
+                    ? `${consensus.preTradeValidationGate?.activeInvalidCriteriaCount ?? 0} Invalid Criteria`
                     : 'Matched Invalid Criterion'}
                 </div>
                 <span className="text-[9px] text-emerald-400 block mt-0.5 font-semibold truncate">
-                  Memory Verified • ${consensus.preTradeValidationGate?.historicalDrawdownPreventedUsd || 1460} Saved
+                  Memory Verified • ${consensus.preTradeValidationGate?.historicalDrawdownPreventedUsd ?? 0} Saved
                 </span>
               </div>
             </div>
@@ -1835,11 +1830,11 @@ export const UnifiedDecisionBanner: React.FC<UnifiedDecisionBannerProps> = ({
                     EXHAUSTIVE STRATEGY CORPUS SYNCHRONOUS DEBATE
                   </span>
                   <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-indigo-500/20 text-indigo-300 border border-indigo-500/40">
-                    {consensus.exhaustiveStrategyCorpus.totalEvaluatedStrategies || 1454} VERIFIED EVALUATED (2,240 AUDITED)
+                    {consensus.exhaustiveStrategyCorpus.totalEvaluatedStrategies ?? 0} VERIFIED EVALUATED
                   </span>
                   <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 flex items-center gap-1">
                     <CheckCircle2 className="w-3 h-3 text-cyan-400" />
-                    <span>{prunedPermutations > 0 ? `${prunedPermutations} SUB-THRESHOLD PRUNED` : 'AGGRESSIVE PRUNING ACTIVE'}</span>
+                    <span>{prunedPermutations} SUB-THRESHOLD PRUNED</span>
                   </span>
                   {consensus.capitalPreservationGate && (
                     <span className={`px-2 py-0.5 rounded text-[10px] font-bold border ${
@@ -1852,7 +1847,7 @@ export const UnifiedDecisionBanner: React.FC<UnifiedDecisionBannerProps> = ({
                   )}
                 </div>
                 <p className={`text-[10px] mt-0.5 ${theme === 'light' ? 'text-slate-700' : 'text-slate-400'}`}>
-                  {consensus.knowledgeSummary?.totalTechnicalRulesLoaded ?? 720} Verified Technical + {consensus.knowledgeSummary?.totalFundamentalRulesLoaded ?? 627} Fundamental + {consensus.knowledgeSummary?.totalCandlestickRulesLoaded ?? 107} Candlestick Rules synchronously evaluated on identical tick.
+                  {consensus.knowledgeSummary?.totalTechnicalRulesLoaded ?? 0} Verified Technical + {consensus.knowledgeSummary?.totalFundamentalRulesLoaded ?? 0} Fundamental + {consensus.knowledgeSummary?.totalCandlestickRulesLoaded ?? 0} Candlestick Rules synchronously evaluated on identical tick.
                 </p>
               </div>
             </div>
@@ -1901,13 +1896,13 @@ export const UnifiedDecisionBanner: React.FC<UnifiedDecisionBannerProps> = ({
                 <div className="flex justify-between items-center">
                   <span className="opacity-70">Corpus Pruning (&lt;60% WR):</span>
                   <span className="text-amber-400 font-bold text-[10px]">
-                    {prunedPermutations > 0 ? `${prunedPermutations} Pruned` : '786 Pruned'}
+                    {prunedPermutations} Pruned
                   </span>
                 </div>
               </div>
             </div>
 
-            {/* Card 2: 1,454+ Verified Tri-Model Concordance (720 Tech + 627 Fund + 107 Candlestick) */}
+            {/* Card 2: Verified Tri-Model Concordance */}
             <div className={`p-2.5 rounded-lg border ${
               theme === 'light' ? 'bg-white/90 border-slate-200' : 'bg-terminal-900/90 border-terminal-border'
             }`}>
@@ -1916,11 +1911,11 @@ export const UnifiedDecisionBanner: React.FC<UnifiedDecisionBannerProps> = ({
                   <Scale className="w-3.5 h-3.5 text-cyan-400" />
                   Tri-Model Concordance
                 </span>
-                <span className="text-[10px] text-slate-400">{consensus.exhaustiveStrategyCorpus.totalEvaluatedStrategies || 1454} Active (2,240 Base)</span>
+                <span className="text-[10px] text-slate-400">{consensus.exhaustiveStrategyCorpus.totalEvaluatedStrategies ?? 0} Active</span>
               </div>
               <div className="space-y-1 text-[11px]">
                 <div className="flex justify-between items-center">
-                  <span className="opacity-70">{consensus.exhaustiveStrategyCorpus.technicalEvaluatedCount || 720} Technical Models:</span>
+                  <span className="opacity-70">{consensus.exhaustiveStrategyCorpus.technicalEvaluatedCount ?? 0} Technical Models:</span>
                   <span className="font-bold text-cyan-400">
                     {consensus.exhaustiveStrategyCorpus.technicalConcordance.concordanceRatio}% ({consensus.exhaustiveStrategyCorpus.technicalConcordance.dominantBias})
                   </span>
@@ -1929,7 +1924,7 @@ export const UnifiedDecisionBanner: React.FC<UnifiedDecisionBannerProps> = ({
                   Bull: {consensus.exhaustiveStrategyCorpus.technicalConcordance.bullishCount} • Bear: {consensus.exhaustiveStrategyCorpus.technicalConcordance.bearishCount} • Neut: {consensus.exhaustiveStrategyCorpus.technicalConcordance.neutralCount}
                 </div>
                 <div className="flex justify-between items-center pt-0.5">
-                  <span className="opacity-70">{consensus.exhaustiveStrategyCorpus.fundamentalEvaluatedCount || 627} Fundamental Models:</span>
+                  <span className="opacity-70">{consensus.exhaustiveStrategyCorpus.fundamentalEvaluatedCount ?? 0} Fundamental Models:</span>
                   <span className="font-bold text-purple-400">
                     {consensus.exhaustiveStrategyCorpus.fundamentalConcordance.concordanceRatio}% ({consensus.exhaustiveStrategyCorpus.fundamentalConcordance.dominantBias})
                   </span>
@@ -1938,13 +1933,13 @@ export const UnifiedDecisionBanner: React.FC<UnifiedDecisionBannerProps> = ({
                   Bull: {consensus.exhaustiveStrategyCorpus.fundamentalConcordance.bullishCount} • Bear: {consensus.exhaustiveStrategyCorpus.fundamentalConcordance.bearishCount} • Neut: {consensus.exhaustiveStrategyCorpus.fundamentalConcordance.neutralCount}
                 </div>
                 <div className="flex justify-between items-center pt-0.5">
-                  <span className="opacity-70">{consensus.exhaustiveStrategyCorpus.candlestickEvaluatedCount || 107} Candlestick Patterns:</span>
+                  <span className="opacity-70">{consensus.exhaustiveStrategyCorpus.candlestickEvaluatedCount ?? 0} Candlestick Patterns:</span>
                   <span className="font-bold text-rose-400">
-                    {consensus.exhaustiveStrategyCorpus.candlestickConcordance?.concordanceRatio ?? 86.5}% ({consensus.exhaustiveStrategyCorpus.candlestickConcordance?.dominantBias ?? unifiedDecision.direction})
+                    {consensus.exhaustiveStrategyCorpus.candlestickConcordance?.concordanceRatio ?? 0}% ({consensus.exhaustiveStrategyCorpus.candlestickConcordance?.dominantBias ?? 'NEUTRAL'})
                   </span>
                 </div>
                 <div className="text-[10px] text-slate-400 pl-1">
-                  Bull: {consensus.exhaustiveStrategyCorpus.candlestickConcordance?.bullishCount ?? (isBuy ? 84 : 12)} • Bear: {consensus.exhaustiveStrategyCorpus.candlestickConcordance?.bearishCount ?? (isSell ? 84 : 12)} • Neut: {consensus.exhaustiveStrategyCorpus.candlestickConcordance?.neutralCount ?? 11}
+                  Bull: {consensus.exhaustiveStrategyCorpus.candlestickConcordance?.bullishCount ?? 0} • Bear: {consensus.exhaustiveStrategyCorpus.candlestickConcordance?.bearishCount ?? 0} • Neut: {consensus.exhaustiveStrategyCorpus.candlestickConcordance?.neutralCount ?? 0}
                 </div>
               </div>
             </div>
@@ -1959,26 +1954,26 @@ export const UnifiedDecisionBanner: React.FC<UnifiedDecisionBannerProps> = ({
                   Multi-Tier Screening
                 </span>
                 <span className="px-1.5 py-0.2 rounded text-[10px] font-bold bg-amber-500/20 text-amber-300">
-                  {consensus.multiTierScreening?.totalModelsScreened || 1454} MODELS
+                  {consensus.multiTierScreening?.totalModelsScreened ?? 0} MODELS
                 </span>
               </div>
               <div className="space-y-1 text-[11px]">
                 <div className="flex justify-between items-center">
                   <span className="opacity-70">Tier 1 Alpha Vanguard:</span>
                   <strong className="text-emerald-400 font-bold">
-                    {consensus.multiTierScreening?.tier1AlphaVanguardCount || 480} Models
+                    {consensus.multiTierScreening?.tier1AlphaVanguardCount ?? 0} Models
                   </strong>
                 </div>
                 <div className="flex justify-between items-center">
                   <span className="opacity-70">Tier 2 High Conviction:</span>
                   <strong className="text-cyan-400 font-bold">
-                    {consensus.multiTierScreening?.tier2HighConvictionCount || 640} Models
+                    {consensus.multiTierScreening?.tier2HighConvictionCount ?? 0} Models
                   </strong>
                 </div>
                 <div className="flex justify-between items-center">
                   <span className="opacity-70">Avg Sharpe / Max DD:</span>
                   <span className="font-bold text-indigo-300">
-                    {consensus.multiTierScreening?.averageSharpeRatio || 2.24} • {consensus.multiTierScreening?.averageMaxDrawdown || 4.1}% DD
+                    {consensus.multiTierScreening?.averageSharpeRatio ?? 0} • {consensus.multiTierScreening?.averageMaxDrawdown ?? 0}% DD
                   </span>
                 </div>
               </div>
@@ -2072,7 +2067,7 @@ export const UnifiedDecisionBanner: React.FC<UnifiedDecisionBannerProps> = ({
                   <Layers className="w-4 h-4" />
                   20 Strategy Category Performance Breakdown (Pruned &lt;80% WR / &lt;3:1 R:R)
                 </span>
-                <span className="text-[10px] text-slate-400">All {consensus.exhaustiveStrategyCorpus.totalEvaluatedStrategies || 1454} Verified Tri-Model Strategies Synchronously Evaluated</span>
+                <span className="text-[10px] text-slate-400">All {consensus.exhaustiveStrategyCorpus.totalEvaluatedStrategies ?? 0} Verified Tri-Model Strategies Synchronously Evaluated</span>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 pt-1 font-mono text-[10px]">
                 {consensus.exhaustiveStrategyCorpus.categoryPerformanceBreakdown.map((cat, idx) => (

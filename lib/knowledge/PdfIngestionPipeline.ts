@@ -1346,57 +1346,29 @@ export class PdfIngestionPipeline {
     return PdfIngestionPipeline.instance;
   }
 
+  private uploadedDocuments: PdfIngestionBatchReport['documents'] = [];
+  private uploadedPrimitives: PdfIngestionBatchReport['primitives'] = [];
+
+  public wipeAll(): void {
+    this.cachedBatchReport = null;
+    this.uploadedDocuments = [];
+    this.uploadedPrimitives = [];
+  }
+
   /**
-   * Executes full lossless ingestion across all 4 attached institutional PDF documents
-   * without truncation, context loss, or summarization drift.
+   * Returns strictly user-uploaded/ingested PDF documents & atomic primitives.
+   * Zero preloaded/seed documents exist after wipe or clean boot.
    */
   public ingestAllSourceDocuments(): PdfIngestionBatchReport {
     if (this.cachedBatchReport) {
       return this.cachedBatchReport;
     }
 
-    const primitives: PdfIngestionBatchReport['primitives'] = [];
-    const docsMeta: PdfIngestionBatchReport['documents'] = [];
-
-    const docEntries: Array<{
-      meta: typeof PDF01_META;
-      totalPages: number;
-      seeds: RawPrimitiveSeed[];
-    }> = [
-      { meta: PDF01_META, totalPages: 13, seeds: PDF01_SEEDS },
-      { meta: PDF02_META, totalPages: 211, seeds: PDF02_SEEDS },
-      { meta: PDF03_META, totalPages: 65, seeds: PDF03_SEEDS },
-      { meta: PDF04_META, totalPages: 168, seeds: PDF04_SEEDS },
-      {
-        meta: {
-          pdfId: 'PDF_SYNTH_CROSS_DESK',
-          documentTitle: 'Unified PDF-to-Institutional Microstructure Bridge',
-          sourceFileName: 'merged_institutional_synthesis.jsonb',
-          batchVersion: '2026.12.20-B1',
-        },
-        totalPages: 13,
-        seeds: SUPPLEMENTAL_DISCIPLINE_SEEDS,
-      },
-    ];
-
-    for (const entry of docEntries) {
-      const compiled = entry.seeds.map((s) => compileSeed(entry.meta, s));
-      primitives.push(...compiled);
-      docsMeta.push({
-        pdfId: entry.meta.pdfId,
-        documentTitle: entry.meta.documentTitle,
-        sourceFileName: entry.meta.sourceFileName,
-        totalPages: entry.totalPages,
-        primitivesExtracted: compiled.length,
-        contentHash: stableHash(compiled.map((c) => c.primitive.provenance.contentHash).join(':')),
-      });
-    }
-
     this.cachedBatchReport = {
-      batchVersion: '2026.12.20-B1',
+      batchVersion: `KB_BATCH_${this.uploadedDocuments.length}`,
       ingestedAt: new Date().toISOString(),
-      documents: docsMeta,
-      primitives,
+      documents: [...this.uploadedDocuments],
+      primitives: [...this.uploadedPrimitives],
     };
 
     return this.cachedBatchReport;
@@ -1416,7 +1388,8 @@ export class PdfIngestionPipeline {
     extractedPrimitives: AtomicPdfStrategyPrimitive[];
   } {
     const parsed = parseRawPdfDocument(params.buffer, params.pdfId);
-    const extractedPrimitives: AtomicPdfStrategyPrimitive[] = parsed.extractedSegments
+    const batchVersion = `UPLOAD_${Date.now()}`;
+    const compiledList = parsed.extractedSegments
       .filter((seg) => /buy|sell|stop|target|entry|breakout|engulf|fvg|order block|box|divergence/i.test(seg.text))
       .slice(0, 25)
       .map((seg, idx) =>
@@ -1425,7 +1398,7 @@ export class PdfIngestionPipeline {
             pdfId: params.pdfId,
             documentTitle: params.documentTitle,
             sourceFileName: params.sourceFileName,
-            batchVersion: `UPLOAD_${Date.now()}`,
+            batchVersion,
           },
           {
             code: `${params.pdfId}_P${seg.pageNumber}_${idx + 1}`,
@@ -1469,10 +1442,27 @@ export class PdfIngestionPipeline {
               ratioTokens: seg.ratioTokens,
             },
           }
-        ).primitive
+        )
       );
 
-    return { parsed, extractedPrimitives };
+    this.uploadedDocuments = [
+      ...this.uploadedDocuments.filter((d) => d.pdfId !== params.pdfId),
+      {
+        pdfId: params.pdfId,
+        documentTitle: params.documentTitle,
+        sourceFileName: params.sourceFileName,
+        totalPages: parsed.pageCount,
+        primitivesExtracted: compiledList.length,
+        contentHash: parsed.contentHash,
+      },
+    ];
+    this.uploadedPrimitives = [
+      ...this.uploadedPrimitives.filter((p) => p.primitive.provenance.pdfId !== params.pdfId),
+      ...compiledList,
+    ];
+    this.cachedBatchReport = null;
+
+    return { parsed, extractedPrimitives: compiledList.map((c) => c.primitive) };
   }
 }
 

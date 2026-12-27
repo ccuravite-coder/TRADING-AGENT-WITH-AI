@@ -244,7 +244,7 @@ export const INITIAL_NARRATIVE_THREADS: NarrativeStoryThread[] = [
 
 export class NewsMemoryStorageManager {
   private static memoryEntries: NewsMemoryEntry[] = [];
-  private static memoryThreads: NarrativeStoryThread[] = [...INITIAL_NARRATIVE_THREADS];
+  private static memoryThreads: NarrativeStoryThread[] = [];
   private static cloudHydrated = false;
 
   private static hydrateFromCloud(): void {
@@ -305,10 +305,22 @@ export class NewsMemoryStorageManager {
     );
 
     if (!matchedThread) {
-      // Pick based on category
-      if (article.category === 'COMMODITIES_METALS') matchedThread = threads[0];
-      else if (article.category === 'INDIAN_MARKET') matchedThread = threads[4];
-      else matchedThread = threads[1];
+      matchedThread = threads[0] ?? {
+        id: `thread-live-${article.category.toLowerCase()}`,
+        title: `${article.category.replace(/_/g, ' ')} Live Narrative`,
+        category: article.category,
+        primarySymbols: article.relatedSymbols.length > 0 ? article.relatedSymbols : ['XAU/USD'],
+        status: 'ACTIVE',
+        startTime: timeFormatted,
+        lastUpdatedTime: 'Just now',
+        impactLevel: article.impact === 'CRITICAL' ? 'CRITICAL' : 'HIGH',
+        sentimentBias: article.sentiment === 'BULLISH' ? 'BULLISH' : article.sentiment === 'BEARISH' ? 'BEARISH' : 'NEUTRAL',
+        events: [],
+        synthesizedEvolution: article.summary || article.title,
+        macroReflection: '',
+        executionInsight: '',
+      };
+      threads.push(matchedThread);
     }
 
     const memoryEntry: NewsMemoryEntry = {
@@ -376,18 +388,20 @@ export class NewsMemoryStorageManager {
     const criticalCount = memories.filter(m => m.impact === 'CRITICAL').length;
     const avgScore = memories.length > 0 
       ? memories.reduce((acc, m) => acc + m.sentimentScore, 0) / memories.length 
-      : 0.35;
+      : 0;
 
     const dominantSentiment: 'BULLISH' | 'BEARISH' | 'NEUTRAL' = 
       avgScore >= 0.20 ? 'BULLISH' : avgScore <= -0.20 ? 'BEARISH' : 'NEUTRAL';
 
     return {
       date: new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
-      totalMemories: Math.max(memories.length, 36),
+      totalMemories: memories.length,
       activeThreadsCount: threads.length,
-      criticalAlertsCount: Math.max(criticalCount, 8),
+      criticalAlertsCount: criticalCount,
       dominantSentiment,
-      synthesizedKeyTakeaway: 'Macro regime driven by strong bullion reserve inflows, persistent US rate yields, and selective Asian equity liquidity. Safe-haven assets and USD carry trade remain the dominant structural drivers.',
+      synthesizedKeyTakeaway: memories.length === 0
+        ? 'No news memories recorded yet. Live wire ingestion will populate threads as articles arrive.'
+        : 'Macro regime driven by live verified wire inflows across active currency, commodity, and equity feeds.',
       executionDirectives: [
         'Gold & Silver: Long bias validated by physical sovereign vault accumulation and LBMA inventory declines.',
         'EUR/USD: Fade corrective counter-trend bounces towards 1.0870 resistance while US yield spreads remain wide.',
@@ -477,6 +491,20 @@ export class NewsMemoryStorageManager {
         'FOMC speaker headlines and Middle East geopolitical developments can create rapid spread widening.',
       ],
     };
+  }
+
+  public static wipeAll(): void {
+    this.memoryEntries = [];
+    this.memoryThreads = [];
+    this.cloudHydrated = false;
+    if (isBrowser) {
+      try {
+        window.localStorage.removeItem(STORAGE_KEY);
+        window.localStorage.removeItem(THREADS_STORAGE_KEY);
+      } catch {
+        // ignore
+      }
+    }
   }
 }
 

@@ -742,9 +742,13 @@ export function evaluateIndicatorEngine(params: {
   const blockedReasons: string[] = [];
   const invalidatedExits: IndicatorEngineEvaluationSummary['invalidatedExits'] = [];
 
-  if (!isEngineActive || safeCandles.length < 16 || livePrice <= 0) {
+  if (!isEngineActive || safeCandles.length < 16 || livePrice <= 0 || kb.activeCount === 0) {
+    if (kb.activeCount === 0) {
+      lockedIndicatorPositions.clear();
+      blockedReasons.push('Knowledge Base is empty (0 rules). All strategy indicators are inert until concepts are added.');
+    }
     return {
-      enabled: isEngineActive,
+      enabled: kb.activeCount === 0 ? false : isEngineActive,
       executionMode,
       unifiedMode,
       qualityFilter,
@@ -753,13 +757,13 @@ export function evaluateIndicatorEngine(params: {
       timeframe,
       priceDecimals: decimals,
       totalTodayByCategory,
-      dailyTotalSignalsCount,
-      targetDailyCadence: '10-15 A+ Setups/Day',
+      dailyTotalSignalsCount: kb.activeCount === 0 ? 0 : dailyTotalSignalsCount,
+      targetDailyCadence: kb.activeCount === 0 ? '0 Setups (KB Empty)' : '10-15 A+ Setups/Day',
       categories,
       strategies,
       kbSummary,
       auditorSummary: indicatorPerformanceAuditor.getSummary(),
-      pineScripts,
+      pineScripts: kb.activeCount === 0 ? [] : pineScripts,
       pineResults: [],
       activeSignals: [],
       filteredSignals: [],

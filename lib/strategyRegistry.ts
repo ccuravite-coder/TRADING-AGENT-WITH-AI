@@ -24,8 +24,14 @@ export class StrategyRegistry {
   private static instance: StrategyRegistry;
   private strategies: Map<string, InstitutionalStrategyDefinition> = new Map();
 
-  private constructor() {
-    this.initializeDefaultCorpus();
+  private constructor() {}
+
+  public wipeAll(): void {
+    this.strategies.clear();
+  }
+
+  public registerStrategy(def: InstitutionalStrategyDefinition): void {
+    this.strategies.set(def.id, def);
   }
 
   public static getInstance(): StrategyRegistry {
@@ -770,7 +776,7 @@ export class StrategyRegistry {
     const pruned = all.filter(s => s.pruneStatus === 'PRUNED_UNDERPERFORMING');
     const avgWin = active.length > 0
       ? Number((active.reduce((acc, s) => acc + s.historicalWinRate, 0) / active.length).toFixed(1))
-      : 80.0;
+      : 0;
 
     return {
       totalStrategies: all.length,

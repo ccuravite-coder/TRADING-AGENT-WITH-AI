@@ -106,6 +106,57 @@ export class KnowledgeQueryGateway {
    */
   public synthesizeSignal(req: GatewaySignalSynthesisRequest): SanitizedGatewaySignalResponse {
     const summaryMeta = unifiedKnowledgeStore.getSanitizedSummary();
+    if (summaryMeta.unifiedActiveCount === 0 && summaryMeta.baselineActiveCount === 0) {
+      return {
+        gatewayVersion: summaryMeta.gatewayVersion,
+        cacheGeneration: summaryMeta.hotReloadCount,
+        mode: req.mode,
+        isolatedSilo: req.isolatedSilo,
+        symbol: req.symbol,
+        timeframe: req.timeframe,
+        status: 'BLOCKED_GUARDRAIL',
+        blockReason:
+          'KNOWLEDGE_BASE_EMPTY: Zero concepts/rules stored. Add trading concepts, documents, or rules to the Knowledge Base to enable signal synthesis.',
+        failureMemoryTriggered: false,
+        preNewsBlackoutTriggered: false,
+        spreadCapTriggered: false,
+        proximityClamped: false,
+        spotDistancePips: 0,
+        direction: 'HOLD',
+        grade: 'REJECTED',
+        confidenceScore: 0,
+        entryPrice: 0,
+        stopLoss: 0,
+        takeProfit: 0,
+        riskRewardRatio: 0,
+        breakevenRatchetActive: false,
+        breakevenTriggerPrice: 0,
+        invalidationCriteria: {
+          structuralBreach: 'Knowledge Base empty — no active entry',
+          momentumOrLiquidityAbort: 'Knowledge Base empty — no active entry',
+          immediateExitOnBreach: true,
+        },
+        attribution: {
+          convergedBaselineCount: 0,
+          convergedPdfCount: 0,
+          baselineRuleIds: [],
+          pdfConceptIds: [],
+          silosAligned: [],
+          badges: [],
+          reinforcingEdgeCount: 0,
+        },
+        overlayMechanics: {
+          fvgDetected: false,
+          orderBlockDetected: false,
+          liquiditySweepDetected: false,
+          bosChochDetected: false,
+          supplyDemandDetected: false,
+          candlestickLabel: req.candlestickPattern,
+        },
+        generatedAt: new Date().toISOString(),
+      };
+    }
+
     const decimals = getSymbolDecimals(req.symbol);
     const atr = Math.max(req.atr > 0 ? req.atr : req.spotPrice * 0.0025, 1e-6);
     const proxSpec = proximityValidationEngine.getProximitySpec(req.symbol, atr);

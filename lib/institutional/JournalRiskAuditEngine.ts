@@ -78,10 +78,10 @@ export class JournalRiskAuditEngine {
     const drawdownHardLimitPct = this.persistedZuluGuardStopPct || ledger.zuluGuardHardStopPct || 6.0;
     const targetAnnualizedVaRPct = params?.targetVaRPct ?? 10.0;
 
-    const initialCapital = ledger.dailyStartingBalance > 0 ? ledger.dailyStartingBalance : 25000;
+    const initialCapital = ledger.dailyStartingBalance > 0 ? ledger.dailyStartingBalance : 0;
     const closedLedgerTrades = ledger.closedTrades || [];
     const journalEntries = JournalStorageManager.getJournals().filter(
-      (j) => typeof j.realizedPnl === 'number' && !j.id.startsWith('jrn-10')
+      (j) => typeof j.realizedPnl === 'number'
     );
 
     const liveClosedTrades = closedLedgerTrades.slice(0, 12).map((t) => {
@@ -140,7 +140,7 @@ export class JournalRiskAuditEngine {
     const realWinRatePct = trades.length > 0 ? Math.round((winTrades.length / trades.length) * 100) : 0;
     const avgWinR = winTrades.length > 0
       ? Number((winTrades.reduce((a, t) => a + t.realizedR, 0) / winTrades.length).toFixed(2))
-      : 3.0;
+      : 0;
 
     const tagGroups = new Map<string, { occurrences: number; netCostUsd: number }>();
     trades.forEach((t) => {
@@ -157,10 +157,10 @@ export class JournalRiskAuditEngine {
       netCostUsd: stats.netCostUsd,
     }));
     const planCount = tagGroups.get('PLAN_ADHERENCE')?.occurrences || 0;
-    const planAdherencePct = trades.length > 0 ? (planCount / trades.length) * 100 : 100;
+    const planAdherencePct = trades.length > 0 ? (planCount / trades.length) * 100 : 0;
     const disciplineScore = trades.length > 0
       ? Math.max(40, Math.min(99, Math.round(planAdherencePct * 0.7 + realWinRatePct * 0.3)))
-      : 100;
+      : 0;
     const emotionalState: 'OPTIMAL_FLOW' | 'ELEVATED_AROUSAL' | 'TILT_WARNING' =
       disciplineScore >= 75 ? 'OPTIMAL_FLOW' : disciplineScore >= 55 ? 'ELEVATED_AROUSAL' : 'TILT_WARNING';
     const revengeTradesFlagged = trades.filter((t) => t.mistakeTag.includes('REVENGE') || t.mistakeTag.includes('FOMO')).length;
@@ -201,16 +201,16 @@ export class JournalRiskAuditEngine {
     const meanPct = realizedPcts.length > 0 ? realizedPcts.reduce((a, b) => a + b, 0) / realizedPcts.length : 0;
     const stdPct = realizedPcts.length > 1
       ? Math.sqrt(realizedPcts.reduce((s, r) => s + (r - meanPct) ** 2, 0) / (realizedPcts.length - 1))
-      : 0.65;
-    const rawStrategyVaRPct = Number(Math.max(2.0, Math.min(25.0, stdPct * Math.sqrt(252))).toFixed(2));
-    const normalizationMultiplier = Number((targetAnnualizedVaRPct / Math.max(1, rawStrategyVaRPct)).toFixed(2));
+      : 0;
+    const rawStrategyVaRPct = trades.length > 0 ? Number(Math.max(2.0, Math.min(25.0, stdPct * Math.sqrt(252))).toFixed(2)) : 0;
+    const normalizationMultiplier = trades.length > 0 ? Number((targetAnnualizedVaRPct / Math.max(1, rawStrategyVaRPct)).toFixed(2)) : 0;
     const currentDdPct = Number((ledger.currentDrawdownPercent || 0).toFixed(2));
     const currentEq = ledger.equity > 0 ? Math.round(ledger.equity) : Math.round(initialCapital);
     const hwm = Math.max(initialCapital, currentEq);
     const darwinScore = trades.length > 0
       ? Number(Math.max(45, Math.min(96, 52 + realWinRatePct * 0.32 + (avgMfeR / Math.max(0.25, avgMaeR)) * 4.2 - currentDdPct * 1.4)).toFixed(1))
-      : 72.0;
-    const twrrPct = Number((((currentEq - initialCapital) / Math.max(1, initialCapital)) * 100).toFixed(2));
+      : 0;
+    const twrrPct = initialCapital > 0 ? Number((((currentEq - initialCapital) / Math.max(1, initialCapital)) * 100).toFixed(2)) : 0;
 
     return {
       symbol: ctx.symbol,
@@ -218,8 +218,8 @@ export class JournalRiskAuditEngine {
         brokerSyncSource: 'MT5 + IBKR FIX Auto-Sync Ledger',
         avgMaeR,
         avgMfeR,
-        edgeRatio: Number((avgMfeR / Math.max(0.05, avgMaeR)).toFixed(2)),
-        captureEfficiencyPct: Number(((totalRealizedR / Math.max(0.1, totalMfeR)) * 100).toFixed(1)),
+        edgeRatio: trades.length > 0 ? Number((avgMfeR / Math.max(0.05, avgMaeR)).toFixed(2)) : 0,
+        captureEfficiencyPct: trades.length > 0 ? Number(((totalRealizedR / Math.max(0.1, totalMfeR)) * 100).toFixed(1)) : 0,
         trades,
       },
       tiltMeter: {

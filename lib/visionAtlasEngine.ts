@@ -28,8 +28,6 @@ import { proximityValidationEngine } from './proximityValidationEngine';
 import { computeTechnicalIndicators, calculateEMA, calculateRSI, calculateATR } from './indicators';
 import { postgresHybridStore } from './db/postgresHybridStore';
 import { realTimeNewsEngine } from './newsEngine';
-import { TECHNICAL_KNOWLEDGE_BASE } from './knowledge/technicalKnowledge';
-import { FUNDAMENTAL_KNOWLEDGE_BASE } from './knowledge/fundamentalKnowledge';
 import { riskRatioController } from './riskRatioController';
 import { orderFlowEngine } from './orderFlowEngine';
 import { knowledgeEngine } from './knowledge/KnowledgeEngine';
@@ -239,10 +237,10 @@ export class VisionAtlasLabEngine {
       synthesisGrade: multiFactorConfluence.grade,
     };
 
-    // Synchronize executionBlueprint and confluence with published CanonicalSignalObject when present
+    // Synchronize executionBlueprint and confluence with published CanonicalSignalObject when present (strictly when KB has rules)
     const canonSig = canonicalMarketStore.getSignal(symbol, timeframe);
-    let finalBias = directionalBias;
-    if (canonSig && canonSig.symbol === symbol && canonSig.direction !== 'HOLD') {
+    let finalBias = kbStats.totalCount === 0 ? 'NEUTRAL' : directionalBias;
+    if (kbStats.totalCount > 0 && canonSig && canonSig.symbol === symbol && canonSig.direction !== 'HOLD') {
       finalBias = canonSig.direction === 'BUY' ? 'BULLISH' : 'BEARISH';
       multiFactorConfluence.directionalBias = finalBias;
       multiFactorConfluence.grade = canonSig.grade === 'A+' ? 'A+' : canonSig.grade === 'A' ? 'A' : 'B';
@@ -250,23 +248,35 @@ export class VisionAtlasLabEngine {
       patternRecognition.activeGrade = canonSig.grade === 'A+' ? 'A+' : 'A';
     }
 
-    const bpDir = finalBias === 'BEARISH' ? 'SELL' : 'BUY';
-    const bpInv = validateDirectionalInvariants({
-      symbol,
-      direction: bpDir,
-      entry: canonSig && canonSig.symbol === symbol && canonSig.entry > 0 ? canonSig.entry : executionBlueprint.recommendedEntry,
-      stopLoss: canonSig && canonSig.symbol === symbol && canonSig.stopLoss > 0 ? canonSig.stopLoss : executionBlueprint.hardStopLoss,
-      takeProfit: canonSig && canonSig.symbol === symbol && canonSig.takeProfit > 0 ? canonSig.takeProfit : executionBlueprint.takeProfit1,
-      atr,
-    });
-    executionBlueprint.recommendedEntry = bpInv.entry;
-    executionBlueprint.entryZoneMin = bpInv.entry;
-    executionBlueprint.entryZoneMax = bpInv.entry;
-    executionBlueprint.hardStopLoss = bpInv.stopLoss;
-    executionBlueprint.takeProfit1 = bpInv.takeProfit;
-    executionBlueprint.riskRewardRatio = bpInv.rrRatio;
-    if (canonSig && canonSig.symbol === symbol && canonSig.lotSize > 0) {
-      executionBlueprint.recommendedLotSize = canonSig.lotSize;
+    if (kbStats.totalCount === 0 || executionBlueprint.recommendedEntry === 0) {
+      executionBlueprint.recommendedEntry = 0;
+      executionBlueprint.entryZoneMin = 0;
+      executionBlueprint.entryZoneMax = 0;
+      executionBlueprint.hardStopLoss = 0;
+      executionBlueprint.takeProfit1 = 0;
+      executionBlueprint.takeProfit2 = 0;
+      executionBlueprint.takeProfit3 = 0;
+      executionBlueprint.riskRewardRatio = 0;
+      executionBlueprint.recommendedLotSize = 0;
+    } else {
+      const bpDir = finalBias === 'BEARISH' ? 'SELL' : 'BUY';
+      const bpInv = validateDirectionalInvariants({
+        symbol,
+        direction: bpDir,
+        entry: canonSig && canonSig.symbol === symbol && canonSig.entry > 0 ? canonSig.entry : executionBlueprint.recommendedEntry,
+        stopLoss: canonSig && canonSig.symbol === symbol && canonSig.stopLoss > 0 ? canonSig.stopLoss : executionBlueprint.hardStopLoss,
+        takeProfit: canonSig && canonSig.symbol === symbol && canonSig.takeProfit > 0 ? canonSig.takeProfit : executionBlueprint.takeProfit1,
+        atr,
+      });
+      executionBlueprint.recommendedEntry = bpInv.entry;
+      executionBlueprint.entryZoneMin = bpInv.entry;
+      executionBlueprint.entryZoneMax = bpInv.entry;
+      executionBlueprint.hardStopLoss = bpInv.stopLoss;
+      executionBlueprint.takeProfit1 = bpInv.takeProfit;
+      executionBlueprint.riskRewardRatio = bpInv.rrRatio;
+      if (canonSig && canonSig.symbol === symbol && canonSig.lotSize > 0) {
+        executionBlueprint.recommendedLotSize = canonSig.lotSize;
+      }
     }
 
     // 12. Seven-Step Choreographed Narration Queue (post-invariant parity)
@@ -810,28 +820,47 @@ export class VisionAtlasLabEngine {
       highProbabilityCriteriaMet.push('Price residing in institutional Premium zone (>55%)');
     }
 
-    // 5. 720 Technical & 627 Fundamental Parallel Confluence Validation (1,454 total with 107 Candlestick)
-    const techBullRate = technicalMetrics.bullishCount / 720;
-    const fundSupportRate = fundamentalMetrics.supportiveCount / 627;
-    const aggregateConfluenceRate = (techBullRate + fundSupportRate) / 2;
+    const kbStats = knowledgeEngine.getTotalStats();
+    const techDenom = Math.max(1, kbStats.technicalCount);
+    const fundDenom = Math.max(1, kbStats.fundamentalCount);
+    const techBullRate = kbStats.technicalCount > 0 ? technicalMetrics.bullishCount / techDenom : 0;
+    const fundSupportRate = kbStats.fundamentalCount > 0 ? fundamentalMetrics.supportiveCount / fundDenom : 0;
+    const aggregateConfluenceRate = kbStats.totalCount > 0 ? (techBullRate + fundSupportRate) / 2 : 0;
 
-    if (aggregateConfluenceRate >= 0.82) {
-      highProbabilityCriteriaMet.push(`Parallel Swarm Convergence: ${Math.round(aggregateConfluenceRate * 100)}% institutional agreement across 1,454 verified models`);
+    if (kbStats.totalCount > 0 && aggregateConfluenceRate >= 0.82) {
+      highProbabilityCriteriaMet.push(`Parallel Swarm Convergence: ${Math.round(aggregateConfluenceRate * 100)}% institutional agreement across ${kbStats.totalCount} verified models`);
     }
 
     // Determine Institutional Setup Grade
-    const institutionalScore = Math.min(98, Math.round(aggregateConfluenceRate * 100));
-    let activeGrade: 'A+' | 'A' | 'FILTERED_OUT' = 'A';
-    if (institutionalScore >= 90 && highProbabilityCriteriaMet.length >= 4) {
+    const institutionalScore = kbStats.totalCount > 0 ? Math.min(98, Math.round(aggregateConfluenceRate * 100)) : 0;
+    let activeGrade: 'A+' | 'A' | 'FILTERED_OUT' = 'FILTERED_OUT';
+    if (kbStats.totalCount > 0 && institutionalScore >= 90 && highProbabilityCriteriaMet.length >= 4) {
       activeGrade = 'A+';
-    } else if (institutionalScore >= 80 && highProbabilityCriteriaMet.length >= 3) {
+    } else if (kbStats.totalCount > 0 && institutionalScore >= 80 && highProbabilityCriteriaMet.length >= 3) {
       activeGrade = 'A';
-    } else {
-      activeGrade = 'FILTERED_OUT';
+    }
+
+    const isBullEntry = bias === 'BULLISH';
+    if (kbStats.totalCount === 0 || activeGrade === 'FILTERED_OUT' || bias === 'NEUTRAL') {
+      return {
+        patterns,
+        activeGrade: 'FILTERED_OUT',
+        highProbabilityCriteriaMet: kbStats.totalCount === 0 ? [] : highProbabilityCriteriaMet,
+        isolatedOptimalEntry: {
+          direction: isBullEntry ? 'BUY' : 'SELL',
+          grade: 'FILTERED_OUT',
+          optimalPrice: 0,
+          zoneMin: 0,
+          zoneMax: 0,
+          riskReward: 0,
+          confluenceFactors: [],
+          invalidationLevel: 0,
+          institutionalScore: 0,
+        },
+      };
     }
 
     // Enforce Order Flow Exact Single-Price Entry & Single Target (no range zones or TP2/TP3 multi-targets)
-    const isBullEntry = bias === 'BULLISH';
     const ofCreds = orderFlowEngine.deriveOrderFlowTradeCredentials({
       symbol,
       direction: isBullEntry ? 'BUY' : 'SELL',
@@ -876,32 +905,31 @@ export class VisionAtlasLabEngine {
     technicalPipeline?: any,
     fundamentalPipeline?: any
   ) {
-    // 1. Technical Strategy Engine (720 verified indicator combinations after pruning)
+    const kbStats = knowledgeEngine.getTotalStats();
     const technical = {
-      totalEvaluated: 720,
-      activeBullishSetups: technicalPipeline ? technicalPipeline.bullishCount : (bias === 'BULLISH' ? 620 : 140),
-      activeBearishSetups: technicalPipeline ? technicalPipeline.bearishCount : (bias === 'BEARISH' ? 610 : 120),
-      topValidatedSetups: [
-        { name: 'EMA 20/50 Dynamic Pullback & Rejection', score: 95.4, timeframe: '1H' },
-        { name: 'Fair Value Gap (FVG) Liquidity Retest', score: 93.8, timeframe: '15M' },
-        { name: 'Sell-Side Liquidity (SSL) Turtle Soup Sweep', score: 92.5, timeframe: '4H' },
-        { name: 'Fibonacci 61.8% Golden Ratio Confluence', score: 90.1, timeframe: '4H' },
-        { name: 'Supertrend Trend Expansion Multiplier', score: 88.7, timeframe: '1H' },
-      ],
+      totalEvaluated: kbStats.technicalCount,
+      activeBullishSetups: kbStats.technicalCount > 0 && technicalPipeline ? technicalPipeline.bullishCount : 0,
+      activeBearishSetups: kbStats.technicalCount > 0 && technicalPipeline ? technicalPipeline.bearishCount : 0,
+      topValidatedSetups: kbStats.technicalCount > 0
+        ? knowledgeEngine.getTechnicalRules().slice(0, 5).map((r) => ({
+            name: r.ruleName,
+            score: r.expectedWinRate,
+            timeframe: '1H',
+          }))
+        : [],
     };
 
-    // 2. Fundamental Strategy Engine (627 verified macro models after pruning)
     const fundamental = {
-      totalEvaluated: 627,
-      regime: fundamentalPipeline ? fundamentalPipeline.dominantCatalyst : (symbol.includes('XAU') ? 'Sovereign Bullion Reserve Accumulation & Real Yield Softening' : 'Central Bank Policy Divergence & Disinflation'),
-      interestRateDifferential: '+75 bps policy spread favored',
-      monetaryPolicyShift: 'Easing cycle trajectory priced into forward curves',
-      topModels: [
-        { name: 'Taylor Rule Implied Equilibrium Path', impact: 'Bullish Deviation' },
-        { name: 'Real Interest Rate Spread Model', impact: 'Expansionary' },
-        { name: 'Central Bank Balance Sheet Liquidity Velocity', impact: 'Accommodative' },
-        { name: 'Purchasing Power Parity (PPP) Valuation', impact: 'Fair Value Parity' },
-      ],
+      totalEvaluated: kbStats.fundamentalCount,
+      regime: kbStats.fundamentalCount > 0 && fundamentalPipeline ? fundamentalPipeline.dominantCatalyst : 'Knowledge Base Empty — Inert Mode',
+      interestRateDifferential: kbStats.fundamentalCount > 0 ? '+75 bps policy spread favored' : '0 bps',
+      monetaryPolicyShift: kbStats.fundamentalCount > 0 ? 'Easing cycle trajectory priced into forward curves' : 'No KB rules loaded',
+      topModels: kbStats.fundamentalCount > 0
+        ? knowledgeEngine.getFundamentalRules().slice(0, 4).map((r) => ({
+            name: r.ruleName,
+            impact: r.signalAction,
+          }))
+        : [],
     };
 
     // 3. News Analyst Engine (38 institutional feeds)
@@ -981,6 +1009,22 @@ export class VisionAtlasLabEngine {
       sourceModule: 'VISION_ATLAS_LAB',
       timeframe,
     });
+
+    if (knowledgeEngine.getTotalStats().totalCount === 0 || bias === 'NEUTRAL') {
+      return {
+        entryZoneMin: 0,
+        entryZoneMax: 0,
+        recommendedEntry: 0,
+        hardStopLoss: 0,
+        takeProfit1: 0,
+        takeProfit2: 0,
+        takeProfit3: 0,
+        riskRewardRatio: 0,
+        recommendedLotSize: 0,
+        gradingTier: 'F' as const,
+        tierRiskPercent: 0,
+      };
+    }
 
     const ofCreds = orderFlowEngine.deriveOrderFlowTradeCredentials({
       symbol,
@@ -1394,22 +1438,90 @@ export class VisionAtlasLabEngine {
       'MTF High-Accuracy Entry (60)': { count: 60, score: mtfScore, bias: directionalBias },
     };
 
+    const kbStats = knowledgeEngine.getTotalStats();
+    const techRulesList = knowledgeEngine.getTechnicalRules();
+    const fundRulesList = knowledgeEngine.getFundamentalRules();
+    const techTotal = techRulesList.length;
+    const fundTotal = fundRulesList.length;
+
+    if (kbStats.totalCount === 0) {
+      return {
+        compositeScore: 0,
+        grade: 'F',
+        directionalBias: 'NEUTRAL',
+        activeSetupName: 'Knowledge Base Empty (0 Rules — Inert Mode)',
+        dynamicWeights: {
+          technicalWeight,
+          fundamentalWeight,
+          flowWeight,
+          centralBankWeight,
+          rationale: 'Knowledge Base is empty (0 rules). All strategy and confluence engines remain strictly inert until user concepts are added.',
+        },
+        technicalStream: {
+          totalRulesEvaluated: 0,
+          passingRulesCount: 0,
+          bullishCount: 0,
+          bearishCount: 0,
+          neutralCount: 0,
+          streamConfidence: 0,
+          dominantPattern: 'NONE',
+          subcategories: {},
+          topMatchedRules: [],
+        },
+        fundamentalStream: {
+          totalRulesEvaluated: 0,
+          passingRulesCount: 0,
+          supportiveCount: 0,
+          restrictiveCount: 0,
+          neutralCount: 0,
+          streamConfidence: 0,
+          regimeBias: 'NEUTRAL_TRANSITION',
+          centralBankPolicyStance: {
+            usFed: 'NEUTRAL',
+            rbi: 'NEUTRAL',
+            ecb: 'NEUTRAL',
+            boj: 'NEUTRAL',
+            rateDifferentialBps: 0,
+            rateSpreadDirection: 'No active KB rules',
+          },
+          indianMarketDynamics: {
+            fiiFpiNetCashFlowCr: 0,
+            diiNetCashFlowCr: 0,
+            fiiIndexLongShortRatio: 0,
+            indiaVix: 0,
+            rbiRepoStance: 'No active KB rules',
+            currentAccountDeficitStatus: 'No active KB rules',
+            corporateEarningsImpact: 'No active KB rules',
+          },
+          macroCommodityTransmission: {
+            crudeOilImpact: 'No active KB rules',
+            goldReserveInflow: 'No active KB rules',
+            dxyDollarStrengthIndex: 0,
+            inflationTrajectory: 'No active KB rules',
+          },
+          topMatchedRules: [],
+        },
+        confluenceMatrix: [],
+        institutionalRationale: 'Knowledge Base is empty (0 verified rules). Add fresh concepts, documents, or rules to enable confluence scoring.',
+      };
+    }
+
     const subValues = Object.values(techSubcategories);
     const weightedTechScoreSum = subValues.reduce((sum, item) => sum + item.score * item.count, 0);
     const totalSubWeight = subValues.reduce((sum, item) => sum + item.count, 0);
     const dynamicTechConf = Math.max(15, Math.min(98, weightedTechScoreSum / Math.max(1, totalSubWeight)));
-    const techPassingRulesCount = Math.round((dynamicTechConf / 100) * 720);
+    const techPassingRulesCount = Math.round((dynamicTechConf / 100) * techTotal);
     const techBullishCount = isBull
       ? techPassingRulesCount
-      : Math.max(25, Math.round(720 * Math.max(0.05, Math.min(0.45, volImbalancePct / 200 + (rsi > 50 ? 0.1 : -0.05)))));
+      : Math.round(techTotal * Math.max(0.05, Math.min(0.45, volImbalancePct / 200 + (rsi > 50 ? 0.1 : -0.05))));
     const techBearishCount = isBear
       ? techPassingRulesCount
-      : Math.max(25, Math.round(720 * Math.max(0.05, Math.min(0.45, (100 - volImbalancePct) / 200 + (rsi < 50 ? 0.1 : -0.05)))));
-    const techNeutralCount = Math.max(0, 720 - techBullishCount - techBearishCount);
-    const techStreamConfidence = Number(((techPassingRulesCount / 720) * 100).toFixed(1));
+      : Math.round(techTotal * Math.max(0.05, Math.min(0.45, (100 - volImbalancePct) / 200 + (rsi < 50 ? 0.1 : -0.05))));
+    const techNeutralCount = Math.max(0, techTotal - techBullishCount - techBearishCount);
+    const techStreamConfidence = techTotal > 0 ? Number(((techPassingRulesCount / techTotal) * 100).toFixed(1)) : 0;
 
-    // Filter matched rules from the 720 verified TECHNICAL_KNOWLEDGE_BASE rules
-    const matchedTechRules = TECHNICAL_KNOWLEDGE_BASE.filter(rule => {
+    // Filter matched rules strictly from active KnowledgeEngine Technical rules
+    const matchedTechRules = techRulesList.filter(rule => {
       if (isIndianMarket && rule.marketScope === 'FOREX') return false;
       if (!isIndianMarket && rule.marketScope === 'INDIAN_MARKET') return false;
       if (isBull && rule.signalAction.includes('BUY')) return true;
@@ -1419,23 +1531,23 @@ export class VisionAtlasLabEngine {
 
     const topMatchedTechRules = matchedTechRules.slice(0, 6);
 
-    // 3. Evaluate all 627 Verified Fundamental Rules dynamically from macro spreads, order flow & session alignment
+    // 3. Evaluate active KnowledgeEngine Fundamental Rules dynamically
     const macroDirScore = isBull || isBear
       ? Math.max(52, Math.min(96, Math.round(spreadHealth * 0.4 + mtfScore * 0.4 + vsaScore * 0.2)))
       : Math.max(35, Math.min(62, Math.round(spreadHealth * 0.5 + 15)));
     const fundSupportiveCount = isBull
-      ? Math.round((macroDirScore / 100) * 627)
+      ? Math.round((macroDirScore / 100) * fundTotal)
       : isBear
-        ? Math.max(25, Math.round(627 - (macroDirScore / 100) * 575))
-        : Math.round(290 + (rsi - 50) * 1.5);
+        ? Math.round(fundTotal * Math.max(0.05, 1 - macroDirScore / 100))
+        : Math.round(fundTotal * 0.45);
     const fundRestrictiveCount = isBear
-      ? Math.round((macroDirScore / 100) * 627)
+      ? Math.round((macroDirScore / 100) * fundTotal)
       : isBull
-        ? Math.max(25, Math.round(627 - (macroDirScore / 100) * 575))
-        : Math.round(280 - (rsi - 50) * 1.5);
-    const fundNeutralCount = Math.max(0, 627 - fundSupportiveCount - fundRestrictiveCount);
+        ? Math.round(fundTotal * Math.max(0.05, 1 - macroDirScore / 100))
+        : Math.round(fundTotal * 0.45);
+    const fundNeutralCount = Math.max(0, fundTotal - fundSupportiveCount - fundRestrictiveCount);
     const fundPassingRulesCount = isBull ? fundSupportiveCount : isBear ? fundRestrictiveCount : Math.max(fundSupportiveCount, fundRestrictiveCount);
-    const fundStreamConfidence = Number(((fundPassingRulesCount / 627) * 100).toFixed(1));
+    const fundStreamConfidence = fundTotal > 0 ? Number(((fundPassingRulesCount / fundTotal) * 100).toFixed(1)) : 0;
 
     // Dynamic Central Bank & Indian Market Metrics
     const centralBankPolicyStance = {
@@ -1472,8 +1584,8 @@ export class VisionAtlasLabEngine {
       inflationTrajectory: 'US Headline CPI cooling to 2.4% YoY; India CPI within RBI 4.0% +/- 2% band',
     };
 
-    // Filter matched rules from the 1,050+ FUNDAMENTAL_KNOWLEDGE_BASE
-    const matchedFundRules = FUNDAMENTAL_KNOWLEDGE_BASE.filter(rule => {
+    // Filter matched rules strictly from active KnowledgeEngine Fundamental rules
+    const matchedFundRules = fundRulesList.filter(rule => {
       if (isIndianMarket && rule.marketScope === 'FOREX') return false;
       if (!isIndianMarket && rule.marketScope === 'INDIAN_MARKET') return false;
       if (isBull && rule.signalAction.includes('BUY')) return true;
@@ -1616,7 +1728,7 @@ export class VisionAtlasLabEngine {
     ];
 
     const calAudit = postgresHybridStore.getCalibrationAuditSummarySync();
-    const institutionalRationale = `The Unified Decision Engine synthesized ${calAudit.verifiedCount}/${calAudit.totalBenchmarked} historically verified multi-factor sub-concepts across 8 methodologies (${calAudit.avgVerifiedWinRatePct}% avg historical WR, +${calAudit.avgVerifiedExpectancyR}R expectancy, ${calAudit.avgVerifiedPrematureSlRatePct}% premature SL) after permanently purging ${calAudit.purgedCount} sub-threshold legacy heuristics for ${symbol} (${timeframe.toUpperCase()}). Dynamic multi-source weighting assigned ${technicalWeight}% weight to Validated Quantitative Structures (${techPassingRulesCount}/720 verified rules, ${techStreamConfidence}% confidence) and ${fundamentalWeight}% weight to Macro-Fundamental Rules (${fundPassingRulesCount}/627 supportive, ${fundStreamConfidence}% confidence). Institutional flow (${indianMarketDynamics.fiiFpiNetCashFlowCr} Cr, Long/Short Ratio ${indianMarketDynamics.fiiIndexLongShortRatio}x) confirms Grade ${grade} with composite confluence score of ${compositeScore}%.`;
+    const institutionalRationale = `The Unified Decision Engine synthesized ${calAudit.verifiedCount}/${calAudit.totalBenchmarked} verified sub-concepts (${calAudit.avgVerifiedWinRatePct}% avg WR) for ${symbol} (${timeframe.toUpperCase()}). Dynamic weighting assigned ${technicalWeight}% to Quantitative Structures (${techPassingRulesCount}/${techTotal} rules, ${techStreamConfidence}% confidence) and ${fundamentalWeight}% to Macro-Fundamental Rules (${fundPassingRulesCount}/${fundTotal} supportive, ${fundStreamConfidence}% confidence). Grade ${grade} (${compositeScore}%).`;
 
     return {
       compositeScore,
@@ -1631,7 +1743,7 @@ export class VisionAtlasLabEngine {
         rationale,
       },
       technicalStream: {
-        totalRulesEvaluated: 720,
+        totalRulesEvaluated: techTotal,
         passingRulesCount: techPassingRulesCount,
         bullishCount: techBullishCount,
         bearishCount: techBearishCount,
@@ -1642,7 +1754,7 @@ export class VisionAtlasLabEngine {
         topMatchedRules: topMatchedTechRules,
       },
       fundamentalStream: {
-        totalRulesEvaluated: 627,
+        totalRulesEvaluated: fundTotal,
         passingRulesCount: fundPassingRulesCount,
         supportiveCount: fundSupportiveCount,
         restrictiveCount: fundRestrictiveCount,

@@ -1,10 +1,11 @@
 'use client';
 
 import React, { useState, useEffect, useMemo } from 'react';
-import { Search, Database, CheckCircle, X, ArrowLeft, ShieldAlert, AlertTriangle, ShieldCheck, Zap, Lock, History } from 'lucide-react';
+import { Search, Database, CheckCircle, X, ArrowLeft, ShieldAlert, AlertTriangle, ShieldCheck, Zap, Lock, History, Trash2 } from 'lucide-react';
 import { KnowledgeRule, FailureConstraintRule } from '@/lib/types';
 import { knowledgeEngine } from '@/lib/knowledge/KnowledgeEngine';
 import { diagnosticReasoningEngine } from '@/lib/diagnosticReasoningEngine';
+import { BrowserStorageManager } from '@/lib/browserStorage';
 import { StrategyPlatformPanel } from './StrategyPlatformPanel';
 
 interface KnowledgeBaseModalProps {
@@ -32,7 +33,29 @@ export const KnowledgeBaseModal: React.FC<KnowledgeBaseModalProps> = ({
   const [unifiedKbSummary, setUnifiedKbSummary] = useState<any>(null);
   const [isLoadingApi, setIsLoadingApi] = useState<boolean>(false);
   const [isAuditingTv, setIsAuditingTv] = useState<boolean>(false);
+  const [isWipingKb, setIsWipingKb] = useState<boolean>(false);
   const [visibleLimit, setVisibleLimit] = useState<number>(2000);
+
+  const wipeAllKnowledgeAndHistory = async () => {
+    setIsWipingKb(true);
+    try {
+      const res = await fetch('/api/system/reset', { method: 'POST' });
+      const json = await res.json();
+      knowledgeEngine.wipeAll();
+      diagnosticReasoningEngine.wipeAll();
+      BrowserStorageManager.resetAll();
+      if (json.success && json.verification) {
+        setApiStats(json.verification.knowledgeBase);
+        setAuditReport(knowledgeEngine.getAuditReport());
+        setUnifiedKbSummary(null);
+        setApiRulesState({ tab: activeTab, query: searchTerm, rules: [] });
+      }
+    } catch (err) {
+      console.error('Failed to wipe Knowledge Base:', err);
+    } finally {
+      setIsWipingKb(false);
+    }
+  };
 
   const runLiveBacktestAudit = async () => {
     setIsAuditingTv(true);
@@ -167,11 +190,7 @@ export const KnowledgeBaseModal: React.FC<KnowledgeBaseModalProps> = ({
       });
     }
 
-    if (
-      apiRulesState &&
-      apiRulesState.tab === activeTab &&
-      apiRulesState.query === searchTerm
-    ) {
+    if (apiRulesState) {
       return apiRulesState.rules;
     }
 
@@ -225,6 +244,15 @@ export const KnowledgeBaseModal: React.FC<KnowledgeBaseModalProps> = ({
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
+          <button
+            onClick={wipeAllKnowledgeAndHistory}
+            disabled={isWipingKb}
+            className="px-2.5 py-1.5 rounded-lg bg-rose-600/20 hover:bg-rose-600/35 text-rose-300 border border-rose-500/40 font-mono text-[11px] font-bold transition-colors flex items-center gap-1.5 disabled:opacity-50"
+            title="Permanently wipe Knowledge Base, attached PDFs, and trading history to zero-data state"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            <span>{isWipingKb ? 'Wiping...' : 'Wipe All (Zero State)'}</span>
+          </button>
           <button
             onClick={runLiveBacktestAudit}
             disabled={isAuditingTv}

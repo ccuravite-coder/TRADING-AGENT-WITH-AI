@@ -19,6 +19,7 @@ import { orderFlowEngine } from './orderFlowEngine';
 import { executionPreTradeGuards } from './governance/ExecutionPreTradeGuards';
 import { RealMarketDataService } from './realMarketDataService';
 import { backtestDeploymentGate } from './governance/BacktestDeploymentGate';
+import { knowledgeEngine } from './knowledge/KnowledgeEngine';
 
 export interface ScalpingEngineFilterParams {
   minGrade?: 'A+' | 'A' | 'B';
@@ -41,10 +42,10 @@ export class ScalpingEngine {
   private tradeHistory: ScalpTradeLogEntry[] = [];
   private copyTraders: ScalpCopyTraderProfile[] = [];
   private circuitBreaker: ScalpCircuitBreakerState = {
-    dailyDrawdownPercent: 0.24,
+    dailyDrawdownPercent: 0,
     maxDailyDrawdownCap: 2.0,
     isDrawdownLocked: false,
-    tradesThisHour: 3,
+    tradesThisHour: 0,
     maxTradesPerHour: 10,
     consecutiveLosses: 0,
     maxConsecutiveLosses: 3,
@@ -68,114 +69,43 @@ export class ScalpingEngine {
   }
 
   private seedInitialState() {
-    const now = Date.now();
-
-    // 1. Seed Verified Copy Traders
-    this.copyTraders = [
-      {
-        id: 'copy-1',
-        name: 'Apex Micro-Scalper Alpha',
-        handle: '@apex_alpha',
-        avatar: '⚡',
-        winRate: 84.6,
-        profitFactor: 2.85,
-        totalTrades: 1420,
-        avgDurationSec: 38,
-        copiersCount: 1640,
-        riskRating: 'LOW',
-        isMirroring: true,
-        allocatedEquityUsd: 500,
-      },
-      {
-        id: 'copy-2',
-        name: 'Institutional Delta Sniper',
-        handle: '@delta_sniper',
-        avatar: '🎯',
-        winRate: 80.2,
-        profitFactor: 2.42,
-        totalTrades: 980,
-        avgDurationSec: 72,
-        copiersCount: 890,
-        riskRating: 'MEDIUM',
-        isMirroring: false,
-        allocatedEquityUsd: 250,
-      },
-      {
-        id: 'copy-3',
-        name: 'Tokyo Liquidity Scalper',
-        handle: '@tokyo_flow',
-        avatar: '🌊',
-        winRate: 81.5,
-        profitFactor: 2.60,
-        totalTrades: 640,
-        avgDurationSec: 54,
-        copiersCount: 520,
-        riskRating: 'LOW',
-        isMirroring: false,
-        allocatedEquityUsd: 300,
-      },
-    ];
-
-    // 2. Trade execution history starts clean and records only verified executed scalps
+    this.copyTraders = [];
     this.tradeHistory = [];
+    this.invalidatedSetups = [];
+    this.activeOpportunities = [];
+    this.inFlightScalps = [];
+  }
 
-    // 3. Seed Initial Invalidated Setups Container (Detailed exact reasons)
-    this.invalidatedSetups = [
-      {
-        id: 'inv-1',
-        pair: 'GBP/USD',
-        direction: 'BUY',
-        grade: 'A',
-        invalidatedTimestamp: now - 90000,
-        invalidationCategory: 'SPREAD_SPIKE',
-        exactReason: 'Spread widened from 0.9p to 2.8p (exceeding strict 1.5p scalping ceiling). Entry purged to protect execution friction.',
-        telemetrySnapshot: {
-          spread: 2.8,
-          observedPrice: 1.2984,
-          deltaChange: '-42 contracts',
-        },
-      },
-      {
-        id: 'inv-2',
-        pair: 'USD/JPY',
-        direction: 'SELL',
-        grade: 'A+',
-        invalidatedTimestamp: now - 150000,
-        invalidationCategory: 'MARKET_STRUCTURE_SHIFT',
-        exactReason: '1M Bearish CHoCH negated by aggressive Bullish Displacement candle breaching 154.350 structural high.',
-        telemetrySnapshot: {
-          spread: 0.8,
-          observedPrice: 154.365,
-          deltaChange: '+118 contracts (Aggressive Buy Sweep)',
-        },
-      },
-      {
-        id: 'inv-3',
-        pair: 'EUR/USD',
-        direction: 'BUY',
-        grade: 'B',
-        invalidatedTimestamp: now - 320000,
-        invalidationCategory: 'NEWS_VOLATILITY_WINDOW',
-        exactReason: 'High-Impact Flash Volatility Filter Armed: ECB President Lagarde Speech scheduled within 12 minutes.',
-        telemetrySnapshot: {
-          spread: 1.1,
-          observedPrice: 1.0855,
-          deltaChange: 'Order book thinning',
-          newsEvent: 'ECB President Speech (High Impact)',
-        },
-      },
-    ];
-
-    // 4. Poll & Seed Qualifying Opportunities
-    this.pollScannerOpportunities();
+  public wipeAll(): void {
+    this.activeOpportunities = [];
+    this.inFlightScalps = [];
+    this.invalidatedSetups = [];
+    this.tradeHistory = [];
+    this.copyTraders = [];
+    this.circuitBreaker = {
+      dailyDrawdownPercent: 0,
+      maxDailyDrawdownCap: 2.0,
+      isDrawdownLocked: false,
+      tradesThisHour: 0,
+      maxTradesPerHour: 10,
+      consecutiveLosses: 0,
+      maxConsecutiveLosses: 3,
+      coolingPeriodUntil: null,
+      breakerActive: false,
+    };
   }
 
   /**
    * Continuously and autonomously polls the Complete Scanner in real time.
    * Exclusively filters Grade A+, A, and B setups in extremely close proximity (0.5 to 3.0 pips) to market.
    * Strictly anchored to the Terminal Single Source of Truth live canonical price feed.
+   * Returns 0 opportunities when the Knowledge Base is empty.
    */
   public pollScannerOpportunities(params?: ScalpingEngineFilterParams): ScalpOpportunity[] {
+    if (knowledgeEngine.getTotalStats().totalCount === 0) {
+      this.activeOpportunities = [];
+      return [];
+    }
     const minGrade = params?.minGrade || 'B';
     const maxDist = params?.maxDistancePips || 3.0;
 

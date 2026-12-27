@@ -20,6 +20,7 @@ import {
 import { CurrencyPair, HistoricalJournalAnalysis, FailureConstraintRule } from '@/lib/types';
 import { JournalStorageManager } from '@/lib/journalStorage';
 import { diagnosticReasoningEngine } from '@/lib/diagnosticReasoningEngine';
+import { knowledgeEngine } from '@/lib/knowledge/KnowledgeEngine';
 
 export interface HistoricalJournalDeskProps {
   selectedPair: CurrencyPair;
@@ -70,7 +71,8 @@ export const HistoricalJournalDesk: React.FC<HistoricalJournalDeskProps> = ({
   const recurringWarning = analysis.recurringMistakesWarning;
   const guardrailAction = journalAnalysis?.guardrailActionApplied || analysis.activeGuardrailAction;
 
-  const totalOperativeRules = 1454 + dynamicRules.length;
+  const kbStats = knowledgeEngine.getTotalStats();
+  const totalOperativeRules = kbStats.totalCount;
   const latestRule = dynamicRules.length > 0 ? dynamicRules[0] : null;
 
   return (
@@ -134,16 +136,20 @@ export const HistoricalJournalDesk: React.FC<HistoricalJournalDeskProps> = ({
           <span className="text-slate-400 text-[10px] uppercase block font-sans truncate">
             Knowledge Base Operative Rules
           </span>
-          <div className="flex items-baseline gap-1.5 mt-0.5">
+            <div className="flex items-baseline gap-1.5 mt-0.5">
             <span className="text-base font-bold text-indigo-400">
               {totalOperativeRules}
             </span>
             <span className="text-slate-400 text-[10px] truncate">
-              (1,454 + {dynamicRules.length})
+              ({kbStats.baselineRules} + {dynamicRules.length})
             </span>
           </div>
           <span className="text-[10px] text-indigo-300 block font-sans mt-0.5 truncate">
-            {dynamicRules.length > 0 ? `Rule #${latestRule?.failureAudit.ruleIndex || 1455} Active` : '1,454 Pruned Baseline Active'}
+            {dynamicRules.length > 0
+              ? `Rule #${latestRule?.failureAudit.ruleIndex || dynamicRules.length} Active`
+              : totalOperativeRules === 0
+              ? 'Zero KB Rules (Blank Slate)'
+              : `${totalOperativeRules} Verified Rules Active`}
           </span>
         </div>
 

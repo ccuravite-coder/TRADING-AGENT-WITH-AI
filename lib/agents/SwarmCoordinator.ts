@@ -470,6 +470,12 @@ export class SwarmCoordinator {
     ];
 
     const stats = knowledgeEngine.getTotalStats();
+    const isKbEmpty = stats.totalCount === 0;
+    if (isKbEmpty) {
+      consensusDirection = 'HOLD';
+      overallConfidence = 0;
+      confluenceGrade = 'E';
+    }
 
     // 🎯 Synthesize the Unified 8-Agent Decision Object
     const isMetal = pair === 'XAU/USD' || pair === 'XAG/USD' || pair === 'XPT/USD' || pair === 'COPPER';
@@ -840,34 +846,56 @@ export class SwarmCoordinator {
           : currentPrice;
 
     if (!isEntryLocked) {
-      // Anchor exact single-price entry, SL, and single target strictly to live Order Flow (Session POC/VAH/VAL)
-      const ofCreds = orderFlowEngine.deriveOrderFlowTradeCredentials({
-        symbol: pair,
-        direction: calcDirection,
-        livePrice: liveExecutableRate,
-        timeframe,
-        candles: marketCandles,
-        minRiskReward: 3.0,
-      });
-      calculatedEntry = ofCreds.entryPrice;
-      finalStopLoss = ofCreds.stopLoss;
-      finalTakeProfit = ofCreds.takeProfit;
-      finalRiskReward = ofCreds.riskRewardRatio;
+      if (isKbEmpty) {
+        calculatedEntry = 0;
+        finalStopLoss = 0;
+        finalTakeProfit = 0;
+        finalRiskReward = 0;
+        finalLots = 0;
+        technical.suggestedEntry = 0;
+        technical.suggestedStopLoss = 0;
+        technical.suggestedTakeProfit = 0;
+        risk.parameters.entryPrice = 0;
+        risk.parameters.stopLoss = 0;
+        risk.parameters.takeProfit1 = 0;
+        risk.parameters.takeProfit2 = 0;
+        risk.parameters.riskRewardRatio = 0;
+        if (debateOutcome.synthesis?.priceThresholds) {
+          debateOutcome.synthesis.priceThresholds.entryPrice = 0;
+          debateOutcome.synthesis.priceThresholds.stopLoss = 0;
+          debateOutcome.synthesis.priceThresholds.takeProfit = 0;
+          debateOutcome.synthesis.priceThresholds.riskRewardRatio = 0;
+        }
+      } else {
+        // Anchor exact single-price entry, SL, and single target strictly to live Order Flow (Session POC/VAH/VAL)
+        const ofCreds = orderFlowEngine.deriveOrderFlowTradeCredentials({
+          symbol: pair,
+          direction: calcDirection,
+          livePrice: liveExecutableRate,
+          timeframe,
+          candles: marketCandles,
+          minRiskReward: 3.0,
+        });
+        calculatedEntry = ofCreds.entryPrice;
+        finalStopLoss = ofCreds.stopLoss;
+        finalTakeProfit = ofCreds.takeProfit;
+        finalRiskReward = ofCreds.riskRewardRatio;
 
-      // Align individual desk thresholds strictly to the Order Flow single-price entry & single target
-      technical.suggestedEntry = calculatedEntry;
-      technical.suggestedStopLoss = finalStopLoss;
-      technical.suggestedTakeProfit = finalTakeProfit;
-      risk.parameters.entryPrice = calculatedEntry;
-      risk.parameters.stopLoss = finalStopLoss;
-      risk.parameters.takeProfit1 = finalTakeProfit;
-      risk.parameters.takeProfit2 = finalTakeProfit;
-      risk.parameters.riskRewardRatio = finalRiskReward;
-      if (debateOutcome.synthesis?.priceThresholds) {
-        debateOutcome.synthesis.priceThresholds.entryPrice = calculatedEntry;
-        debateOutcome.synthesis.priceThresholds.stopLoss = finalStopLoss;
-        debateOutcome.synthesis.priceThresholds.takeProfit = finalTakeProfit;
-        debateOutcome.synthesis.priceThresholds.riskRewardRatio = finalRiskReward;
+        // Align individual desk thresholds strictly to the Order Flow single-price entry & single target
+        technical.suggestedEntry = calculatedEntry;
+        technical.suggestedStopLoss = finalStopLoss;
+        technical.suggestedTakeProfit = finalTakeProfit;
+        risk.parameters.entryPrice = calculatedEntry;
+        risk.parameters.stopLoss = finalStopLoss;
+        risk.parameters.takeProfit1 = finalTakeProfit;
+        risk.parameters.takeProfit2 = finalTakeProfit;
+        risk.parameters.riskRewardRatio = finalRiskReward;
+        if (debateOutcome.synthesis?.priceThresholds) {
+          debateOutcome.synthesis.priceThresholds.entryPrice = calculatedEntry;
+          debateOutcome.synthesis.priceThresholds.stopLoss = finalStopLoss;
+          debateOutcome.synthesis.priceThresholds.takeProfit = finalTakeProfit;
+          debateOutcome.synthesis.priceThresholds.riskRewardRatio = finalRiskReward;
+        }
       }
     }
 
@@ -1043,6 +1071,7 @@ export class SwarmCoordinator {
 
     // 🎯 Chief Risk Manager Unified Directive (Hard-blocked whenever <60%, Grade D/E/F, HOLD, or VETOED)
     const hardBlockActive =
+      isKbEmpty ||
       hardGateBlocked ||
       overallConfidence < 60 ||
       confluenceGrade === 'D' ||
@@ -1083,29 +1112,40 @@ export class SwarmCoordinator {
     }
 
     if (!isEntryLocked) {
-      // Always enforce directional SL/TP invariants for the underlying directional bias (calcDirection),
-      // even when hardGateBlocked emits 'HOLD' (prevents SELL previews showing TP > spot & SL < spot).
-      const invValidated = validateDirectionalInvariants({
-        symbol: pair,
-        direction: calcDirection,
-        entry: calculatedEntry,
-        stopLoss: finalStopLoss,
-        takeProfit: finalTakeProfit,
-        atr: technical.indicators?.atr,
-      });
+      if (isKbEmpty) {
+        calculatedEntry = 0;
+        finalStopLoss = 0;
+        finalTakeProfit = 0;
+        finalRiskReward = 0;
+        risk.parameters.entryPrice = 0;
+        risk.parameters.stopLoss = 0;
+        risk.parameters.takeProfit1 = 0;
+        risk.parameters.takeProfit2 = 0;
+      } else {
+        // Always enforce directional SL/TP invariants for the underlying directional bias (calcDirection),
+        // even when hardGateBlocked emits 'HOLD' (prevents SELL previews showing TP > spot & SL < spot).
+        const invValidated = validateDirectionalInvariants({
+          symbol: pair,
+          direction: calcDirection,
+          entry: calculatedEntry,
+          stopLoss: finalStopLoss,
+          takeProfit: finalTakeProfit,
+          atr: technical.indicators?.atr,
+        });
 
-      calculatedEntry = invValidated.entry;
-      finalStopLoss = invValidated.stopLoss;
-      finalTakeProfit = invValidated.takeProfit;
-      finalRiskReward = finalEmittedDirection === 'HOLD' ? 0 : invValidated.rrRatio;
-      risk.parameters.entryPrice = calculatedEntry;
-      risk.parameters.stopLoss = finalStopLoss;
-      risk.parameters.takeProfit1 = finalTakeProfit;
-      risk.parameters.takeProfit2 = finalTakeProfit;
-      if (debateOutcome.synthesis?.priceThresholds) {
-        debateOutcome.synthesis.priceThresholds.entryPrice = calculatedEntry;
-        debateOutcome.synthesis.priceThresholds.stopLoss = finalStopLoss;
-        debateOutcome.synthesis.priceThresholds.takeProfit = finalTakeProfit;
+        calculatedEntry = invValidated.entry;
+        finalStopLoss = invValidated.stopLoss;
+        finalTakeProfit = invValidated.takeProfit;
+        finalRiskReward = finalEmittedDirection === 'HOLD' ? 0 : invValidated.rrRatio;
+        risk.parameters.entryPrice = calculatedEntry;
+        risk.parameters.stopLoss = finalStopLoss;
+        risk.parameters.takeProfit1 = finalTakeProfit;
+        risk.parameters.takeProfit2 = finalTakeProfit;
+        if (debateOutcome.synthesis?.priceThresholds) {
+          debateOutcome.synthesis.priceThresholds.entryPrice = calculatedEntry;
+          debateOutcome.synthesis.priceThresholds.stopLoss = finalStopLoss;
+          debateOutcome.synthesis.priceThresholds.takeProfit = finalTakeProfit;
+        }
       }
     } else if (existingLatched) {
       calculatedEntry = existingLatched.anchoredEntryPrice;

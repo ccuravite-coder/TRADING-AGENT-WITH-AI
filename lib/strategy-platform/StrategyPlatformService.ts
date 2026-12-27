@@ -76,6 +76,9 @@ export class StrategyPlatformService {
     });
 
     const activeStrategies = postgresHybridStore.listStrategiesSync({ status: 'ACTIVE' });
+    if (activeStrategies.length === 0) {
+      throw new Error('KNOWLEDGE_BASE_EMPTY: No active strategies or rules stored in the Hybrid Store. Add user concepts/rules before executing.');
+    }
     const targetId = params.strategyId || 'fusion';
     const isFusion =
       params.executionMode === 'FUSION' ||
@@ -162,7 +165,9 @@ export class StrategyPlatformService {
     methodology?: string;
   }) {
     await postgresHybridStore.ensureReady();
-    strategyLifecycleManager.syncVerifiedCorpusIntoStore(30);
+    if (postgresHybridStore.listStrategiesSync().length > 0) {
+      strategyLifecycleManager.syncVerifiedCorpusIntoStore(30);
+    }
     await postgresHybridStore.flushPostgresWrites();
 
     const allStrategies = await postgresHybridStore.queryStrategiesJsonb(

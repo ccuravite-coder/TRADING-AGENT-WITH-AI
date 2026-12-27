@@ -60,21 +60,39 @@ export async function POST(req: NextRequest) {
         }
       }
 
-      const execution = await strategyPlatformService.executeStrategyPipeline({
-        symbol,
-        timeframe,
-        strategyId: action === 'EXECUTE_FUSION' ? 'fusion' : String(body?.strategyId || 'ict'),
-        executionMode: action === 'EXECUTE_FUSION' ? 'FUSION' : 'SINGLE_STRATEGY',
-        candles,
-        spotPrice: typeof body?.spotPrice === 'number' ? body.spotPrice : undefined,
-        accountEquityUsd: typeof body?.accountEquityUsd === 'number' ? body.accountEquityUsd : 100_000,
-        syncCorpusFirst: true,
-      });
+      try {
+        const execution = await strategyPlatformService.executeStrategyPipeline({
+          symbol,
+          timeframe,
+          strategyId: action === 'EXECUTE_FUSION' ? 'fusion' : String(body?.strategyId || 'ict'),
+          executionMode: action === 'EXECUTE_FUSION' ? 'FUSION' : 'SINGLE_STRATEGY',
+          candles,
+          spotPrice: typeof body?.spotPrice === 'number' ? body.spotPrice : undefined,
+          accountEquityUsd: typeof body?.accountEquityUsd === 'number' ? body.accountEquityUsd : 100_000,
+          syncCorpusFirst: true,
+        });
 
+        return NextResponse.json({
+          success: true,
+          action,
+          execution,
+          diagnostics: postgresHybridStore.getDiagnosticsSync(),
+        });
+      } catch (err: any) {
+        return NextResponse.json({
+          success: false,
+          kbEmpty: String(err?.message || '').includes('KNOWLEDGE_BASE_EMPTY'),
+          error: err?.message || 'Strategy execution blocked: Knowledge Base is empty.',
+          diagnostics: postgresHybridStore.getDiagnosticsSync(),
+        }, { status: 200 });
+      }
+    }
+
+    if (action === 'WIPE_ALL') {
+      await postgresHybridStore.wipeAllAsync();
       return NextResponse.json({
         success: true,
         action,
-        execution,
         diagnostics: postgresHybridStore.getDiagnosticsSync(),
       });
     }
