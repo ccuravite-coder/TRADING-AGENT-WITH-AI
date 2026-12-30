@@ -990,13 +990,11 @@ export default function Home() {
       stateLatchingEngine.purgeLatch(newPair);
     }
 
-    // 3. Immediately synthesize initial canonical candles for 0ms visual latency
-    let newCandles = LiveMarketFeedManager.getCanonicalCandles(newPair, timeframe);
-    if (!newCandles || newCandles.length === 0) {
-      newCandles = generateCandles(newPair, timeframe, 60);
-      LiveMarketFeedManager.setCanonicalFeed(newPair, timeframe, newCandles);
-    }
-    setCandles(newCandles);
+    // 3. Hydrate ONLY genuine canonical candles (never inject synthetic offline candles on switch)
+    const existingCanonical = LiveMarketFeedManager.hasCanonicalFeed(newPair, timeframe)
+      ? LiveMarketFeedManager.getCanonicalCandles(newPair, timeframe)
+      : [];
+    setCandles(existingCanonical);
 
     // 4. Update selected pair, ref, segment, and session freeze state atomically
     MarketSessionManager.setSimulationOverride(false);

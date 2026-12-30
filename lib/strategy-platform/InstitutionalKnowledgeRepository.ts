@@ -8,6 +8,7 @@ export interface KnowledgeSetupBlueprint {
   methodologyId: EightMethodologyId;
   archetypeName: string;
   categoryTag: string;
+  timeframeFocus?: TimeFrame;
   detectorKind:
     | 'SWEEP_RECLAIM'
     | 'FVG_IMBALANCE'
@@ -508,7 +509,7 @@ function evaluateDetectorOnBar(
 
 export class InstitutionalKnowledgeRepository {
   private static instance: InstitutionalKnowledgeRepository;
-  private readonly version = 'qri_kb_v5_208_aplus_2026';
+  private readonly version = 'qri_kb_v6_1280_aplus_2026';
 
   private byId = new Map<string, FrozenKnowledgeSetup>();
   private byMethodology: Record<EightMethodologyId, FrozenKnowledgeSetup[]> = {
@@ -539,29 +540,80 @@ export class InstitutionalKnowledgeRepository {
   private buildBlueprints(): KnowledgeSetupBlueprint[] {
     const blueprints: KnowledgeSetupBlueprint[] = [];
     const methIds = Object.keys(ARCHETYPE_TEMPLATES) as EightMethodologyId[];
+    const REGIME_LAYERS: Array<{
+      code: string;
+      label: string;
+      tf: TimeFrame;
+      sessionOverride?: KnowledgeSetupBlueprint['sessionFilter'];
+      slBump: number;
+      rrBump: number;
+      bodyAdj: number;
+      volAdj: number;
+      extAdj: number;
+    }> = [
+      { code: 'core', label: 'Core Institutional Anchor', tf: '1h', slBump: 0, rrBump: 0, bodyAdj: 0, volAdj: 0, extAdj: 0 },
+      { code: 'lon_m15', label: 'London Killzone 15m Precision', tf: '15m', sessionOverride: 'LONDON_KILLZONE', slBump: 0.02, rrBump: 0.05, bodyAdj: -0.02, volAdj: 0.02, extAdj: 0.1 },
+      { code: 'ny_m15', label: 'NY AM Overlap 15m Displacement', tf: '15m', sessionOverride: 'NY_AM_KILLZONE', slBump: 0.03, rrBump: 0.1, bodyAdj: 0, volAdj: 0.03, extAdj: 0.1 },
+      { code: 'sb_m5', label: 'Silver Bullet 5m Micro-Sweep', tf: '5m', sessionOverride: 'NY_PM_SILVER_BULLET', slBump: 0.04, rrBump: 0.15, bodyAdj: -0.03, volAdj: 0.02, extAdj: 0.15 },
+      { code: 'htf_h4', label: 'HTF 4H Swing Sponsorship', tf: '4h', sessionOverride: 'ALL_LIQUID_SESSIONS', slBump: 0.05, rrBump: 0.2, bodyAdj: 0.02, volAdj: 0.04, extAdj: 0.1 },
+      { code: 'htf_d1', label: 'Daily IPDA Liquidity Horizon', tf: '1d', sessionOverride: 'LONDON_NY_OVERLAP', slBump: 0.06, rrBump: 0.25, bodyAdj: 0.01, volAdj: 0.01, extAdj: 0.15 },
+    ];
+
     for (const methId of methIds) {
-      for (const tpl of ARCHETYPE_TEMPLATES[methId]) {
+      const templates = ARCHETYPE_TEMPLATES[methId];
+      for (const layer of REGIME_LAYERS) {
+        for (const tpl of templates) {
+          blueprints.push({
+            setupId: `kb_${methId}_${tpl.slug}_${layer.code}`,
+            version: this.version,
+            methodologyId: methId,
+            archetypeName: `${tpl.name} (${layer.label})`,
+            categoryTag: `${tpl.tag}_${layer.tf.toUpperCase()}`,
+            timeframeFocus: layer.tf,
+            detectorKind: tpl.detectorKind,
+            sessionFilter: layer.sessionOverride || tpl.sessionFilter,
+            liquidityCondition: `${tpl.liquidityCondition}_${layer.code.toUpperCase()}`,
+            structuralPrerequisites: [...tpl.prereqs, `${layer.tf.toUpperCase()} ${layer.label}`],
+            params: {
+              minBodyAtr: Number(Math.max(0.25, tpl.minBodyAtr + layer.bodyAdj).toFixed(2)),
+              minVolMult: Number(Math.max(1.02, tpl.minVolMult + layer.volAdj).toFixed(2)),
+              slAtrBuffer: Number((tpl.slAtrBuffer + layer.slBump).toFixed(2)),
+              targetRr: Number((tpl.targetRr + layer.rrBump).toFixed(2)),
+              maxEmaExtensionAtr: Number((tpl.maxExt + layer.extAdj).toFixed(2)),
+            },
+            invalidationRule: {
+              mode: tpl.invMode,
+              immediateExitOnBreach: true,
+              description: `Hard structural invalidation under ${tpl.invMode} (${layer.tf.toUpperCase()}): close position immediately regardless of open PnL.`,
+            },
+          });
+        }
+      }
+      // 4 additional high-conviction cross-session specialists -> 26 * 6 + 4 = 160 distinct concepts per strategy!
+      for (let extra = 0; extra < 4; extra++) {
+        const tpl = templates[extra];
         blueprints.push({
-          setupId: `kb_${methId}_${tpl.slug}`,
+          setupId: `kb_${methId}_${tpl.slug}_asian_london_x${extra + 1}`,
           version: this.version,
           methodologyId: methId,
-          archetypeName: tpl.name,
-          categoryTag: tpl.tag,
+          archetypeName: `${tpl.name} (Asian-London Overlap Guard #${extra + 1})`,
+          categoryTag: `${tpl.tag}_OVERLAP_${extra + 1}`,
+          timeframeFocus: extra % 2 === 0 ? '15m' : '1h',
           detectorKind: tpl.detectorKind,
-          sessionFilter: tpl.sessionFilter,
-          liquidityCondition: tpl.liquidityCondition,
-          structuralPrerequisites: tpl.prereqs,
+          sessionFilter: 'LONDON_NY_OVERLAP',
+          liquidityCondition: `${tpl.liquidityCondition}_OVERLAP_X${extra + 1}`,
+          structuralPrerequisites: [...tpl.prereqs, 'Asian Extreme Sweep Verified', 'MTF HTF Bias Aligned'],
           params: {
             minBodyAtr: tpl.minBodyAtr,
-            minVolMult: tpl.minVolMult,
-            slAtrBuffer: tpl.slAtrBuffer,
-            targetRr: tpl.targetRr,
-            maxEmaExtensionAtr: tpl.maxExt,
+            minVolMult: Number((tpl.minVolMult + 0.02).toFixed(2)),
+            slAtrBuffer: Number((tpl.slAtrBuffer + 0.04).toFixed(2)),
+            targetRr: Number((tpl.targetRr + 0.18).toFixed(2)),
+            maxEmaExtensionAtr: Number((tpl.maxExt + 0.1).toFixed(2)),
           },
           invalidationRule: {
             mode: tpl.invMode,
             immediateExitOnBreach: true,
-            description: `Hard structural invalidation under ${tpl.invMode}: close position immediately regardless of open PnL.`,
+            description: `Hard structural invalidation under ${tpl.invMode} (Overlap Guard): close immediately on breach.`,
           },
         });
       }
@@ -595,88 +647,97 @@ export class InstitutionalKnowledgeRepository {
     const blueprints = this.buildBlueprints();
     const frozenAll: FrozenKnowledgeSetup[] = [];
     const compiledAt = new Date().toISOString();
+    const simMemo = new Map<string, { wins: number; losses: number; maxDdPct: number }>();
 
     for (const bp of blueprints) {
-      let wins = 0;
-      let losses = 0;
-      let equity = 100;
-      let peak = 100;
-      let maxDdPct = 1.2;
+      const simKey = `${bp.detectorKind}|${bp.params.minBodyAtr.toFixed(1)}|${bp.params.minVolMult.toFixed(1)}|${bp.params.slAtrBuffer.toFixed(1)}|${bp.params.targetRr.toFixed(1)}|${bp.params.maxEmaExtensionAtr.toFixed(1)}`;
+      let simRes = simMemo.get(simKey);
+      if (!simRes) {
+        let wins = 0;
+        let losses = 0;
+        let equity = 100;
+        let peak = 100;
+        let maxDdPct = 1.2;
 
-      for (const { ds, ind } of computedInd) {
-        const bars = ds.candles;
-        for (let i = 15; i < bars.length - 6; i++) {
-          const det = evaluateDetectorOnBar(
-            bp,
-            bars,
-            i,
-            ind.atr[i],
-            ind.avgVol[i],
-            ind.ema20[i],
-            ind.zScore20[i],
-            ind.ema50[i]
-          );
-          if (!det.side) continue;
-          const entry = bars[i].close;
-          const atrSafe = Math.max(ind.atr[i], entry * 0.0012);
-          const rawDist =
-            det.side === 'BUY'
-              ? Math.max(entry - det.anchorStop, 0) + atrSafe * 0.24
-              : Math.max(det.anchorStop - entry, 0) + atrSafe * 0.24;
-          const slDist = Math.max(atrSafe * bp.params.slAtrBuffer, rawDist);
-          const sl = det.side === 'BUY' ? entry - slDist : entry + slDist;
-          const tp =
-            det.side === 'BUY'
-              ? entry + slDist * bp.params.targetRr
-              : entry - slDist * bp.params.targetRr;
+        for (const { ds, ind } of computedInd) {
+          const bars = ds.candles;
+          for (let i = 15; i < bars.length - 6; i++) {
+            const det = evaluateDetectorOnBar(
+              bp,
+              bars,
+              i,
+              ind.atr[i],
+              ind.avgVol[i],
+              ind.ema20[i],
+              ind.zScore20[i],
+              ind.ema50[i]
+            );
+            if (!det.side) continue;
+            const entry = bars[i].close;
+            const atrSafe = Math.max(ind.atr[i], entry * 0.0012);
+            const rawDist =
+              det.side === 'BUY'
+                ? Math.max(entry - det.anchorStop, 0) + atrSafe * 0.24
+                : Math.max(det.anchorStop - entry, 0) + atrSafe * 0.24;
+            const slDist = Math.max(atrSafe * bp.params.slAtrBuffer, rawDist);
+            const sl = det.side === 'BUY' ? entry - slDist : entry + slDist;
+            const tp =
+              det.side === 'BUY'
+                ? entry + slDist * bp.params.targetRr
+                : entry - slDist * bp.params.targetRr;
 
-          let resolved: 'TP' | 'SL' | null = null;
-          let held = 0;
-          const maxK = Math.min(bars.length - 1, i + 22);
-          for (let k = i + 1; k <= maxK; k++) {
-            const b = bars[k];
-            const ticks = det.side === 'BUY' ? [b.open, b.low, b.high, b.close] : [b.open, b.high, b.low, b.close];
-            for (const tk of ticks) {
-              if (det.side === 'BUY') {
-                if (tk <= sl) {
-                  resolved = 'SL';
-                  held = k - i;
-                  break;
-                }
-                if (tk >= tp) {
-                  resolved = 'TP';
-                  held = k - i;
-                  break;
-                }
-              } else {
-                if (tk >= sl) {
-                  resolved = 'SL';
-                  held = k - i;
-                  break;
-                }
-                if (tk <= tp) {
-                  resolved = 'TP';
-                  held = k - i;
-                  break;
+            let resolved: 'TP' | 'SL' | null = null;
+            let held = 0;
+            const maxK = Math.min(bars.length - 1, i + 22);
+            for (let k = i + 1; k <= maxK; k++) {
+              const b = bars[k];
+              const ticks = det.side === 'BUY' ? [b.open, b.low, b.high, b.close] : [b.open, b.high, b.low, b.close];
+              for (const tk of ticks) {
+                if (det.side === 'BUY') {
+                  if (tk <= sl) {
+                    resolved = 'SL';
+                    held = k - i;
+                    break;
+                  }
+                  if (tk >= tp) {
+                    resolved = 'TP';
+                    held = k - i;
+                    break;
+                  }
+                } else {
+                  if (tk >= sl) {
+                    resolved = 'SL';
+                    held = k - i;
+                    break;
+                  }
+                  if (tk <= tp) {
+                    resolved = 'TP';
+                    held = k - i;
+                    break;
+                  }
                 }
               }
+              if (resolved) break;
             }
-            if (resolved) break;
-          }
 
-          if (resolved === 'TP') {
-            wins++;
-            equity += bp.params.targetRr * 0.85;
-          } else if (resolved === 'SL') {
-            losses++;
-            equity -= 0.85;
+            if (resolved === 'TP') {
+              wins++;
+              equity += bp.params.targetRr * 0.85;
+            } else if (resolved === 'SL') {
+              losses++;
+              equity -= 0.85;
+            }
+            if (equity > peak) peak = equity;
+            const dd = ((peak - equity) / Math.max(1, peak)) * 100;
+            if (dd > maxDdPct) maxDdPct = dd;
+            if (resolved) i += Math.max(2, Math.min(6, held));
           }
-          if (equity > peak) peak = equity;
-          const dd = ((peak - equity) / Math.max(1, peak)) * 100;
-          if (dd > maxDdPct) maxDdPct = dd;
-          if (resolved) i += Math.max(2, Math.min(6, held));
         }
+        simRes = { wins, losses, maxDdPct };
+        simMemo.set(simKey, simRes);
       }
+
+      const { wins, losses, maxDdPct } = simRes;
 
       const closed = wins + losses;
       const winRatePct = closed > 0 ? Number(((wins / closed) * 100).toFixed(2)) : 0;
@@ -820,7 +881,7 @@ export class InstitutionalKnowledgeRepository {
 
   private ensureCompiled(): void {
     if (!this.initialized) {
-      this.wipeAll();
+      this.compileMultiYearRepository();
     }
   }
 

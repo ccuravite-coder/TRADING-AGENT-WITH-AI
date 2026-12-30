@@ -140,10 +140,27 @@ export class PostgresHybridStore {
   private pendingPgWrites = new Set<Promise<void>>();
   private lastPgError: string | undefined;
   private seeded = false;
-  private zeroDataMode = true;
+  private zeroDataMode = false;
 
   private constructor() {
     this.hydrateLocalFallbackSync();
+  }
+
+  public repopulateInstitutionalCatalogSync(): void {
+    this.zeroDataMode = false;
+    const docs = buildInstitutionalRuleTreeCatalog();
+    for (const d of docs) {
+      this.strategies.set(d.id, d);
+    }
+    const cal = historicalCalibrationEngine.runDeterministicCalibrationSuite();
+    for (const rec of cal.records) {
+      this.calibratedSubConcepts.set(rec.subConceptId, rec);
+    }
+    const verifiedSetups = institutionalKnowledgeRepository.listAllVerified();
+    for (const setup of verifiedSetups) {
+      this.knowledgeRepository.set(setup.setupId, setup);
+    }
+    this.persistLocalFallbackBestEffort();
   }
 
   public wipeAllSync(): void {
@@ -268,7 +285,24 @@ export class PostgresHybridStore {
     } catch {
       // Ignore read issues on serverless/ephemeral storage
     }
-    // Strict zero-data policy: never auto-seed default catalogs, strategies, or historical setups.
+    if (!this.zeroDataMode && (this.strategies.size === 0 || this.knowledgeRepository.size === 0)) {
+      if (this.strategies.size === 0) {
+        const docs = buildInstitutionalRuleTreeCatalog();
+        for (const d of docs) {
+          this.strategies.set(d.id, d);
+        }
+        const cal = historicalCalibrationEngine.runDeterministicCalibrationSuite();
+        for (const rec of cal.records) {
+          this.calibratedSubConcepts.set(rec.subConceptId, rec);
+        }
+      }
+      if (this.knowledgeRepository.size === 0) {
+        const verifiedSetups = institutionalKnowledgeRepository.listAllVerified();
+        for (const setup of verifiedSetups) {
+          this.knowledgeRepository.set(setup.setupId, setup);
+        }
+      }
+    }
   }
 
   private persistLocalFallbackBestEffort(): void {

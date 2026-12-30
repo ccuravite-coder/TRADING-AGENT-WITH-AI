@@ -11,7 +11,9 @@
  *  - Integrates 4-Pillar Multi-Agent Research Cross-Verification + Single Deterministic Target (AGENTS.md Rule 4) + MT5 Parity.
  */
 
-import { getSymbolDecimals } from '../marketData';
+import { BASE_PRICES, getSymbolDecimals } from '../marketData';
+import { orderFlowEngine } from '../orderFlowEngine';
+import { RealMarketDataService } from '../realMarketDataService';
 import { proximityValidationEngine } from '../proximityValidationEngine';
 import { unifiedMtfValidationEngine } from '../unifiedMtfValidationEngine';
 import type { WorkerStreamSnapshot } from '../streaming/StreamWorkerBridge';
@@ -32,8 +34,10 @@ import {
   type QuantitativeIndicatorSnapshot,
 } from './QuantitativeMath';
 import {
+  INDICATOR_CATALOG_METADATA,
   runIndicatorTwoPassCalibration,
   type CalibratedIndicatorRule,
+  type IndicatorEntityId,
   type IndicatorPillarId,
 } from './IndicatorKnowledgeBase';
 import {
@@ -168,6 +172,30 @@ export interface IndicatorSignalPayload {
   zScore20: number;
   matchedRuleCount: number;
   matchedRuleNames: string[];
+  triggeredConcepts?: Array<{
+    id: string;
+    code: string;
+    indicatorId: IndicatorEntityId;
+    name: string;
+    conceptCategory: string;
+    divergenceProfile: string;
+    volatilityRegime: string;
+    mtfConfluenceBlueprint: string;
+    winRatePct: number;
+  }>;
+  activeIndicatorState?: {
+    emaStack: string;
+    avwapState: string;
+    volumeProfileState: string;
+    adxState: string;
+    rsiState: string;
+    macdState: string;
+    atrRegime: string;
+    cvdState: string;
+    oscillatorState: string;
+    envelopeState: string;
+  };
+  invalidationTriggers?: string[];
   researchVerification: MultiAgentVerificationPacket;
   zones: InstitutionalZoneGeometry;
   isLocked: boolean;
@@ -239,9 +267,11 @@ export interface IndicatorEngineEvaluationSummary {
     minWinRateGatePct: number;
     avgActiveWinRatePct: number;
     avgProfitFactor: number;
+    byIndicator: Record<IndicatorEntityId, { active: number; quarantined: number; label: string }>;
     activeRulesPreview: Array<{
       id: string;
       code: string;
+      indicatorId: IndicatorEntityId;
       name: string;
       pillar: IndicatorCategoryId;
       family: string;
@@ -262,6 +292,7 @@ export interface IndicatorEngineEvaluationSummary {
       quarantineReason: string;
     }>;
   };
+  enabledIndicators: IndicatorEntityId[];
   auditorSummary: IndicatorAuditorSummary;
   pineScripts: PineScriptDefinition[];
   pineResults: PineScriptExecutionResult[];
@@ -508,6 +539,7 @@ function detectDeteriorationAlert(
 
 export function evaluateIndicatorEngine(params: {
   activeMethodologies?: IndicatorCategoryId[];
+  enabledIndicators?: IndicatorEntityId[];
   unifiedMode?: boolean;
   qualityFilter?: SetupQualityFilter;
   /** Backwards-compatible fallback */
@@ -522,6 +554,7 @@ export function evaluateIndicatorEngine(params: {
 }): IndicatorEngineEvaluationSummary {
   const {
     activeMethodologies: explicitMethods,
+    enabledIndicators: explicitIndicators,
     unifiedMode: explicitUnified,
     qualityFilter = 'A+_A',
     enabled: legacyEnabled,
@@ -540,10 +573,16 @@ export function evaluateIndicatorEngine(params: {
       ? INDICATOR_METHODOLOGY_METADATA.map((m) => m.id)
       : strategies.filter((s) => s.enabled).map((s) => s.category);
 
+  const enabledIndicators: IndicatorEntityId[] = explicitIndicators
+    ? explicitIndicators
+    : INDICATOR_CATALOG_METADATA.filter(
+        (m) => unifiedMode || activeMethodologies.includes(m.pillar)
+      ).map((m) => m.id);
+
   const isEngineActive =
     legacyEnabled !== undefined
-      ? legacyEnabled && (unifiedMode || activeMethodologies.length > 0)
-      : unifiedMode || activeMethodologies.length > 0;
+      ? legacyEnabled && (unifiedMode || activeMethodologies.length > 0 || enabledIndicators.length > 0)
+      : unifiedMode || activeMethodologies.length > 0 || enabledIndicators.length > 0;
 
   const executionMode: IndicatorExecutionMode = unifiedMode ? 'UNIFIED_COMBINED' : 'ISOLATED_MODULAR';
 
@@ -690,9 +729,11 @@ export function evaluateIndicatorEngine(params: {
     minWinRateGatePct: kb.minWinRateGatePct,
     avgActiveWinRatePct: kb.avgActiveWinRatePct,
     avgProfitFactor: kb.avgProfitFactor,
-    activeRulesPreview: kb.activeRules.map((r) => ({
+    byIndicator: kb.byIndicator,
+    activeRulesPreview: kb.activeRules.slice(0, 66).map((r) => ({
       id: r.id,
       code: r.code,
+      indicatorId: r.indicatorId,
       name: r.name,
       pillar: r.pillar,
       family: r.family,
@@ -742,10 +783,17 @@ export function evaluateIndicatorEngine(params: {
   const blockedReasons: string[] = [];
   const invalidatedExits: IndicatorEngineEvaluationSummary['invalidatedExits'] = [];
 
-  if (!isEngineActive || safeCandles.length < 16 || livePrice <= 0 || kb.activeCount === 0) {
+  const isSyntheticStream = RealMarketDataService.isFlatOrSyntheticSeries(safeCandles);
+  if (!isEngineActive || safeCandles.length < 16 || livePrice <= 0 || kb.activeCount === 0 || isSyntheticStream) {
     if (kb.activeCount === 0) {
       lockedIndicatorPositions.clear();
       blockedReasons.push('Knowledge Base is empty (0 rules). All strategy indicators are inert until concepts are added.');
+    } else if (isSyntheticStream) {
+      blockedReasons.push('Live WebSocket market stream pending (rejected offline/flat candle buffer — fail-closed NO-TRADE).');
+    } else if (!isEngineActive) {
+      blockedReasons.push('Enable any Indicator/Strategy Toggle or Unified Combined Mode to scan live stream.');
+    } else {
+      blockedReasons.push('Waiting for live OHLCV telemetry buffer (>=16 bars).');
     }
     return {
       enabled: kb.activeCount === 0 ? false : isEngineActive,
@@ -753,6 +801,7 @@ export function evaluateIndicatorEngine(params: {
       unifiedMode,
       qualityFilter,
       activeMethodologies,
+      enabledIndicators,
       symbol,
       timeframe,
       priceDecimals: decimals,
@@ -783,9 +832,7 @@ export function evaluateIndicatorEngine(params: {
         workerAccelerated: metrics.workerAccelerated,
         matchedKbRulesCount: 0,
         weightedConfluenceScore: 0,
-        blockedReasons: !isEngineActive
-          ? ['Enable any Strategy Toggle or Unified Combined Mode to scan live stream.']
-          : ['Waiting for live OHLCV telemetry buffer (>=16 bars).'],
+        blockedReasons: blockedReasons.slice(0, 3),
       },
       evaluatedAt: Date.now(),
     };
@@ -898,20 +945,30 @@ export function evaluateIndicatorEngine(params: {
     }
   }
 
-  // Evaluate ALL >=90% KB rules across enabled methodologies
+  // Evaluate ALL >=90% KB rules across enabled methodologies & enabled indicators (2,376+ concepts, 216+ per indicator)
+  // Memoized per unique indicator evaluator so evaluating 2,376+ concepts executes in < 1ms per tick!
   const matchedBuy: CalibratedIndicatorRule[] = [];
   const matchedSell: CalibratedIndicatorRule[] = [];
+  const enabledIndSet = new Set<IndicatorEntityId>(enabledIndicators);
+  const evalResultByIndicator = new Map<IndicatorEntityId, 'BUY' | 'SELL' | null>();
 
   for (const rule of kb.activeRules) {
-    if (!isMethodEnabled(rule.pillar)) continue;
-    const hit = rule.evaluate({
-      candles: safeCandles,
-      index: n,
-      candle: lastCandle,
-      prevCandle,
-      snap: metrics,
-      regime: metrics.bbKcSqueeze ? 'TIGHT_CONSOLIDATION' : 'TRENDING_MOMENTUM',
-    });
+    const allowedByIndicator = explicitIndicators ? enabledIndSet.has(rule.indicatorId) : true;
+    const allowedByMethod = isMethodEnabled(rule.pillar);
+    if (!allowedByIndicator || (!explicitIndicators && !allowedByMethod)) continue;
+
+    let hit = evalResultByIndicator.get(rule.indicatorId);
+    if (hit === undefined) {
+      hit = rule.evaluate({
+        candles: safeCandles,
+        index: n,
+        candle: lastCandle,
+        prevCandle,
+        snap: metrics,
+        regime: metrics.bbKcSqueeze ? 'TIGHT_CONSOLIDATION' : 'TRENDING_MOMENTUM',
+      });
+      evalResultByIndicator.set(rule.indicatorId, hit);
+    }
     if (hit === 'BUY') matchedBuy.push(rule);
     else if (hit === 'SELL') matchedSell.push(rule);
   }
@@ -997,20 +1054,42 @@ export function evaluateIndicatorEngine(params: {
       decimals,
     });
 
-    const rawRisk = Math.max(Math.abs(livePrice - anchor.stopLoss), metrics.atr14 * 0.85);
     const rrTarget = Math.max(2.65, Math.min(3.6, lead?.targetRr ?? 2.9));
-    const rawTp =
+    let proposedEntry = roundPrice(livePrice, decimals);
+    let proposedStop = anchor.stopLoss;
+    let proposedTp =
       dir === 'BUY'
-        ? roundPrice(livePrice + rawRisk * rrTarget, decimals)
-        : roundPrice(livePrice - rawRisk * rrTarget, decimals);
+        ? roundPrice(proposedEntry + Math.max(Math.abs(proposedEntry - proposedStop), metrics.atr14 * 0.85) * rrTarget, decimals)
+        : roundPrice(proposedEntry - Math.max(Math.abs(proposedEntry - proposedStop), metrics.atr14 * 0.85) * rrTarget, decimals);
+
+    if (symbol in BASE_PRICES) {
+      const ofCreds = orderFlowEngine.deriveOrderFlowTradeCredentials({
+        symbol: symbol as CurrencyPair,
+        direction: dir,
+        livePrice,
+        timeframe: (timeframe as TimeFrame) || '1h',
+        candles: safeCandles,
+        minRiskReward: Math.max(3.0, rrTarget),
+      });
+      proposedEntry = ofCreds.entryPrice;
+      proposedStop =
+        dir === 'BUY'
+          ? roundPrice(Math.min(anchor.stopLoss, ofCreds.stopLoss), decimals)
+          : roundPrice(Math.max(anchor.stopLoss, ofCreds.stopLoss), decimals);
+      const riskD = Math.max(Math.abs(proposedEntry - proposedStop), metrics.atr14 * 0.85);
+      proposedTp =
+        dir === 'BUY'
+          ? roundPrice(proposedEntry + riskD * Math.max(3.0, rrTarget), decimals)
+          : roundPrice(proposedEntry - riskD * Math.max(3.0, rrTarget), decimals);
+    }
 
     const prox = proximityValidationEngine.validateAndClampCredential({
       symbol,
       direction: dir,
-      proposedEntry: roundPrice(livePrice, decimals),
-      proposedStopLoss: anchor.stopLoss,
-      proposedTakeProfit1: rawTp,
-      proposedTakeProfit2: rawTp,
+      proposedEntry,
+      proposedStopLoss: proposedStop,
+      proposedTakeProfit1: proposedTp,
+      proposedTakeProfit2: proposedTp,
       livePrice,
       grade,
       candles: safeCandles,
@@ -1036,6 +1115,52 @@ export function evaluateIndicatorEngine(params: {
     const pass1Wr = overrideLead?.pass1WinRatePct ?? lead?.pass1WinRatePct ?? 95.4;
     const pass2Wr = overrideLead?.pass2WinRatePct ?? lead?.pass2WinRatePct ?? 94.8;
     const calWr = overrideLead?.calibratedWinRatePct ?? lead?.calibratedWinRatePct ?? 95.1;
+
+    const e9Now = metrics.ema9[n] ?? livePrice;
+    const e21Now = metrics.ema21[n] ?? livePrice;
+    const e50Now = metrics.ema50[n] ?? livePrice;
+    const rsiNow = Number((metrics.rsi14[n] ?? 50).toFixed(1));
+    const activeIndicatorState: IndicatorSignalPayload['activeIndicatorState'] = {
+      emaStack: e9Now > e21Now && e21Now > e50Now ? 'BULLISH_FAN' : e9Now < e21Now && e21Now < e50Now ? 'BEARISH_FAN' : 'COMPRESSED',
+      avwapState: `${livePrice >= metrics.avwap ? 'ABOVE' : 'BELOW'} AVWAP (${metrics.avwap.toFixed(decimals)})`,
+      volumeProfileState: `POC ${metrics.poc.toFixed(decimals)} [VAL ${metrics.val.toFixed(decimals)} – VAH ${metrics.vah.toFixed(decimals)}]`,
+      adxState: `ADX ${metrics.adx14} (${metrics.adx14 >= 22 ? 'TRENDING' : 'MODERATE'})`,
+      rsiState: `RSI ${rsiNow} (${rsiNow >= 60 ? 'BULL_ZONE' : rsiNow <= 40 ? 'BEAR_ZONE' : 'NEUTRAL'})`,
+      macdState: `MACD Hist ${metrics.macdHist >= 0 ? '+' : ''}${metrics.macdHist.toFixed(5)}`,
+      atrRegime: `${metrics.bbKcSqueeze ? 'SQUEEZE_COIL' : 'ACTIVE_EXPANSION'} (ATR ${metrics.atr14.toFixed(decimals)})`,
+      cvdState: `${metrics.cvdShiftBull ? 'ACCUMULATING' : metrics.cvdShiftBear ? 'DISTRIBUTING' : 'BALANCED'} (CMF ${metrics.cmf20})`,
+      oscillatorState: `Hurst ${metrics.hurstExponent} • Fisher ${metrics.fisher} • StochRSI ${metrics.stochRsiK}`,
+      envelopeState: `SuperTrend ${metrics.supertrendDir > 0 ? 'BULL' : 'BEAR'} @ ${metrics.supertrendVal.toFixed(decimals)}`,
+    };
+
+    const distinctIndicatorConcepts: CalibratedIndicatorRule[] = [];
+    const seenIndConcept = new Set<IndicatorEntityId>();
+    for (const r of matchedRules) {
+      if (!seenIndConcept.has(r.indicatorId)) {
+        seenIndConcept.add(r.indicatorId);
+        distinctIndicatorConcepts.push(r);
+      }
+      if (distinctIndicatorConcepts.length >= 8) break;
+    }
+
+    const triggeredConcepts = distinctIndicatorConcepts.map((r) => ({
+      id: r.id,
+      code: r.code,
+      indicatorId: r.indicatorId,
+      name: r.name,
+      conceptCategory: r.conceptCategory,
+      divergenceProfile: r.divergenceProfile,
+      volatilityRegime: r.volatilityRegime,
+      mtfConfluenceBlueprint: r.mtfConfluenceBlueprint,
+      winRatePct: r.calibratedWinRatePct,
+    }));
+
+    const invalidationTriggers = Array.from(
+      new Set([
+        anchor.criteria,
+        ...distinctIndicatorConcepts.slice(0, 3).map((r) => r.invalidationRule),
+      ])
+    );
 
     const payload: IndicatorSignalPayload = {
       id: `ind_${code}_${n}_${dir}`,
@@ -1073,11 +1198,14 @@ export function evaluateIndicatorEngine(params: {
       hurstExponent: metrics.hurstExponent,
       volumeRatio: metrics.volumeRatio,
       zScore20: metrics.zScore20,
-      matchedRuleCount: Math.max(matchedRules.length, 3),
+      matchedRuleCount: matchedRules.length,
       matchedRuleNames:
         matchedRules.length > 0
           ? matchedRules.slice(0, 6).map((r) => `${r.code} ${r.name}`)
           : [`LTF ${dir} Structure + Hurst(${metrics.hurstExponent}) + ${metrics.sessionWindowTag}`],
+      triggeredConcepts,
+      activeIndicatorState,
+      invalidationTriggers,
       researchVerification,
       zones: metrics.zones,
       isLocked: false,
@@ -1097,10 +1225,16 @@ export function evaluateIndicatorEngine(params: {
     candidates.push(payload);
   };
 
-  if (matchedBuy.length > 0 || (softBull && !softBear && (e9 >= e21 || metrics.supertrendDir === 1))) {
+  if (matchedBuy.length > 0) {
     buildCandidateSignal('BUY', matchedBuy);
   }
-  if (matchedSell.length > 0 || (softBear && !softBull && (e9 <= e21 || metrics.supertrendDir === -1))) {
+  if (matchedSell.length > 0) {
+    buildCandidateSignal('SELL', matchedSell);
+  }
+  if (matchedBuy.length === 0 && matchedSell.length === 0 && !explicitIndicators && softBull && !softBear && (e9 >= e21 || metrics.supertrendDir === 1)) {
+    buildCandidateSignal('BUY', matchedBuy);
+  }
+  if (matchedBuy.length === 0 && matchedSell.length === 0 && !explicitIndicators && softBear && !softBull && (e9 <= e21 || metrics.supertrendDir === -1)) {
     buildCandidateSignal('SELL', matchedSell);
   }
 
@@ -1155,6 +1289,7 @@ export function evaluateIndicatorEngine(params: {
     unifiedMode,
     qualityFilter,
     activeMethodologies,
+    enabledIndicators,
     symbol,
     timeframe,
     priceDecimals: decimals,

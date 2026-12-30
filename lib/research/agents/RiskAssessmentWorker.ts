@@ -8,6 +8,7 @@
 import { DiscoveryBrief, RiskAgentResult, RiskFactor, TechnicalAgentResult } from '../types';
 import { communityChatEngine } from '../CommunityChatEngine';
 import { roundAssetPrice } from '../LiveChartTelemetryService';
+import { geminiBackendClient } from '../../ai/GeminiBackendClient';
 
 export class RiskAssessmentWorker {
   public async analyze(
@@ -126,17 +127,60 @@ export class RiskAssessmentWorker {
       },
     ];
 
-    const vp = brief.aPlusSetupIndex?.volumeProfile;
-    const amtSnap = brief.aPlusSetupIndex?.methodologies.amt;
-    const amtBonus = amtSnap && amtSnap.matchedAPlusCount > 0 ? 1 : 0;
+    // Server-side Live Gemini Risk Assessment Audit (Strict Tier 2 — Fails Closed if Unavailable)
+    const entryPx = technicalContext?.tradePlan?.entryZone?.min || price;
+    const singleTpPx = technicalContext?.tradePlan?.target1?.price || r(price + atr * 3.0);
+    const geminiRisk = await geminiBackendClient.runRiskAssessmentAgent({
+      symbol: brief.symbol,
+      livePrice: price,
+      atr14: atr,
+      atrPercent,
+      entryPrice: entryPx,
+      stopLoss: stopPrice,
+      singleTarget: singleTpPx,
+      riskRewardRatio: rrRatio,
+      historicalVol30d: brief.volatility.historicalVol30d,
+    });
 
-    // Five INVERTED 0-20 Sub-Scores (Higher = Safer / Lower Risk)
-    const volatilitySafetyScore = Math.min(20, Math.max(6, Math.round(19 - atrPercent * 1.4 - (hasVolatilityTalk ? 1 : 0))));
-    const downsideProtectionScore = Math.min(20, Math.max(8, (hasStopLossTalk ? 17 : 15) + (rrRatio >= 1.8 ? 1 : 0) + amtBonus));
-    const macroResilienceScore = Math.min(20, Math.max(8, (hasMacroRiskTalk ? 14 : 16) + (brief.assetClass === 'METALS' ? 1 : 0)));
-    const liquidityScore = Math.min(20, Math.max(10, (hasLiquidityTalk ? 17 : 18) + (vp && vp.hvnLevels.length > 0 ? 1 : 0)));
-    const riskRewardScore = Math.min(20, Math.max(7, rrRatio >= 2.2 ? 19 : rrRatio >= 1.7 ? 17 : rrRatio >= 1.3 ? 14 : 10));
+    if (!geminiRisk.geminiPowered) {
+      return {
+        agentName: 'Risk Assessment Agent',
+        weight: 0.15,
+        status: 'FAILED',
+        volatilityMetrics: {
+          historicalVolAnnualized: brief.volatility.historicalVol30d,
+          atr14Points: atr,
+          atrPercent,
+          beta: brief.volatility.betaVsBenchmark,
+          optionsIVPercentile: brief.volatility.optionsIVRank ?? 48,
+        },
+        bearCaseDrawdownScenario,
+        correlations,
+        liquidityAssessment: { ...liquidityAssessment, executionRisk: 'WIDE_SPREAD_RISK' },
+        positionSizingKelly: { ...positionSizingKelly, recommendedPositionPercentNAV: 0 },
+        top5RiskMatrix,
+        subScores: { volatilitySafety: 0, downsideProtection: 0, macroResilience: 0, liquidity: 0, riskRewardRatio: 0 },
+        totalScore: 0,
+        keyInsights: [`FAIL-CLOSED: ${geminiRisk.error || 'Live Gemini API unavailable for Risk Assessment Agent.'}`],
+        geminiTelemetry: {
+          geminiPowered: false,
+          model: geminiRisk.model,
+          latencyMs: geminiRisk.latencyMs,
+          totalTokens: 0,
+          error: geminiRisk.error,
+        },
+      };
+    }
 
+    const aiRisk = geminiRisk.data;
+    const clampAi = (v: number | undefined, fallbackVal: number) =>
+      Math.min(20, Math.max(0, Math.round(typeof v === 'number' && Number.isFinite(v) ? v : fallbackVal)));
+
+    const volatilitySafetyScore = clampAi(aiRisk.subScores?.volatilitySafety, 12);
+    const downsideProtectionScore = clampAi(aiRisk.subScores?.downsideProtection, 12);
+    const macroResilienceScore = clampAi(aiRisk.subScores?.macroResilience, 12);
+    const liquidityScore = clampAi(aiRisk.subScores?.liquidity, 12);
+    const riskRewardScore = clampAi(aiRisk.subScores?.riskRewardRatio, 12);
     const totalScore =
       volatilitySafetyScore +
       downsideProtectionScore +
@@ -144,10 +188,18 @@ export class RiskAssessmentWorker {
       liquidityScore +
       riskRewardScore;
 
-    const sampleRiskMsg =
-      messages.find((m) => m.text.toLowerCase().includes('risk') || m.text.toLowerCase().includes('stop'))?.text ||
-      messages[messages.length - 1]?.text ||
-      'Risk parameters anchored to active chart ATR.';
+    liquidityAssessment.executionRisk = aiRisk.executionRisk || liquidityAssessment.executionRisk;
+    if (typeof aiRisk.recommendedPositionPercentNAV === 'number' && aiRisk.recommendedPositionPercentNAV > 0) {
+      positionSizingKelly.recommendedPositionPercentNAV = Number(
+        Math.min(5.0, Math.max(0.25, aiRisk.recommendedPositionPercentNAV)).toFixed(2)
+      );
+      positionSizingKelly.maxRiskExposureDollars = Math.round(
+        100000 * (positionSizingKelly.recommendedPositionPercentNAV / 100)
+      );
+    }
+    if (Array.isArray(aiRisk.topRiskMitigations) && aiRisk.topRiskMitigations.length > 0 && top5RiskMatrix[0]) {
+      top5RiskMatrix[0].mitigationStrategy = aiRisk.topRiskMitigations[0];
+    }
 
     return {
       agentName: 'Risk Assessment Agent',
@@ -173,16 +225,17 @@ export class RiskAssessmentWorker {
         riskRewardRatio: riskRewardScore,
       },
       totalScore,
-      keyInsights: [
-        `Live Volatility Audit (${brief.symbol}): ATR-14 = ${atr} (${atrPercent}%), Annualized Vol = ${brief.volatility.historicalVol30d}%.`,
-        `Dynamic Stop & Bear Stress Test: Primary stop anchored at ${brief.pricing.currency} ${stopPrice}; deep stress floor at ${brief.pricing.currency} ${deepCorrectionPrice}.`,
-        `Kelly Criterion Governance: Recommended allocation ${recommendedNav}% NAV (1:${rrRatio} R:R profile, max risk $${positionSizingKelly.maxRiskExposureDollars}).`,
-        ...(vp
-          ? [`AMT Volume Profile Guardrails: POC ${vp.poc} | Value Area [${vp.val} – ${vp.vah}] | AVWAP ${vp.anchoredVwap}.`]
-          : []),
-        `Chat Risk Context (${transcript.tickerTag}): "${sampleRiskMsg.slice(0, 105)}..."`,
-        `Top Risk Mitigation: ${top5RiskMatrix[0].mitigationStrategy}`,
-      ],
+      keyInsights:
+        aiRisk.keyInsights && aiRisk.keyInsights.length > 0
+          ? aiRisk.keyInsights
+          : [`Gemini Risk Governance: Allocation ${positionSizingKelly.recommendedPositionPercentNAV}% NAV (${liquidityAssessment.executionRisk})`],
+      geminiTelemetry: {
+        geminiPowered: true,
+        model: geminiRisk.model,
+        interactionId: geminiRisk.interactionId,
+        latencyMs: geminiRisk.latencyMs,
+        totalTokens: geminiRisk.usage.totalTokens,
+      },
     };
   }
 }

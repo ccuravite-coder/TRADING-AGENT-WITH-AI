@@ -3,6 +3,7 @@ import { LiveMarketFeedManager } from '@/lib/liveMarketFeed';
 import { RealMarketDataService } from '@/lib/realMarketDataService';
 import { BASE_PRICES } from '@/lib/marketData';
 import { evaluateIndicatorEngine, type IndicatorCategoryId } from '@/lib/indicators/IndicatorEngine';
+import type { IndicatorEntityId } from '@/lib/indicators/IndicatorKnowledgeBase';
 import type { SetupQualityFilter } from '@/lib/research/VisionStrategiesEngine';
 import { mt5BridgeEngine } from '@/lib/mt5/MT5BridgeEngine';
 import { knowledgeQueryGateway } from '@/lib/knowledge/KnowledgeQueryGateway';
@@ -26,6 +27,10 @@ export async function GET(req: NextRequest) {
     const activeMethodologies = methodsParam
       ? (methodsParam.split(',').filter(Boolean) as IndicatorCategoryId[])
       : undefined;
+    const indicatorsParam = searchParams.get('indicators');
+    const enabledIndicators = indicatorsParam
+      ? (indicatorsParam.split(',').filter(Boolean) as IndicatorEntityId[])
+      : undefined;
 
     let candles = LiveMarketFeedManager.getCanonicalCandles(symbol, tf).slice(-120);
     if (candles.length < 20) {
@@ -42,6 +47,7 @@ export async function GET(req: NextRequest) {
       candles,
       unifiedMode,
       activeMethodologies,
+      enabledIndicators,
       qualityFilter,
     });
 
@@ -80,6 +86,7 @@ export async function GET(req: NextRequest) {
 
     return NextResponse.json({
       success: true,
+      tier: 'TIER_1_DETERMINISTIC_STORED_DATA',
       summary,
       knowledgeGateway,
       mt5Receipt,

@@ -40,37 +40,7 @@ async function runResearchAnalysisWithGemini(
     strategyOptions
   );
 
-  const livePrice = report.brief.pricing.currentPrice;
-  const upsideTarget = report.thesis.bullCatalysts[0]?.upsideTargetPrice ?? report.technical.tradePlan.target1.price;
-  const downsideFloor = report.thesis.bearRisks[0]?.downsideTargetPrice ?? report.technical.tradePlan.stopLoss.price;
-
-  const geminiBullBear = await geminiBackendClient.synthesizeBullBearCards({
-    symbol: report.symbol,
-    timeframe,
-    livePrice,
-    signal: report.signal,
-    upsideTarget,
-    downsideFloor,
-    orderFlowBasis: report.technical.tradePlan.entryZone.note || 'Order Flow Session POC/Value Area',
-    fallbackExecutiveThesis: report.thesis.executiveThesis || '',
-    fallbackBullTitle: report.thesis.bullCatalysts[0]?.title || `${report.symbol} Upside Objective`,
-    fallbackBullExplanation: report.thesis.bullCatalysts[0]?.catalystExplanation || '',
-    fallbackBearTitle: report.thesis.bearRisks[0]?.title || `${report.symbol} Downside Floor`,
-    fallbackBearExplanation: report.thesis.bearRisks[0]?.riskExplanation || '',
-  });
-
-  if (geminiBullBear.geminiPowered) {
-    report.thesis.executiveThesis = geminiBullBear.data.executiveThesis;
-    if (report.thesis.bullCatalysts[0]) {
-      report.thesis.bullCatalysts[0].title = geminiBullBear.data.bullCatalystTitle;
-      report.thesis.bullCatalysts[0].catalystExplanation = geminiBullBear.data.bullCatalystExplanation;
-    }
-    if (report.thesis.bearRisks[0]) {
-      report.thesis.bearRisks[0].title = geminiBullBear.data.bearRiskTitle;
-      report.thesis.bearRisks[0].riskExplanation = geminiBullBear.data.bearRiskExplanation;
-    }
-  }
-
+  const aiState = report.aiResearchState;
   const structureParity = geminiStructureReasoningEngine.peekSynchronizedEvaluation(
     report.symbol,
     (VALID_TF.includes(timeframe as TimeFrame) ? timeframe : '1h') as TimeFrame
@@ -78,16 +48,30 @@ async function runResearchAnalysisWithGemini(
 
   return {
     symbol: report.symbol,
+    tier: 'TIER_2_LIVE_GEMINI_AI',
     report,
     structureParity,
     geminiTelemetry: {
-      geminiPowered: geminiBullBear.geminiPowered,
-      model: geminiBullBear.model,
-      interactionId: geminiBullBear.interactionId,
-      latencyMs: geminiBullBear.latencyMs,
-      usage: geminiBullBear.usage,
-      error: geminiBullBear.error,
-      insights: geminiBullBear.data,
+      geminiPowered: Boolean(aiState?.geminiPowered),
+      status: aiState?.status || 'AI_UNAVAILABLE',
+      reason: aiState?.reason || 'Live Gemini Multi-Agent telemetry',
+      model: aiState?.model || geminiBackendClient.getModelName(),
+      interactionId: aiState?.agentTelemetry.find((t) => t.interactionId)?.interactionId,
+      latencyMs: aiState?.avgLatencyMs || 0,
+      usage: {
+        inputTokens: 0,
+        outputTokens: 0,
+        totalTokens: aiState?.totalTokens || 0,
+      },
+      agentTelemetry: aiState?.agentTelemetry || [],
+      error: !aiState?.geminiPowered ? aiState?.reason : undefined,
+      insights: {
+        executiveThesis: report.thesis.executiveThesis,
+        bullCatalystTitle: report.thesis.bullCatalysts[0]?.title || '',
+        bullCatalystExplanation: report.thesis.bullCatalysts[0]?.catalystExplanation || '',
+        bearRiskTitle: report.thesis.bearRisks[0]?.title || '',
+        bearRiskExplanation: report.thesis.bearRisks[0]?.riskExplanation || '',
+      },
     },
   };
 }

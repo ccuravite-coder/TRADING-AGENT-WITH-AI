@@ -9,6 +9,8 @@
 
 import { DiscoveryBrief, FundamentalAgentResult } from '../types';
 import { communityChatEngine } from '../CommunityChatEngine';
+import { geminiBackendClient } from '../../ai/GeminiBackendClient';
+import { knowledgeEngine } from '../../knowledge/KnowledgeEngine';
 
 export class FundamentalAnalysisWorker {
   public async analyze(brief: DiscoveryBrief): Promise<FundamentalAgentResult> {
@@ -97,74 +99,67 @@ export class FundamentalAnalysisWorker {
       cotPositioningBias: (isBullishChat && rsi >= 50) ? 'HEAVY_COMMERCIAL_LONG' : isBearishChat ? 'COMMERCIAL_SHORT' : 'COMMERCIAL_NEUTRAL',
     };
 
-    // 3. Five Deterministic 0-20 Sub-Scores grounded in Live Price Momentum + Chat Consensus + Macro
-    const biasAdj = isBullishChat ? 2 : isBearishChat ? -3 : 0;
-    const momentumAdj = changePct > 0.6 ? 1 : changePct < -0.6 ? -1 : 0;
-    const consensusBoost = consensusPct >= 70 ? 1 : consensusPct <= 45 ? -1 : 0;
-
-    const macroSnap = brief.aPlusSetupIndex?.methodologies.macro_catalyst;
+    // 3. Server-side Live Gemini Fundamental Reasoning (Strict Tier 2 — Fails Closed if Unavailable)
+    const matchedFundRules = knowledgeEngine
+      .getAllRules()
+      .filter((kr) => kr.category === 'FUNDAMENTAL' && kr.expectedWinRate >= 80)
+      .slice(0, 6)
+      .map((kr) => `[${kr.ruleName}] WR=${kr.expectedWinRate}% (${kr.fundamentalExecutionSpec?.macroCatalystType || kr.invalidationCriteria})`);
     const macroMatrixInfo = brief.aPlusSetupIndex?.macroMatrix;
-    const macroBiasAdj =
-      macroSnap && macroSnap.score >= 72
-        ? macroSnap.direction === 'BUY'
-          ? 1
-          : -1
-        : 0;
-    const valuationScore = clampSub(
-      (hasValuationTalk ? 14 : 13) +
-      biasAdj +
-      macroBiasAdj +
-      (isEquity ? (pegRatio < 1.35 ? 2 : pegRatio > 2.0 ? -1 : 0) : (realYieldDiff >= 0.5 ? 2 : 0)) +
-      consensusBoost
-    );
 
-    const growthScore = clampSub(
-      (hasGrowthTalk ? 15 : 13) +
-      biasAdj +
-      momentumAdj +
-      (volSurge > 1.15 ? 1 : 0) +
-      (velocity >= 65 ? 1 : 0)
-    );
+    const geminiFund = await geminiBackendClient.runFundamentalResearchAgent({
+      symbol: brief.symbol,
+      assetClass: brief.assetClass,
+      livePrice,
+      currency: brief.pricing.currency,
+      centralBankStance: brief.macro.centralBankStance,
+      policyRate: brief.macro.policyInterestRate,
+      cpiYoY: brief.macro.cpiInflationYoY,
+      realYield10Y: brief.macro.realYield10Y,
+      dxyIndex: brief.macro.dxyIndex,
+      changePercent: changePct,
+      matchedFundamentalRules: matchedFundRules,
+      macroDriverSummary: macroMatrixInfo
+        ? `${macroMatrixInfo.pairDriverLabel} (${macroMatrixInfo.correlationBias}, Composite ${macroMatrixInfo.externalCompositeScore})`
+        : `${brief.macro.centralBankStance} Policy ${brief.macro.policyInterestRate}% vs CPI ${brief.macro.cpiInflationYoY}%`,
+    });
 
-    const profitabilityScore = clampSub(
-      14 +
-      biasAdj +
-      (isEquity ? (opMargin >= 24 ? 2 : 0) : (Math.abs(realYieldDiff) > 1.0 ? 1 : 0)) +
-      momentumAdj
-    );
+    if (!geminiFund.geminiPowered) {
+      return {
+        agentName: 'Fundamental Analysis Agent',
+        weight: 0.25,
+        status: 'FAILED',
+        assetSpecificMetrics: metrics,
+        subScores: { valuation: 0, growth: 0, profitability: 0, financialHealth: 0, moatStrength: 0 },
+        totalScore: 0,
+        keyInsights: [`FAIL-CLOSED: ${geminiFund.error || 'Live Gemini API unavailable for Fundamental Analysis Agent.'}`],
+        geminiTelemetry: {
+          geminiPowered: false,
+          model: geminiFund.model,
+          latencyMs: geminiFund.latencyMs,
+          totalTokens: 0,
+          error: geminiFund.error,
+        },
+      };
+    }
 
-    const financialHealthScore = clampSub(
-      (hasHealthTalk ? 16 : 15) +
-      (atrPct < 2.2 ? 2 : atrPct > 4.0 ? -2 : 0) +
-      (isBearishChat ? -1 : 1)
-    );
+    const aiFund = geminiFund.data;
+    const clampAi = (v: number | undefined, fallbackVal: number) =>
+      Math.min(20, Math.max(0, Math.round(typeof v === 'number' && Number.isFinite(v) ? v : fallbackVal)));
 
-    const moatStrengthScore = clampSub(
-      (hasMoatTalk ? 16 : 14) +
-      (isBullishChat ? 2 : isBearishChat ? -2 : 0) +
-      consensusBoost
-    );
-
+    const valuationScore = clampAi(aiFund.subScores?.valuation, 12);
+    const growthScore = clampAi(aiFund.subScores?.growth, 12);
+    const profitabilityScore = clampAi(aiFund.subScores?.profitability, 12);
+    const financialHealthScore = clampAi(aiFund.subScores?.financialHealth, 12);
+    const moatStrengthScore = clampAi(aiFund.subScores?.moatStrength, 12);
     const totalScore = valuationScore + growthScore + profitabilityScore + financialHealthScore + moatStrengthScore;
 
-    // 4. Key Insights derived dynamically from live brief + chat discourse
-    const sampleChatMsg = messages.find(m => m.text.toLowerCase().includes('pe') || m.text.toLowerCase().includes('margin') || m.text.toLowerCase().includes('capex') || m.text.toLowerCase().includes('growth') || m.text.toLowerCase().includes('yield'))?.text || messages[1]?.text || `Active fundamental debate for ${brief.symbol}.`;
-
-    const insights = isEquity ? [
-      `Live Valuation Grounding (${brief.symbol} @ ${brief.pricing.currency} ${livePrice}): Forward P/E (~${metrics.forwardPE}x, PEG ${metrics.pegRatio}x) aligned with ${consensusPct}% room consensus.`,
-      `Growth Trajectory: Revenue expectations tracking +${metrics.revenueGrowthYoY}% YoY (${metrics.forwardGuidanceSentiment} guidance posture).`,
-      `Capital Efficiency & Moat: Gross margin ${metrics.grossMarginPercent}%, Operating margin ${metrics.operatingMarginPercent}%, ROIC ${metrics.roic}% (${metrics.moatRating}).`,
-      `Community Quote (${transcript.tickerTag}): "${sampleChatMsg.slice(0, 110)}..."`,
-      `Balance Sheet Health: Debt-to-Equity ${metrics.debtToEquity} with ${metrics.currentRatio}x current liquidity coverage.`,
-    ] : [
-      `Macro Sovereign Grounding (${brief.symbol} @ ${brief.pricing.currency} ${livePrice}): Policy rate ${brief.macro.policyInterestRate}% (${brief.macro.centralBankStance}) vs ${brief.macro.cpiInflationYoY}% CPI.`,
-      `Real Yield & Carry Spread: Net differential ${metrics.realYieldDifferential}% | PPP Deviation ${metrics.purchasingPowerParityDeviationPercent}%.`,
-      `Institutional Flow Bias: ${metrics.cotPositioningBias} (${consensusPct}% ${transcript.consensusSentiment} consensus across ${transcript.totalMessages} messages).`,
-      ...(macroMatrixInfo
-        ? [`Macro Correlation Matrix: ${macroMatrixInfo.pairDriverLabel} (${macroMatrixInfo.correlationBias}, Composite ${macroMatrixInfo.externalCompositeScore}, Feeds=${macroMatrixInfo.activeCatalystCount}).`]
-        : []),
-      `Community Quote (${transcript.tickerTag}): "${sampleChatMsg.slice(0, 110)}..."`,
-    ];
+    if (!isEquity) {
+      metrics.cotPositioningBias = aiFund.cotPositioningBias || metrics.cotPositioningBias;
+      if (aiFund.termsOfTradeImpact) {
+        metrics.termsOfTradeImpact = aiFund.termsOfTradeImpact;
+      }
+    }
 
     return {
       agentName: 'Fundamental Analysis Agent',
@@ -179,7 +174,17 @@ export class FundamentalAnalysisWorker {
         moatStrength: moatStrengthScore,
       },
       totalScore,
-      keyInsights: insights,
+      keyInsights:
+        aiFund.keyInsights && aiFund.keyInsights.length > 0
+          ? aiFund.keyInsights
+          : [aiFund.termsOfTradeImpact || `Gemini Fundamental Evaluation @ ${brief.pricing.currency} ${livePrice}`],
+      geminiTelemetry: {
+        geminiPowered: true,
+        model: geminiFund.model,
+        interactionId: geminiFund.interactionId,
+        latencyMs: geminiFund.latencyMs,
+        totalTokens: geminiFund.usage.totalTokens,
+      },
     };
   }
 }

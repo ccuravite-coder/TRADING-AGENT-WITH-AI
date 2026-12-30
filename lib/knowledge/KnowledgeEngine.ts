@@ -22,7 +22,11 @@ import {
 import { TECHNICAL_KNOWLEDGE_BASE } from './technicalKnowledge';
 import { QRI_INSTITUTIONAL_QUANT_EXPANSION_RULES } from './institutionalQuantRules';
 import { FUNDAMENTAL_KNOWLEDGE_BASE } from './fundamentalKnowledge';
-import { CANDLESTICK_KNOWLEDGE_BASE } from './candlestickKnowledge';
+import {
+  CANDLESTICK_KNOWLEDGE_BASE,
+  evaluateLiveCandlestickPatterns,
+  type LiveCandlestickSignalEvaluation,
+} from './candlestickKnowledge';
 import { diagnosticReasoningEngine } from '../diagnosticReasoningEngine';
 import { exhaustiveStrategyCorpusEngine } from '../exhaustiveStrategyCorpusEngine';
 import { unifiedSetupEngine } from '../unifiedSetupEngine';
@@ -45,8 +49,42 @@ export class KnowledgeEngine {
     this.technicalRules = [];
     this.fundamentalRules = [];
     this.candlestickRules = [];
-    this.auditedBaselineCount = 0;
-    setActiveKbRuleCount(0);
+    this.repopulateInstitutionalCorpus();
+  }
+
+  public repopulateInstitutionalCorpus(): {
+    technicalCount: number;
+    fundamentalCount: number;
+    candlestickCount: number;
+    totalCount: number;
+    prunedCount: number;
+  } {
+    const rawTech = [...TECHNICAL_KNOWLEDGE_BASE, ...QRI_INSTITUTIONAL_QUANT_EXPANSION_RULES];
+    const rawFund = [...FUNDAMENTAL_KNOWLEDGE_BASE];
+    const rawCandle = [...CANDLESTICK_KNOWLEDGE_BASE];
+
+    const techRes = partitionHealthyKnowledgeRules(rawTech);
+    const fundRes = partitionHealthyKnowledgeRules(rawFund);
+    const candleRes = partitionHealthyKnowledgeRules(rawCandle);
+
+    this.technicalRules = techRes.retained;
+    this.fundamentalRules = fundRes.retained;
+    this.candlestickRules = candleRes.retained;
+    this.permanentlyPrunedRules = [...techRes.pruned, ...fundRes.pruned, ...candleRes.pruned];
+    this.runtimeStopLossCounts.clear();
+
+    this.auditedBaselineCount =
+      this.technicalRules.length + this.fundamentalRules.length + this.candlestickRules.length;
+    setActiveKbRuleCount(this.auditedBaselineCount);
+    StrategyCorpusBacktester.resetReport();
+
+    return {
+      technicalCount: this.technicalRules.length,
+      fundamentalCount: this.fundamentalRules.length,
+      candlestickCount: this.candlestickRules.length,
+      totalCount: this.auditedBaselineCount,
+      prunedCount: this.permanentlyPrunedRules.length,
+    };
   }
 
   public wipeAll(): void {
@@ -260,6 +298,126 @@ export class KnowledgeEngine {
     return diagnosticReasoningEngine.getDynamicRules();
   }
 
+  public evaluateLiveCandlesticks(params: {
+    candles: Candle[];
+    symbol: CurrencyPair;
+    timeframe?: '1m' | '5m' | '15m' | '1h' | '4h' | '1d';
+  }): LiveCandlestickSignalEvaluation[] {
+    return evaluateLiveCandlestickPatterns({
+      candles: params.candles,
+      symbol: params.symbol,
+      timeframe: params.timeframe,
+      rules: this.candlestickRules,
+    });
+  }
+
+  public getBreakdownMetrics(): {
+    totalRules: number;
+    averageWinRatePct: number;
+    averageProfitFactor: number;
+    averageMaxDrawdownPct: number;
+    averageMinRiskReward: number;
+    categoryBreakdown: Array<{ category: string; family: string; count: number; avgWinRatePct: number }>;
+    winRateTiers: Array<{ tier: string; count: number; minWr: number; maxWr: number }>;
+    riskProfiles: Array<{ method: string; maxRiskPct: number; minRR: number; count: number }>;
+    sessionBreakdown: Record<string, number>;
+    timeframeBreakdown: Record<string, number>;
+  } {
+    const base = [...this.technicalRules, ...this.fundamentalRules, ...this.candlestickRules];
+    if (base.length === 0) {
+      return {
+        totalRules: 0,
+        averageWinRatePct: 0,
+        averageProfitFactor: 0,
+        averageMaxDrawdownPct: 0,
+        averageMinRiskReward: 0,
+        categoryBreakdown: [],
+        winRateTiers: [],
+        riskProfiles: [],
+        sessionBreakdown: {},
+        timeframeBreakdown: {},
+      };
+    }
+
+    const famMap = new Map<string, { category: string; count: number; wrSum: number }>();
+    const tierMap = new Map<string, { count: number; minWr: number; maxWr: number }>();
+    const riskMap = new Map<string, { maxRiskPct: number; minRR: number; count: number }>();
+    const sessionBreakdown: Record<string, number> = {};
+    const timeframeBreakdown: Record<string, number> = {};
+
+    let wrSum = 0;
+    let pfSum = 0;
+    let ddSum = 0;
+    let rrSum = 0;
+
+    for (const r of base) {
+      wrSum += r.expectedWinRate;
+      pfSum += r.profitFactor ?? 2.5;
+      ddSum += r.maxDrawdownPercent ?? 3.0;
+      const minRr = r.dynamicTargetLogic?.minimumRiskRewardRatio ?? 3.0;
+      rrSum += minRr;
+
+      const fam = r.orthogonalFamily || r.subcategory || r.category;
+      const famKey = `${r.category}::${fam}`;
+      const curFam = famMap.get(famKey) || { category: r.category, count: 0, wrSum: 0 };
+      curFam.count += 1;
+      curFam.wrSum += r.expectedWinRate;
+      famMap.set(famKey, curFam);
+
+      const tierKey = r.tier || 'TIER_2_HIGH_CONVICTION';
+      const curTier = tierMap.get(tierKey) || { count: 0, minWr: 100, maxWr: 0 };
+      curTier.count += 1;
+      curTier.minWr = Math.min(curTier.minWr, r.expectedWinRate);
+      curTier.maxWr = Math.max(curTier.maxWr, r.expectedWinRate);
+      tierMap.set(tierKey, curTier);
+
+      const riskMethod = r.dynamicRiskProfile?.proportionalSizingMethod || 'VOLATILITY_ADJUSTED_EQUITY_PERCENT';
+      const maxRisk = r.dynamicRiskProfile?.maxAccountRiskPercent ?? 1.5;
+      const rKey = `${riskMethod}::${maxRisk}`;
+      const curRisk = riskMap.get(rKey) || { maxRiskPct: maxRisk, minRR: minRr, count: 0 };
+      curRisk.count += 1;
+      curRisk.minRR = Math.min(curRisk.minRR, minRr);
+      riskMap.set(rKey, curRisk);
+
+      const sess = r.sessionFilter || 'ALL_LIQUID_SESSIONS';
+      sessionBreakdown[sess] = (sessionBreakdown[sess] || 0) + 1;
+
+      const tf = (r.timeframeTag || r.timeframeScope || 'INTRADAY').toUpperCase();
+      timeframeBreakdown[tf] = (timeframeBreakdown[tf] || 0) + 1;
+    }
+
+    const n = base.length;
+    return {
+      totalRules: n,
+      averageWinRatePct: Number((wrSum / n).toFixed(2)),
+      averageProfitFactor: Number((pfSum / n).toFixed(2)),
+      averageMaxDrawdownPct: Number((ddSum / n).toFixed(2)),
+      averageMinRiskReward: Number((rrSum / n).toFixed(2)),
+      categoryBreakdown: Array.from(famMap.entries())
+        .map(([k, v]) => ({
+          category: v.category,
+          family: k.split('::')[1] || k,
+          count: v.count,
+          avgWinRatePct: Number((v.wrSum / v.count).toFixed(2)),
+        }))
+        .sort((a, b) => b.count - a.count),
+      winRateTiers: Array.from(tierMap.entries()).map(([tier, v]) => ({
+        tier,
+        count: v.count,
+        minWr: Number(v.minWr.toFixed(1)),
+        maxWr: Number(v.maxWr.toFixed(1)),
+      })),
+      riskProfiles: Array.from(riskMap.entries()).map(([k, v]) => ({
+        method: k.split('::')[0],
+        maxRiskPct: v.maxRiskPct,
+        minRR: Number(v.minRR.toFixed(2)),
+        count: v.count,
+      })),
+      sessionBreakdown,
+      timeframeBreakdown,
+    };
+  }
+
   public getAllRules(): KnowledgeRule[] {
     return [
       ...this.technicalRules,
@@ -336,6 +494,9 @@ export class KnowledgeEngine {
       } else if (rule.subcategory.includes('Harmonics')) {
         if (isBull && indicators.bollingerBands.bandwidth >= 0.4 && rule.signalAction.includes('BUY')) doesMatch = true;
         if (isBear && indicators.bollingerBands.bandwidth >= 0.4 && rule.signalAction.includes('SELL')) doesMatch = true;
+      } else if (rule.framework === 'CLASSICAL_QUANT' || rule.subcategory.includes('EMA') || rule.subcategory.includes('VWAP') || rule.subcategory.includes('Squeeze') || rule.subcategory.includes('RSI')) {
+        if (isBull && indicators.ema20 >= indicators.ema50 && rule.signalAction.includes('BUY')) doesMatch = true;
+        if (isBear && indicators.ema20 <= indicators.ema50 && rule.signalAction.includes('SELL')) doesMatch = true;
       } else if (segment === 'INDIAN_MARKET' && rule.marketScope === 'INDIAN_MARKET') {
         if (isBull && rule.signalAction.includes('BUY')) doesMatch = true;
         if (isBear && rule.signalAction.includes('SELL')) doesMatch = true;
@@ -396,20 +557,20 @@ export class KnowledgeEngine {
       if (rule.subcategory.includes('Central Banks')) {
         if (isBull && rateDiff >= 0 && rule.signalAction.includes('BUY')) doesMatch = true;
         if (isBear && rateDiff < 0 && rule.signalAction.includes('SELL')) doesMatch = true;
-      } else if (rule.subcategory.includes('Yields')) {
+      } else if (rule.subcategory.includes('Yield') || rule.subcategory.includes('Rate Differentials') || rule.subcategory.includes('CPI') || rule.subcategory.includes('NFP') || rule.subcategory.includes('Intermarket') || rule.subcategory.includes('Commodities')) {
         if (isBull && rule.signalAction.includes('BUY')) doesMatch = true;
         if (isBear && rule.signalAction.includes('SELL')) doesMatch = true;
       } else if (segment === 'INDIAN_MARKET') {
         if (rule.subcategory.includes('Institutional Flows') && fiiFlowCr !== undefined) {
           if (fiiFlowCr > 0 && isBull && rule.signalAction.includes('BUY')) doesMatch = true;
           if (fiiFlowCr < 0 && isBear && rule.signalAction.includes('SELL')) doesMatch = true;
-        } else if (rule.subcategory.includes('RBI Policy')) {
+        } else if (rule.subcategory.includes('RBI Policy') || rule.subcategory.includes('NSE') || rule.subcategory.includes('NIFTY')) {
           if (isBull && rule.signalAction.includes('BUY')) doesMatch = true;
           if (isBear && rule.signalAction.includes('SELL')) doesMatch = true;
         } else if (rule.subcategory.includes('Earnings')) {
           if (isBull && rule.signalAction.includes('BUY')) doesMatch = true;
         }
-      } else if (rule.subcategory.includes('Global Macro')) {
+      } else if (rule.subcategory.includes('Global') || rule.subcategory.includes('COT')) {
         if (isBull && rule.signalAction.includes('BUY')) doesMatch = true;
         if (isBear && rule.signalAction.includes('SELL')) doesMatch = true;
       }

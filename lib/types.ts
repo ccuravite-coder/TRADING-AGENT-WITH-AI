@@ -561,9 +561,20 @@ export interface DynamicRiskProfile {
 
 export interface CandlestickPatternMetrics {
   patternType: string;
+  formationCategory?:
+    | 'SINGLE_CANDLE'
+    | 'MULTI_CANDLE'
+    | 'REVERSAL'
+    | 'CONTINUATION'
+    | 'LIQUIDITY_GRAB'
+    | 'ABSORPTION'
+    | 'EXHAUSTION'
+    | 'DISPLACEMENT';
   minWickToBodyRatio: number;
   maxOppositeWickPercent: number;
   minBodySizePercent: number;
+  minRangeAtrMultiple?: number;
+  closePositionThresholdPct?: number;
   volumeConfirmationThreshold: number; // e.g. 1.35x 20-period SMA volume
   multiTimeframeAlignment: string[]; // e.g. ['1M', '5M', '15M', '1H', '4H']
   historicalWinRate: number; // e.g. 84.6%
@@ -571,6 +582,37 @@ export interface CandlestickPatternMetrics {
   profitFactor: number; // e.g. 2.85
   structuralConfirmationLocation: 'LIQUIDITY_SWEEP' | 'ORDER_BLOCK' | 'CHOCH_REVERSAL' | 'FAIR_VALUE_GAP' | 'SESSION_HIGH_LOW' | 'KEY_S_R_LEVEL';
   stopLossAnchorPoint: 'DEFINING_CANDLE_EXTREME_WICK' | 'DEFINING_CANDLE_BODY_BOUNDARY';
+  confirmationTrigger?: string;
+  singleTargetProjectionFormula?: string;
+}
+
+export interface ExecutableKnowledgeRuleSpec {
+  higherTimeframeBias: string;
+  marketStructureAlignment: string;
+  liquidityOrDisplacementConfirmation: string;
+  exactEntryTriggerMechanics: string;
+  structureAnchoredStopLoss: string;
+  singleDeterministicTarget: string;
+  realtimeInvalidationRules: string;
+}
+
+export interface FundamentalMacroExecutionSpec {
+  macroCatalystType:
+    | 'CENTRAL_BANK'
+    | 'CPI'
+    | 'PCE'
+    | 'NFP'
+    | 'GDP'
+    | 'RATE_DIFFERENTIAL'
+    | 'BOND_YIELD_SPREAD'
+    | 'INTERMARKET_CORRELATION'
+    | 'COMMODITY_FLOW'
+    | 'INSTITUTIONAL_FLOW';
+  preEventWindowMinutes: number;
+  postEventWindowMinutes: number;
+  volatilityLockoutGuardrail: string;
+  liquiditySweepValidation: string;
+  intermarketCorrelationDriver: string;
 }
 
 export interface CandlestickPatternAnalysis {
@@ -623,6 +665,8 @@ export interface KnowledgeRule {
   invalidationCriteria: string;
   framework?: 'SMC' | 'ICT' | 'CLASSICAL_QUANT' | 'MACRO_REGIME' | 'CENTRAL_BANK' | 'COT_FLOW' | 'PRICE_ACTION_CANDLESTICK';
   timeframeScope?: 'MICRO' | 'INTRADAY' | 'SWING' | 'MACRO';
+  timeframeTag?: '1m' | '5m' | '15m' | '1h' | '4h' | '1d';
+  sessionFilter?: 'LONDON_KILLZONE' | 'NY_AM_KILLZONE' | 'NY_PM_SILVER_BULLET' | 'LONDON_NY_OVERLAP' | 'ASIAN_SESSION' | 'NSE_REGULAR' | 'ALL_LIQUID_SESSIONS';
   spatialZoneTarget?: 'DEMAND_OB' | 'SUPPLY_OB' | 'FVG' | 'OTE_POCKET' | 'BSL' | 'SSL' | 'EQUILIBRIUM';
   quantParameters?: Record<string, any>;
   orthogonalFamily?: string;
@@ -635,6 +679,10 @@ export interface KnowledgeRule {
 
   // 🕯️ Dedicated High-Credibility Candlestick Pattern Metrics
   candlestickMetrics?: CandlestickPatternMetrics;
+
+  // ⚙️ Executable Deterministic Rule Specification
+  executableSpec?: ExecutableKnowledgeRuleSpec;
+  fundamentalExecutionSpec?: FundamentalMacroExecutionSpec;
 
   // 🏛️ Standardized Unified Risk-First Schema (Inextricably Linked)
   structuralInvalidation: StructuralInvalidationPoint;

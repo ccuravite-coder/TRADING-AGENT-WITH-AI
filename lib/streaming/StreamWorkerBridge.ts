@@ -47,6 +47,8 @@ export interface WorkerStreamSnapshot {
     bbKcSqueeze?: boolean;
     zScore20?: number;
     volumeRatio?: number;
+    cvdDelta?: number;
+    pocPrice?: number;
     rsi14: number;
     atr14: number;
     macdLine: number;

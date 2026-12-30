@@ -149,6 +149,36 @@ const peerFiles = Array.from(new Set(matchedDomains.flatMap((d) => d.files)));
 const sliceHints = matchedDomains.flatMap((d) => d.sliceHints.map((hint) => ({ domain: d.name, hint })));
 const checks = Array.from(new Set(matchedDomains.map((d) => d.check)));
 const diffSlices = extractDiffSlices(targets);
+const totalSliceTokens = diffSlices.reduce((sum, s) => sum + s.estimatedSliceTokens, 0);
+const totalFullTokens = diffSlices.reduce((sum, s) => sum + s.fullFileTokens, 0);
+const tokenSavingsPct = totalFullTokens > 0
+  ? Number((((totalFullTokens - totalSliceTokens) / totalFullTokens) * 100).toFixed(1))
+  : 0;
+
+if (hasFlag('--compact')) {
+  console.log(
+    JSON.stringify(
+      {
+        mode: 'TARGETED_COMPACT',
+        modifiedFiles: targets,
+        matchedDomains: matchedDomains.map((d) => d.name),
+        recommendedSlices: diffSlices.map((s) => ({
+          file: s.file,
+          ranges: s.recommendedSlices.map((r) => `${r.startLine}-${r.endLine}`),
+        })),
+        tokenBudget: {
+          sliceTokens: totalSliceTokens,
+          fullFileTokens: totalFullTokens,
+          estimatedSavingsPct: tokenSavingsPct,
+        },
+        recommendedChecks: checks.length > 0 ? checks : ['npm run typecheck'],
+      },
+      null,
+      2
+    )
+  );
+  process.exit(0);
+}
 
 console.log(
   JSON.stringify(
@@ -159,6 +189,11 @@ console.log(
       allowedContextFiles: peerFiles,
       sliceHints,
       diffSlices: hasFlag('--diff-slices') || targets.length <= 20 ? diffSlices : `${diffSlices.length} files`,
+      tokenBudget: {
+        sliceTokens: totalSliceTokens,
+        fullFileTokens: totalFullTokens,
+        estimatedSavingsPct: tokenSavingsPct,
+      },
       recommendedChecks: checks.length > 0 ? checks : ['npm run typecheck'],
     },
     null,

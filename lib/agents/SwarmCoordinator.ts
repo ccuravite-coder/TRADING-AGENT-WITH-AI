@@ -152,12 +152,13 @@ export class SwarmCoordinator {
       news?.sentimentScore || 0
     );
 
-    // Enforce Layer 5 Deterministic Firewall & Kill Switch
+    // Enforce Layer 5 Deterministic Firewall, Kill Switch, & Zero-Mock Live Feed Guard
     const firewallTelemetry = deterministicRiskFirewall.getSecurityTelemetry();
     const killSwitchStatus = hardwareKillSwitch.getStatus();
     const isFirewallCleared = firewallTelemetry.firewallStatus === 'ACTIVE_ARMED' && !killSwitchStatus.isTriggered;
+    const isSyntheticOrFlatFeed = RealMarketDataService.isFlatOrSyntheticSeries(marketCandles);
 
-    if (!isFirewallCleared) {
+    if (!isFirewallCleared || isSyntheticOrFlatFeed) {
       result.executionSignal.authorized = false;
       result.executionSignal.status = 'VETOED';
     }
@@ -235,12 +236,13 @@ export class SwarmCoordinator {
       latencyMs
     );
 
-    // Enforce Layer 5 Deterministic Firewall & Kill Switch
+    // Enforce Layer 5 Deterministic Firewall, Kill Switch, & Zero-Mock Live Feed Guard
     const firewallTelemetry = deterministicRiskFirewall.getSecurityTelemetry();
     const killSwitchStatus = hardwareKillSwitch.getStatus();
     const isFirewallCleared = firewallTelemetry.firewallStatus === 'ACTIVE_ARMED' && !killSwitchStatus.isTriggered;
+    const isSyntheticOrFlatFeed = RealMarketDataService.isFlatOrSyntheticSeries(marketCandles);
 
-    if (!isFirewallCleared) {
+    if (!isFirewallCleared || isSyntheticOrFlatFeed) {
       result.executionSignal.authorized = false;
       result.executionSignal.status = 'VETOED';
     }

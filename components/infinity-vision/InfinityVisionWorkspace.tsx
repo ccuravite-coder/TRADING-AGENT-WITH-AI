@@ -22,6 +22,7 @@ import {
   type PineScriptDefinition,
 } from '@/lib/indicators/PineScriptRuntime';
 import { indicatorPerformanceAuditor } from '@/lib/indicators/IndicatorPerformanceAuditor';
+import type { IndicatorEntityId } from '@/lib/indicators/IndicatorKnowledgeBase';
 import { LiquidityHeatmapModal } from './LiquidityHeatmapModal';
 import { IndicatorsModal } from './IndicatorsModal';
 import { ScenariosAndZonesSidebar } from './ScenariosAndZonesSidebar';
@@ -36,6 +37,7 @@ import { visionSystemLogger } from '@/lib/visionSystemLogger';
 import { proximityValidationEngine } from '@/lib/proximityValidationEngine';
 import { VisionAtlasWebSocketClient } from '@/lib/visionAtlasWebSocket';
 import { StreamWorkerBridge, WorkerStreamSnapshot } from '@/lib/streaming/StreamWorkerBridge';
+import { useOffMainThreadQuant } from '@/lib/streaming/useOffMainThreadQuant';
 import { ResearchReportSnapshot } from '@/lib/research/types';
 import { computeLiveVisionAtlasSnapshot } from '@/lib/research/VisionAtlasLiveAnalytics';
 import { BrowserStorageManager } from '@/lib/browserStorage';
@@ -160,6 +162,7 @@ export const InfinityVisionWorkspace: React.FC<InfinityVisionWorkspaceProps> = (
   ]);
   const [unifiedIndicatorMode, setUnifiedIndicatorMode] = useState<boolean>(false);
   const [indicatorQualityFilter, setIndicatorQualityFilter] = useState<SetupQualityFilter>('A+_A');
+  const [enabledIndicators, setEnabledIndicators] = useState<IndicatorEntityId[] | undefined>(undefined);
   const [indicatorStrategies, setIndicatorStrategies] = useState<IndicatorStrategyConfig[]>(
     DEFAULT_INDICATOR_STRATEGIES
   );
@@ -233,8 +236,32 @@ export const InfinityVisionWorkspace: React.FC<InfinityVisionWorkspaceProps> = (
     return liveCandles.slice(-90);
   }, [strategyDataScope, historicalCandles60d, liveCandles]);
 
-  const strategySummary = useMemo(
+  const emptyStrategyFallback = useMemo(
     () =>
+      evaluateVisionStrategies({
+        candles: [],
+        symbol: selectedPair,
+        timeframe: strategyDataScope === 'HISTORICAL_60D' ? '1d' : selectedTf,
+        priceDecimals: workspacePriceDecimals,
+        activeStrategies,
+        qualityFilter,
+        unifiedMode: unifiedStrategyMode,
+        rrTargetMode,
+        dataScope: strategyDataScope,
+      }),
+    [selectedPair, selectedTf, workspacePriceDecimals, activeStrategies, qualityFilter, unifiedStrategyMode, rrTargetMode, strategyDataScope]
+  );
+
+  const strategyTailCandle = strategyCandlesSource[strategyCandlesSource.length - 1];
+  const strategyImmediateSig = `${selectedPair}|${selectedTf}|${strategyDataScope}|${unifiedStrategyMode}|${activeStrategies.join(',')}|${qualityFilter}|${rrTargetMode}`;
+  const strategySig = `${strategyImmediateSig}|${strategyCandlesSource.length}|${strategyTailCandle?.timestamp || 0}|${strategyTailCandle?.close || 0}`;
+
+  const { data: strategySummary } = useOffMainThreadQuant({
+    signature: strategySig,
+    immediateSignature: strategyImmediateSig,
+    fallback: emptyStrategyFallback,
+    debounceMs: 120,
+    compute: () =>
       evaluateVisionStrategies({
         candles: strategyCandlesSource,
         symbol: selectedPair,
@@ -246,13 +273,37 @@ export const InfinityVisionWorkspace: React.FC<InfinityVisionWorkspaceProps> = (
         rrTargetMode,
         dataScope: strategyDataScope,
       }),
-    [strategyCandlesSource, selectedPair, selectedTf, workspacePriceDecimals, activeStrategies, qualityFilter, unifiedStrategyMode, rrTargetMode, strategyDataScope]
-  );
+  });
 
-  const indicatorSummary = useMemo(
+  const emptyIndicatorFallback = useMemo(
     () =>
       evaluateIndicatorEngine({
         activeMethodologies: activeIndicatorMethodologies,
+        enabledIndicators,
+        unifiedMode: unifiedIndicatorMode,
+        qualityFilter: indicatorQualityFilter,
+        candles: [],
+        symbol: selectedPair,
+        timeframe: strategyDataScope === 'HISTORICAL_60D' ? '1d' : selectedTf,
+        strategies: indicatorStrategies,
+        pineScripts: indicatorPineScripts,
+        workerSnapshot: null,
+      }),
+    [activeIndicatorMethodologies, enabledIndicators, unifiedIndicatorMode, indicatorQualityFilter, selectedPair, selectedTf, strategyDataScope, indicatorStrategies, indicatorPineScripts]
+  );
+
+  const indicatorImmediateSig = `${selectedPair}|${selectedTf}|${strategyDataScope}|${unifiedIndicatorMode}|${activeIndicatorMethodologies.join(',')}|${(enabledIndicators || []).join(',')}|${indicatorQualityFilter}|${indicatorPineScripts.map((p) => `${p.id}:${p.enabled}`).join(',')}`;
+  const indicatorSig = `${indicatorImmediateSig}|${strategyCandlesSource.length}|${strategyTailCandle?.timestamp || 0}|${strategyTailCandle?.close || 0}|${workerSnapshot?.seq || 0}`;
+
+  const { data: indicatorSummary } = useOffMainThreadQuant({
+    signature: indicatorSig,
+    immediateSignature: indicatorImmediateSig,
+    fallback: emptyIndicatorFallback,
+    debounceMs: 140,
+    compute: () =>
+      evaluateIndicatorEngine({
+        activeMethodologies: activeIndicatorMethodologies,
+        enabledIndicators,
         unifiedMode: unifiedIndicatorMode,
         qualityFilter: indicatorQualityFilter,
         candles: strategyCandlesSource,
@@ -262,19 +313,7 @@ export const InfinityVisionWorkspace: React.FC<InfinityVisionWorkspaceProps> = (
         pineScripts: indicatorPineScripts,
         workerSnapshot,
       }),
-    [
-      activeIndicatorMethodologies,
-      unifiedIndicatorMode,
-      indicatorQualityFilter,
-      strategyCandlesSource,
-      selectedPair,
-      selectedTf,
-      strategyDataScope,
-      indicatorStrategies,
-      indicatorPineScripts,
-      workerSnapshot,
-    ]
-  );
+  });
 
   // Propagate autonomous structural abort & Indicator Engine events to Structure Timeline telemetry
   useEffect(() => {
@@ -425,39 +464,10 @@ export const InfinityVisionWorkspace: React.FC<InfinityVisionWorkspaceProps> = (
     [unifiedStrategyMode, activeStrategies, showEntryZoneOverlay, qualityFilter, strategySummary.filteredSetups, activeEntryZoneSetup, scenarioProjection]
   );
 
-  // 🔄 Architecturally synchronize Vision Atlas with AI Multi-Agent Research Engine continuously (3s cadence when unfrozen)
+  // Strict Two-Tier Separation (Tier 1 Deterministic Stored-Data Engine):
+  // Vision Atlas Lab NEVER polls live Gemini AI Research endpoints; AI synthesis belongs exclusively to Tier 2.
   useEffect(() => {
-    let cancelled = false;
-    const syncResearchReport = async () => {
-      try {
-        const res = await fetch('/api/research/analyze', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            symbol: selectedPair,
-            timeframe: selectedTf,
-          }),
-        });
-        if (!cancelled && res.ok) {
-          const data = await res.json();
-          if (data?.report) {
-            setSyncedReport(data.report);
-          }
-        }
-      } catch {
-        // Keep last valid snapshot silently on network hiccup
-      }
-    };
-    syncResearchReport();
-    const timer = setInterval(() => {
-      if (!cancelled && !MarketSessionManager.isMarketFrozen(selectedPair)) {
-        void syncResearchReport();
-      }
-    }, 3000);
-    return () => {
-      cancelled = true;
-      clearInterval(timer);
-    };
+    setSyncedReport(null);
   }, [selectedPair, selectedTf]);
 
   // 🧭 Bi-directional Control Panel Indicator Overlays State
@@ -880,7 +890,18 @@ export const InfinityVisionWorkspace: React.FC<InfinityVisionWorkspaceProps> = (
           liveBid,
           liveAsk,
           theme,
+          enabledIndicators,
+          onToggleIndicator: (indId) => {
+            setUnifiedIndicatorMode(false);
+            setEnabledIndicators((prev) => {
+              const current = prev ?? indicatorSummary.enabledIndicators ?? [];
+              return current.includes(indId)
+                ? current.filter((x) => x !== indId)
+                : [...current, indId];
+            });
+          },
           onToggleMethodology: (id) => {
+            setEnabledIndicators(undefined);
             if (unifiedIndicatorMode) {
               setUnifiedIndicatorMode(false);
               setActiveIndicatorMethodologies([id]);
@@ -893,8 +914,12 @@ export const InfinityVisionWorkspace: React.FC<InfinityVisionWorkspaceProps> = (
           onHideAllMethodologies: () => {
             setUnifiedIndicatorMode(false);
             setActiveIndicatorMethodologies([]);
+            setEnabledIndicators([]);
           },
-          onToggleUnifiedMode: (en) => setUnifiedIndicatorMode(en),
+          onToggleUnifiedMode: (en) => {
+            setUnifiedIndicatorMode(en);
+            if (en) setEnabledIndicators(undefined);
+          },
           onChangeQualityFilter: setIndicatorQualityFilter,
           onTogglePineScript: (id) =>
             setIndicatorPineScripts((prev) =>

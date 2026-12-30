@@ -157,8 +157,43 @@ class GeminiBackendClient {
   private recentInteractions: GeminiInteractionRecord[] = [];
   private responseCache = new Map<string, { expiresAt: number; result: GeminiStructuredResult<any> }>();
   private inFlightRequests = new Map<string, Promise<GeminiStructuredResult<any>>>();
+  private activeConcurrency = 0;
+  private readonly maxConcurrentRequests = 2;
+  private waitQueue: Array<() => void> = [];
+  private lastDispatchAt = 0;
 
   private constructor() {}
+
+  private async acquireRateLimitSlot(): Promise<void> {
+    if (this.activeConcurrency < this.maxConcurrentRequests) {
+      this.activeConcurrency += 1;
+      const sinceLast = Date.now() - this.lastDispatchAt;
+      if (sinceLast < 120) {
+        await new Promise((r) => setTimeout(r, 120 - sinceLast));
+      }
+      this.lastDispatchAt = Date.now();
+      return;
+    }
+    await new Promise<void>((resolve) => {
+      this.waitQueue.push(resolve);
+    });
+    this.activeConcurrency += 1;
+    const sinceLast = Date.now() - this.lastDispatchAt;
+    if (sinceLast < 120) {
+      await new Promise((r) => setTimeout(r, 120 - sinceLast));
+    }
+    this.lastDispatchAt = Date.now();
+  }
+
+  private releaseRateLimitSlot(): void {
+    this.activeConcurrency = Math.max(0, this.activeConcurrency - 1);
+    const next = this.waitQueue.shift();
+    if (next) next();
+  }
+
+  public isConfigured(): boolean {
+    return Boolean(this.getApiKey());
+  }
 
   public static getInstance(): GeminiBackendClient {
     if (!GeminiBackendClient.instance) {
@@ -363,15 +398,36 @@ class GeminiBackendClient {
     };
 
     let activeModel = model;
-    const primaryBudget = Math.min(timeoutMs, 7500);
+    const primaryBudget = Math.min(timeoutMs, 8500);
+    await this.acquireRateLimitSlot();
     try {
       let interaction;
-      try {
-        interaction = await invokeOnce(activeModel, primaryBudget);
-      } catch {
-        // Brief backoff avoids double-burning Free-Tier RPM/503 bursts before single-shot generateContent recovery
-        await new Promise((r) => setTimeout(r, 350));
-        interaction = await invokeGenerateContent(activeModel, 8500);
+      const maxAttempts = params.module === 'HEALTH_PING' ? 1 : 2;
+      let lastErr: unknown;
+      for (let attempt = 0; attempt < maxAttempts; attempt++) {
+        try {
+          if (attempt > 0) {
+            const jitter = Math.floor(Math.random() * 180);
+            await new Promise((r) => setTimeout(r, 450 * Math.pow(2, attempt - 1) + jitter));
+          }
+          try {
+            interaction = await invokeOnce(activeModel, primaryBudget);
+          } catch (primaryErr: any) {
+            const msg = String(primaryErr?.message || '');
+            const isTransient = /429|503|RESOURCE_EXHAUSTED|UNAVAILABLE|deadline|timeout/i.test(msg);
+            await new Promise((r) => setTimeout(r, isTransient ? 550 : 300));
+            interaction = await invokeGenerateContent(activeModel, 9000);
+          }
+          break;
+        } catch (err) {
+          lastErr = err;
+          if (attempt === maxAttempts - 1) {
+            throw lastErr;
+          }
+        }
+      }
+      if (!interaction) {
+        throw lastErr || new Error('Gemini interaction returned empty payload');
       }
 
       const latencyMs = Math.max(1, Date.now() - t0);
@@ -430,6 +486,8 @@ class GeminiBackendClient {
         data: params.fallback,
         error: errMsg,
       };
+    } finally {
+      this.releaseRateLimitSlot();
     }
     };
 
@@ -441,6 +499,357 @@ class GeminiBackendClient {
     });
     this.inFlightRequests.set(cacheKey, flight);
     return flight;
+  }
+
+  public async runTechnicalResearchAgent(params: {
+    symbol: string;
+    timeframe: string;
+    livePrice: number;
+    atr14: number;
+    ema20: number;
+    ema50: number;
+    ema200: number;
+    rsi14: number;
+    macdHistogram: number;
+    supports: number[];
+    resistances: number[];
+    orderFlowEntry: number;
+    orderFlowStop: number;
+    orderFlowTarget: number;
+    orderFlowRR: number;
+    matchedKbRules: string[];
+    chatSummary: string;
+  }) {
+    return this.runStructuredJson<{
+      trendDirection: 'STRONG_BULLISH' | 'BULLISH' | 'NEUTRAL_RANGE' | 'BEARISH' | 'STRONG_BEARISH';
+      emaAlignment: 'BULLISH_STACK' | 'BEARISH_STACK' | 'COMPRESSED' | 'GOLDEN_CROSS_PENDING' | 'DEATH_CROSS_PENDING';
+      marketStructure: 'HIGHER_HIGHS_HIGHER_LOWS' | 'LOWER_HIGHS_LOWER_LOWS' | 'RANGE_EXPANSION' | 'CHOP_CONSOLIDATION';
+      proposedDirection: 'BUY' | 'SELL' | 'HOLD';
+      confidencePct: number;
+      patternSummary: string;
+      keyInsights: string[];
+      subScores: {
+        trend: number;
+        momentum: number;
+        volume: number;
+        patternQuality: number;
+        relativeStrength: number;
+      };
+    }>({
+      module: 'RESEARCH_AGENT_TECHNICAL',
+      symbol: params.symbol,
+      systemInstruction:
+        'You are the Technical Analysis Agent inside QRI Trader. Analyze ONLY live chart OHLCV indicators, Order Flow anchor, and KB rule concepts. Respond with JSON strictly adhering to schema. Keep each subScore between 0 and 20 and confidencePct between 0 and 100.',
+      prompt: `Symbol=${params.symbol} TF=${params.timeframe} Spot=${params.livePrice} ATR14=${params.atr14} EMA20=${params.ema20} EMA50=${params.ema50} EMA200=${params.ema200} RSI14=${params.rsi14} MACDHist=${params.macdHistogram}. Supports=${params.supports.join(',')} Resistances=${params.resistances.join(',')}. OrderFlow: ExactEntry=${params.orderFlowEntry} SL=${params.orderFlowStop} SingleTP=${params.orderFlowTarget} RR=1:${params.orderFlowRR}. KB Concepts=[${params.matchedKbRules.slice(0, 6).join(' | ')}]. Context=${params.chatSummary}`,
+      schema: {
+        type: 'object',
+        properties: {
+          trendDirection: { type: 'string', enum: ['STRONG_BULLISH', 'BULLISH', 'NEUTRAL_RANGE', 'BEARISH', 'STRONG_BEARISH'] },
+          emaAlignment: { type: 'string', enum: ['BULLISH_STACK', 'BEARISH_STACK', 'COMPRESSED', 'GOLDEN_CROSS_PENDING', 'DEATH_CROSS_PENDING'] },
+          marketStructure: { type: 'string', enum: ['HIGHER_HIGHS_HIGHER_LOWS', 'LOWER_HIGHS_LOWER_LOWS', 'RANGE_EXPANSION', 'CHOP_CONSOLIDATION'] },
+          proposedDirection: { type: 'string', enum: ['BUY', 'SELL', 'HOLD'] },
+          confidencePct: { type: 'number' },
+          patternSummary: { type: 'string' },
+          keyInsights: { type: 'array', items: { type: 'string' } },
+          subScores: {
+            type: 'object',
+            properties: {
+              trend: { type: 'number' },
+              momentum: { type: 'number' },
+              volume: { type: 'number' },
+              patternQuality: { type: 'number' },
+              relativeStrength: { type: 'number' },
+            },
+            required: ['trend', 'momentum', 'volume', 'patternQuality', 'relativeStrength'],
+          },
+        },
+        required: ['trendDirection', 'emaAlignment', 'marketStructure', 'proposedDirection', 'confidencePct', 'patternSummary', 'keyInsights', 'subScores'],
+      },
+      fallback: {
+        trendDirection: 'NEUTRAL_RANGE',
+        emaAlignment: 'COMPRESSED',
+        marketStructure: 'CHOP_CONSOLIDATION',
+        proposedDirection: 'HOLD',
+        confidencePct: 0,
+        patternSummary: 'Gemini Technical Agent unavailable',
+        keyInsights: [],
+        subScores: { trend: 0, momentum: 0, volume: 0, patternQuality: 0, relativeStrength: 0 },
+      },
+    });
+  }
+
+  public async runFundamentalResearchAgent(params: {
+    symbol: string;
+    assetClass: string;
+    livePrice: number;
+    currency: string;
+    centralBankStance: string;
+    policyRate: number;
+    cpiYoY: number;
+    realYield10Y: number;
+    dxyIndex: number;
+    changePercent: number;
+    matchedFundamentalRules: string[];
+    macroDriverSummary: string;
+  }) {
+    return this.runStructuredJson<{
+      cotPositioningBias: 'HEAVY_COMMERCIAL_LONG' | 'COMMERCIAL_NEUTRAL' | 'COMMERCIAL_SHORT';
+      termsOfTradeImpact: string;
+      keyInsights: string[];
+      subScores: {
+        valuation: number;
+        growth: number;
+        profitability: number;
+        financialHealth: number;
+        moatStrength: number;
+      };
+    }>({
+      module: 'RESEARCH_AGENT_FUNDAMENTAL',
+      symbol: params.symbol,
+      systemInstruction:
+        'You are the Fundamental & Macro Analysis Agent inside QRI Trader. Evaluate live central bank differentials, CPI, yields, DXY correlation, and KB fundamental execution rules. Respond strictly in schema JSON (subScores 0..20).',
+      prompt: `Symbol=${params.symbol} Class=${params.assetClass} Spot=${params.currency} ${params.livePrice} (Chg=${params.changePercent}%). Macro: CB=${params.centralBankStance} PolicyRate=${params.policyRate}% CPI=${params.cpiYoY}% US10YReal=${params.realYield10Y}% DXY=${params.dxyIndex}. Driver=${params.macroDriverSummary}. Fundamental KB Rules=[${params.matchedFundamentalRules.slice(0, 6).join(' | ')}]`,
+      schema: {
+        type: 'object',
+        properties: {
+          cotPositioningBias: { type: 'string', enum: ['HEAVY_COMMERCIAL_LONG', 'COMMERCIAL_NEUTRAL', 'COMMERCIAL_SHORT'] },
+          termsOfTradeImpact: { type: 'string' },
+          keyInsights: { type: 'array', items: { type: 'string' } },
+          subScores: {
+            type: 'object',
+            properties: {
+              valuation: { type: 'number' },
+              growth: { type: 'number' },
+              profitability: { type: 'number' },
+              financialHealth: { type: 'number' },
+              moatStrength: { type: 'number' },
+            },
+            required: ['valuation', 'growth', 'profitability', 'financialHealth', 'moatStrength'],
+          },
+        },
+        required: ['cotPositioningBias', 'termsOfTradeImpact', 'keyInsights', 'subScores'],
+      },
+      fallback: {
+        cotPositioningBias: 'COMMERCIAL_NEUTRAL',
+        termsOfTradeImpact: 'Gemini Fundamental Agent unavailable',
+        keyInsights: [],
+        subScores: { valuation: 0, growth: 0, profitability: 0, financialHealth: 0, moatStrength: 0 },
+      },
+    });
+  }
+
+  public async runSentimentMomentumAgent(params: {
+    symbol: string;
+    livePrice: number;
+    rsi14: number;
+    macdHistogram: number;
+    volumeSurgeRatio: number;
+    atrPercent: number;
+    rssHeadlines: string[];
+    chatConsensus: string;
+    chatConsensusPct: number;
+  }) {
+    return this.runStructuredJson<{
+      consensusRating: 'STRONG_BUY' | 'MODERATE_BUY' | 'HOLD' | 'MODERATE_SELL';
+      smartMoneyFlow: 'NET_ACCUMULATION' | 'MODERATE_INFLOW' | 'NEUTRAL' | 'OUTFLOW';
+      newsToneScore: number;
+      keyInsights: string[];
+      subScores: {
+        news: number;
+        social: number;
+        analysts: number;
+        institutional: number;
+        insiderShort: number;
+      };
+    }>({
+      module: 'RESEARCH_AGENT_SENTIMENT',
+      symbol: params.symbol,
+      systemInstruction:
+        'You are the Sentiment & Order Flow Momentum Agent inside QRI Trader. Assess real-time wire headlines, volume surge, RSI/MACD tape velocity, and institutional positioning. Output schema JSON only.',
+      prompt: `Symbol=${params.symbol} Spot=${params.livePrice} RSI14=${params.rsi14} MACDHist=${params.macdHistogram} VolSurge=${params.volumeSurgeRatio}x ATR%=${params.atrPercent}%. ChatConsensus=${params.chatConsensus} (${params.chatConsensusPct}%). LiveHeadlines=[${params.rssHeadlines.slice(0, 5).join(' || ')}]`,
+      schema: {
+        type: 'object',
+        properties: {
+          consensusRating: { type: 'string', enum: ['STRONG_BUY', 'MODERATE_BUY', 'HOLD', 'MODERATE_SELL'] },
+          smartMoneyFlow: { type: 'string', enum: ['NET_ACCUMULATION', 'MODERATE_INFLOW', 'NEUTRAL', 'OUTFLOW'] },
+          newsToneScore: { type: 'number' },
+          keyInsights: { type: 'array', items: { type: 'string' } },
+          subScores: {
+            type: 'object',
+            properties: {
+              news: { type: 'number' },
+              social: { type: 'number' },
+              analysts: { type: 'number' },
+              institutional: { type: 'number' },
+              insiderShort: { type: 'number' },
+            },
+            required: ['news', 'social', 'analysts', 'institutional', 'insiderShort'],
+          },
+        },
+        required: ['consensusRating', 'smartMoneyFlow', 'newsToneScore', 'keyInsights', 'subScores'],
+      },
+      fallback: {
+        consensusRating: 'HOLD',
+        smartMoneyFlow: 'NEUTRAL',
+        newsToneScore: 0,
+        keyInsights: [],
+        subScores: { news: 0, social: 0, analysts: 0, institutional: 0, insiderShort: 0 },
+      },
+    });
+  }
+
+  public async runRiskAssessmentAgent(params: {
+    symbol: string;
+    livePrice: number;
+    atr14: number;
+    atrPercent: number;
+    entryPrice: number;
+    stopLoss: number;
+    singleTarget: number;
+    riskRewardRatio: number;
+    historicalVol30d: number;
+  }) {
+    return this.runStructuredJson<{
+      executionRisk: 'MINIMAL_SLIPPAGE' | 'ACCEPTABLE' | 'WIDE_SPREAD_RISK';
+      recommendedPositionPercentNAV: number;
+      topRiskMitigations: string[];
+      keyInsights: string[];
+      subScores: {
+        volatilitySafety: number;
+        downsideProtection: number;
+        macroResilience: number;
+        liquidity: number;
+        riskRewardRatio: number;
+      };
+    }>({
+      module: 'RESEARCH_AGENT_RISK',
+      symbol: params.symbol,
+      systemInstruction:
+        'You are the Risk Assessment Agent inside QRI Trader. Audit capital preservation, ATR drawdown bounds, strict Order Flow SL/Single-TP R:R asymmetry (>=3.0 target gate), and Kelly sizing. Output schema JSON only (subScores 0..20, higher=safer).',
+      prompt: `Symbol=${params.symbol} Spot=${params.livePrice} ATR14=${params.atr14} (${params.atrPercent}%) HistVol=${params.historicalVol30d}%. ProposedSetup: ExactEntry=${params.entryPrice} SL=${params.stopLoss} SingleTP=${params.singleTarget} RR=1:${params.riskRewardRatio}`,
+      schema: {
+        type: 'object',
+        properties: {
+          executionRisk: { type: 'string', enum: ['MINIMAL_SLIPPAGE', 'ACCEPTABLE', 'WIDE_SPREAD_RISK'] },
+          recommendedPositionPercentNAV: { type: 'number' },
+          topRiskMitigations: { type: 'array', items: { type: 'string' } },
+          keyInsights: { type: 'array', items: { type: 'string' } },
+          subScores: {
+            type: 'object',
+            properties: {
+              volatilitySafety: { type: 'number' },
+              downsideProtection: { type: 'number' },
+              macroResilience: { type: 'number' },
+              liquidity: { type: 'number' },
+              riskRewardRatio: { type: 'number' },
+            },
+            required: ['volatilitySafety', 'downsideProtection', 'macroResilience', 'liquidity', 'riskRewardRatio'],
+          },
+        },
+        required: ['executionRisk', 'recommendedPositionPercentNAV', 'topRiskMitigations', 'keyInsights', 'subScores'],
+      },
+      fallback: {
+        executionRisk: 'WIDE_SPREAD_RISK',
+        recommendedPositionPercentNAV: 0,
+        topRiskMitigations: [],
+        keyInsights: [],
+        subScores: { volatilitySafety: 0, downsideProtection: 0, macroResilience: 0, liquidity: 0, riskRewardRatio: 0 },
+      },
+    });
+  }
+
+  public async runThesisSynthesisAndCrossVerifyAgent(params: {
+    symbol: string;
+    timeframe: string;
+    livePrice: number;
+    entryPrice: number;
+    stopLoss: number;
+    singleTarget: number;
+    riskRewardRatio: number;
+    technicalSummary: string;
+    fundamentalSummary: string;
+    sentimentSummary: string;
+    riskSummary: string;
+    kbConstraints: string;
+  }) {
+    return this.runStructuredJson<{
+      executiveThesis: string;
+      consensusDirection: 'BUY' | 'SELL' | 'NO_TRADE';
+      convictionScore: number;
+      bullCatalystTitle: string;
+      bullCatalystExplanation: string;
+      bearRiskTitle: string;
+      bearRiskExplanation: string;
+      invalidationRule: string;
+      aiJustification: string;
+      keyInsights: string[];
+      subScores: {
+        catalystClarity: number;
+        timing: number;
+        asymmetry: number;
+        edge: number;
+        conviction: number;
+      };
+    }>({
+      module: 'RESEARCH_AGENT_THESIS_SYNTHESIS',
+      symbol: params.symbol,
+      systemInstruction:
+        'You are the Chief Thesis Synthesis & Cross-Verification Agent in QRI Trader. Cross-verify all 4 upstream specialist agents strictly against live market pricing, exact Order Flow Single-Entry/Single-Target credentials, and risk limits. If structural/RR/conviction < 60% or agents strongly conflict, output consensusDirection="NO_TRADE". Respond in schema JSON only.',
+      prompt: `Symbol=${params.symbol} TF=${params.timeframe} Spot=${params.livePrice}. OrderFlowCredentials: Entry=${params.entryPrice} SL=${params.stopLoss} SingleTP=${params.singleTarget} RR=1:${params.riskRewardRatio}. Constraints=${params.kbConstraints}. AgentVerdicts: TECH=[${params.technicalSummary}] FUND=[${params.fundamentalSummary}] SENT=[${params.sentimentSummary}] RISK=[${params.riskSummary}]`,
+      schema: {
+        type: 'object',
+        properties: {
+          executiveThesis: { type: 'string' },
+          consensusDirection: { type: 'string', enum: ['BUY', 'SELL', 'NO_TRADE'] },
+          convictionScore: { type: 'number' },
+          bullCatalystTitle: { type: 'string' },
+          bullCatalystExplanation: { type: 'string' },
+          bearRiskTitle: { type: 'string' },
+          bearRiskExplanation: { type: 'string' },
+          invalidationRule: { type: 'string' },
+          aiJustification: { type: 'string' },
+          keyInsights: { type: 'array', items: { type: 'string' } },
+          subScores: {
+            type: 'object',
+            properties: {
+              catalystClarity: { type: 'number' },
+              timing: { type: 'number' },
+              asymmetry: { type: 'number' },
+              edge: { type: 'number' },
+              conviction: { type: 'number' },
+            },
+            required: ['catalystClarity', 'timing', 'asymmetry', 'edge', 'conviction'],
+          },
+        },
+        required: [
+          'executiveThesis',
+          'consensusDirection',
+          'convictionScore',
+          'bullCatalystTitle',
+          'bullCatalystExplanation',
+          'bearRiskTitle',
+          'bearRiskExplanation',
+          'invalidationRule',
+          'aiJustification',
+          'keyInsights',
+          'subScores',
+        ],
+      },
+      fallback: {
+        executiveThesis: 'NO_TRADE: Live Gemini Thesis Synthesis unavailable or timed out.',
+        consensusDirection: 'NO_TRADE',
+        convictionScore: 0,
+        bullCatalystTitle: 'Unavailable',
+        bullCatalystExplanation: 'Gemini AI unavailable',
+        bearRiskTitle: 'Fail-Closed Capital Preservation',
+        bearRiskExplanation: 'Entry blocked until live Gemini consensus returns.',
+        invalidationRule: 'Wait for live AI authorization.',
+        aiJustification: 'Fail-closed guard active.',
+        keyInsights: [],
+        subScores: { catalystClarity: 0, timing: 0, asymmetry: 0, edge: 0, conviction: 0 },
+      },
+      timeoutMs: 10000,
+    });
   }
 
   public async pingLiveHealth(): Promise<GeminiStructuredResult<{ status: string }>> {

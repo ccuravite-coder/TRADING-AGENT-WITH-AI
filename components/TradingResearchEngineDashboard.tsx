@@ -1322,15 +1322,17 @@ export const TradingResearchEngineDashboard: React.FC<TradingResearchEngineDashb
             isMarketFrozen={isMarketFrozen}
             activeReport={report && report.symbol === activeSymbol ? report : null}
             tradePlanOverlay={
-              report && report.symbol === activeSymbol
+              report &&
+              report.symbol === activeSymbol &&
+              (report.aiResearchState ? report.aiResearchState.status === 'AUTHORIZED' : report.technical?.tradePlan?.entryZone?.min > 0)
                 ? {
                     enabled: true,
                     currency: report.brief.pricing.currency,
-                    entryPrice: report.technical.tradePlan.entryZone.min,
-                    entryMin: report.technical.tradePlan.entryZone.min,
-                    entryMax: report.technical.tradePlan.entryZone.min,
-                    stopLoss: report.technical.tradePlan.stopLoss.price,
-                    target1: report.technical.tradePlan.target1.price,
+                    entryPrice: report.aiResearchState?.entryCredentials?.entryPrice || report.technical.tradePlan.entryZone.min,
+                    entryMin: report.aiResearchState?.entryCredentials?.entryPrice || report.technical.tradePlan.entryZone.min,
+                    entryMax: report.aiResearchState?.entryCredentials?.entryPrice || report.technical.tradePlan.entryZone.min,
+                    stopLoss: report.aiResearchState?.entryCredentials?.stopLoss || report.technical.tradePlan.stopLoss.price,
+                    target1: report.aiResearchState?.entryCredentials?.takeProfit || report.technical.tradePlan.target1.price,
                     target2: undefined,
                     invalidationLevel: report.thesis.invalidationTrigger.priceLevel,
                   }
@@ -1615,8 +1617,38 @@ export const TradingResearchEngineDashboard: React.FC<TradingResearchEngineDashb
             </div>
           )}
 
-          {/* Interactive Click-to-Expand Multi-Agent Trade Entry Card */}
-          {report.technical?.tradePlan && report.technical.tradePlan.entryZone.min > 0 && (
+          {/* Tier 2 Live Gemini Multi-Agent Authorization Card or Fail-Closed NO-TRADE Guard */}
+          {report.aiResearchState?.status !== 'AUTHORIZED' && report.aiResearchState ? (
+            <div className="p-3.5 rounded-xl bg-rose-950/30 border border-rose-500/40 font-mono text-xs space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-bold text-rose-300 flex items-center gap-1.5">
+                  <ShieldAlert className="w-4 h-4 text-rose-400" />
+                  TIER 2 GEMINI RESEARCH: FAIL-CLOSED {report.aiResearchState.status}
+                </span>
+                <span className="text-[10px] px-2 py-0.5 rounded bg-terminal-900 border border-rose-500/30 text-slate-300">
+                  {report.aiResearchState.model} • {report.aiResearchState.totalTokens} tokens
+                </span>
+              </div>
+              <p className="text-[11px] text-rose-200">{report.aiResearchState.reason}</p>
+              <div className="grid grid-cols-1 sm:grid-cols-5 gap-1.5 pt-1 text-[10px]">
+                {report.aiResearchState.agentTelemetry.map((ag) => (
+                  <div
+                    key={ag.agentName}
+                    className={`p-1.5 rounded border ${
+                      ag.geminiPowered
+                        ? 'bg-emerald-950/30 border-emerald-500/30 text-emerald-300'
+                        : 'bg-rose-950/40 border-rose-500/30 text-rose-300'
+                    }`}
+                  >
+                    <div className="font-bold truncate">{ag.agentName.replace(' Agent', '')}</div>
+                    <div className="text-[9px] text-slate-400">
+                      {ag.geminiPowered ? `AI OK (${ag.latencyMs}ms)` : 'FAIL-CLOSED'}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : report.technical?.tradePlan && report.technical.tradePlan.entryZone.min > 0 && (
             <InteractiveEntryCard
               symbol={report.symbol}
               timeframe={report.brief.chartContext?.timeframe || activeTimeframe}
@@ -1625,8 +1657,8 @@ export const TradingResearchEngineDashboard: React.FC<TradingResearchEngineDashb
               score={report.compositeScore}
               strategyLabel={
                 selectedStrategyMode === 'fusion'
-                  ? 'Unified 8-Strategy Multi-Agent Entry'
-                  : `Single-Strategy (${selectedStrategyMode.toUpperCase()})`
+                  ? 'Gemini 5-Agent Live AI Consensus'
+                  : `Gemini AI + Single-Strategy (${selectedStrategyMode.toUpperCase()})`
               }
               modeBadge={
                 selectedStrategyMode === 'fusion' ? 'UNIFIED_COMBINATION' : 'ISOLATED_SINGLE'
@@ -1642,7 +1674,7 @@ export const TradingResearchEngineDashboard: React.FC<TradingResearchEngineDashb
                   ? report.brief.aPlusSetupIndex.aPlusQualifiedSetups.slice(0, 4).map((s) => s.name)
                   : [report.technical.tradePlan.entryZone.note]
               }
-              rationale={report.technical.tradePlan.stopLoss.rationale}
+              rationale={report.aiResearchState?.entryCredentials?.justification || report.technical.tradePlan.stopLoss.rationale}
               theme="dark"
             />
           )}
@@ -2139,35 +2171,45 @@ export const TradingResearchEngineDashboard: React.FC<TradingResearchEngineDashb
       {/* TAB 8: REALISTIC TRADE PLAN TABLE */}
       {activeTab === 'strategy' && report && (
         <div className="space-y-4 font-mono text-xs">
-          <InteractiveEntryCard
-            symbol={report.symbol}
-            timeframe={report.brief.chartContext?.timeframe || activeTimeframe}
-            direction={report.technical.tradePlan.target1.price >= report.technical.tradePlan.entryZone.min ? 'BUY' : 'SELL'}
-            grade={report.grade}
-            score={report.compositeScore}
-            strategyLabel={
-              selectedStrategyMode === 'fusion'
-                ? 'Unified 8-Strategy Execution Card'
-                : `Single-Strategy (${selectedStrategyMode.toUpperCase()})`
-            }
-            modeBadge={
-              selectedStrategyMode === 'fusion' ? 'UNIFIED_COMBINATION' : 'ISOLATED_SINGLE'
-            }
-            entryPrice={report.technical.tradePlan.entryZone.min}
-            stopLoss={report.technical.tradePlan.stopLoss.price}
-            takeProfit={report.technical.tradePlan.target1.price}
-            riskReward={report.technical.tradePlan.target1.riskRewardRatio}
-            priceDecimals={report.assetClass === 'FOREX' && !report.symbol.includes('JPY') ? 5 : report.symbol.includes('JPY') ? 3 : 2}
-            candles={((activeChartTelemetry?.recentCandles?.length ? activeChartTelemetry.recentCandles : report.brief.chartContext?.recentCandles) || []) as any}
-            factors={
-              report.brief.aPlusSetupIndex?.aPlusQualifiedSetups?.length
-                ? report.brief.aPlusSetupIndex.aPlusQualifiedSetups.slice(0, 4).map((s) => s.name)
-                : [report.technical.tradePlan.entryZone.note]
-            }
-            rationale={report.technical.tradePlan.stopLoss.rationale}
-            theme="dark"
-            defaultExpanded={true}
-          />
+          {report.aiResearchState?.status !== 'AUTHORIZED' && report.aiResearchState ? (
+            <div className="p-4 rounded-xl bg-rose-950/30 border border-rose-500/40 space-y-2">
+              <div className="font-bold text-rose-300 flex items-center gap-2">
+                <ShieldAlert className="w-4 h-4 text-rose-400" />
+                <span>FAIL-CLOSED {report.aiResearchState.status}: No Trade Credentials Issued</span>
+              </div>
+              <p className="text-slate-300 text-xs">{report.aiResearchState.reason}</p>
+            </div>
+          ) : (
+            <InteractiveEntryCard
+              symbol={report.symbol}
+              timeframe={report.brief.chartContext?.timeframe || activeTimeframe}
+              direction={report.technical.tradePlan.target1.price >= report.technical.tradePlan.entryZone.min ? 'BUY' : 'SELL'}
+              grade={report.grade}
+              score={report.compositeScore}
+              strategyLabel={
+                selectedStrategyMode === 'fusion'
+                  ? 'Unified 8-Strategy Execution Card'
+                  : `Single-Strategy (${selectedStrategyMode.toUpperCase()})`
+              }
+              modeBadge={
+                selectedStrategyMode === 'fusion' ? 'UNIFIED_COMBINATION' : 'ISOLATED_SINGLE'
+              }
+              entryPrice={report.technical.tradePlan.entryZone.min}
+              stopLoss={report.technical.tradePlan.stopLoss.price}
+              takeProfit={report.technical.tradePlan.target1.price}
+              riskReward={report.technical.tradePlan.target1.riskRewardRatio}
+              priceDecimals={report.assetClass === 'FOREX' && !report.symbol.includes('JPY') ? 5 : report.symbol.includes('JPY') ? 3 : 2}
+              candles={((activeChartTelemetry?.recentCandles?.length ? activeChartTelemetry.recentCandles : report.brief.chartContext?.recentCandles) || []) as any}
+              factors={
+                report.brief.aPlusSetupIndex?.aPlusQualifiedSetups?.length
+                  ? report.brief.aPlusSetupIndex.aPlusQualifiedSetups.slice(0, 4).map((s) => s.name)
+                  : [report.technical.tradePlan.entryZone.note]
+              }
+              rationale={report.aiResearchState?.entryCredentials?.justification || report.technical.tradePlan.stopLoss.rationale}
+              theme="dark"
+              defaultExpanded={true}
+            />
+          )}
           <div className="p-4 rounded-xl bg-terminal-950 border border-terminal-border space-y-3">
             <h3 className="text-sm font-bold text-white flex items-center gap-2">
               <Crosshair className="w-4 h-4 text-cyan-400" />

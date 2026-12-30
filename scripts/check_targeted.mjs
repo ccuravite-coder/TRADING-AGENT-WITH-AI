@@ -38,6 +38,26 @@ if (changed.length === 0) {
 console.log(`Changed files (${changed.length}):`);
 changed.forEach((f) => console.log(`  - ${f}`));
 
+const touchesKnowledge = changed.some((f) =>
+  f.startsWith('lib/knowledge/') ||
+  f.startsWith('app/api/knowledge') ||
+  f.includes('KnowledgeBaseModal')
+);
+const touchesIndicatorsOrVision = changed.some((f) =>
+  f.startsWith('lib/indicators/') ||
+  f.startsWith('app/api/indicator-engine') ||
+  f.startsWith('app/api/vision-atlas') ||
+  f.startsWith('components/infinity-vision/') ||
+  f.includes('VisionStrategiesEngine') ||
+  f.includes('VisionAtlasLiveAnalytics') ||
+  f.includes('qriStreamWorker')
+);
+const touchesResearchGemini = changed.some((f) =>
+  f.startsWith('lib/research/agents/') ||
+  f.includes('ResearchEngineOrchestrator') ||
+  f.includes('GeminiBackendClient') ||
+  f.startsWith('app/api/research/')
+);
 const touchesInstitutional = changed.some((f) => f.includes('institutional/') || f.includes('OrderFlow'));
 const touchesStrategyPlatform = changed.some((f) =>
   f.startsWith('lib/strategy-platform/') ||
@@ -62,8 +82,12 @@ const touchesCoreRiskOrFeed = changed.some((f) =>
 );
 
 run('npx tsc --noEmit');
+if (touchesKnowledge) run('npx tsx scripts/test_unified_knowledge_overhaul.ts');
 if (touchesStrategyPlatform) run('npx tsx scripts/test_strategy_platform.ts');
 if (touchesCoreRiskOrFeed) run('npx tsx scripts/test_system_unification.ts');
 if (touchesInstitutional) run('npx tsx scripts/test_institutional_suite.ts');
+if ((touchesIndicatorsOrVision || touchesResearchGemini) && !touchesStrategyPlatform) {
+  run('npx tsx scripts/test_research_engine.ts');
+}
 
 console.log('\nTargeted verification completed.');

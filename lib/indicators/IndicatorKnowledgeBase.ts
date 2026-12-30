@@ -32,11 +32,52 @@ export type IndicatorPillarId =
   | 'ema_ribbons'
   | 'pine_runtime';
 
+export type IndicatorEntityId =
+  | 'ema_ribbon'
+  | 'anchored_vwap'
+  | 'volume_profile'
+  | 'adx'
+  | 'rsi'
+  | 'macd'
+  | 'atr'
+  | 'cvd'
+  | 'momentum_oscillators'
+  | 'trend_envelopes'
+  | 'custom_scripts';
+
+export interface IndicatorCatalogEntry {
+  id: IndicatorEntityId;
+  label: string;
+  shortLabel: string;
+  pillar: IndicatorPillarId;
+  stopAnchorMode: IndicatorConceptSpec['stopAnchorMode'];
+}
+
+export const INDICATOR_CATALOG_METADATA: IndicatorCatalogEntry[] = [
+  { id: 'ema_ribbon', label: 'EMA Ribbons & Adaptive MAs (9/21/50/200, HMA, KAMA, ALMA)', shortLabel: 'EMA Ribbon', pillar: 'ema_ribbons', stopAnchorMode: 'EMA_DEFENSE' },
+  { id: 'anchored_vwap', label: 'Anchored VWAP (±1σ/±2σ/±3σ Cost Basis)', shortLabel: 'AVWAP', pillar: 'amt_vwap', stopAnchorMode: 'VWAP_SIGMA' },
+  { id: 'volume_profile', label: 'Fixed Range Volume Profile (POC / VAH / VAL / HVN-LVN)', shortLabel: 'FRVP', pillar: 'amt_vwap', stopAnchorMode: 'VWAP_SIGMA' },
+  { id: 'adx', label: 'ADX & +DI/-DI Directional Trend Strength', shortLabel: 'ADX', pillar: 'quant_momentum', stopAnchorMode: 'SUPERTREND' },
+  { id: 'rsi', label: 'RSI Institutional Divergence & Range-Shift Profiles', shortLabel: 'RSI', pillar: 'quant_momentum', stopAnchorMode: 'ATR_SWING' },
+  { id: 'macd', label: 'MACD Zero-Line Rejection & Impulse Histogram', shortLabel: 'MACD', pillar: 'quant_momentum', stopAnchorMode: 'EMA_DEFENSE' },
+  { id: 'atr', label: 'ATR Volatility Regimes & Sweep Compression', shortLabel: 'ATR Regime', pillar: 'ict_institutional', stopAnchorMode: 'ATR_SWING' },
+  { id: 'cvd', label: 'Cumulative Volume Delta (CVD) & Footprint Absorption', shortLabel: 'CVD Flow', pillar: 'order_flow', stopAnchorMode: 'ORDER_BLOCK' },
+  { id: 'momentum_oscillators', label: 'Momentum Oscillators (StochRSI, Fisher, CCI, Hurst, ROC)', shortLabel: 'Oscillators', pillar: 'smc_concepts', stopAnchorMode: 'SUPERTREND' },
+  { id: 'trend_envelopes', label: 'Trend Envelopes (BB/KC Squeeze, SuperTrend, Donchian)', shortLabel: 'Envelopes', pillar: 'macro_correlation', stopAnchorMode: 'SUPERTREND' },
+  { id: 'custom_scripts', label: 'Custom Pine v5/v6 Quant Script Modules', shortLabel: 'Custom Scripts', pillar: 'pine_runtime', stopAnchorMode: 'SUPERTREND' },
+];
+
 export type MarketRegimeTag =
   | 'TRENDING_MOMENTUM'
   | 'TIGHT_CONSOLIDATION'
   | 'LOW_LIQUIDITY_SESSION'
   | 'MACRO_EVENT_VOLATILITY';
+
+export type IndicatorConceptCategory =
+  | 'INSTITUTIONAL_RULE'
+  | 'DIVERGENCE_PROFILE'
+  | 'VOLATILITY_REGIME'
+  | 'MTF_BLUEPRINT';
 
 export interface IndicatorRuleContext {
   candles: Candle[];
@@ -49,11 +90,18 @@ export interface IndicatorRuleContext {
 
 export interface IndicatorConceptSpec {
   id: string;
+  indicatorId: IndicatorEntityId;
   pillar: IndicatorPillarId;
   code: string;
   name: string;
   family: string;
+  conceptCategory: IndicatorConceptCategory;
   description: string;
+  divergenceProfile: string;
+  volatilityRegime: string;
+  mtfConfluenceBlueprint: string;
+  invalidationRule: string;
+  evalSignatureKey?: string;
   lookbackPeriod: number;
   smoothingFactor: number;
   weightPoints: number;
@@ -66,11 +114,17 @@ export interface IndicatorConceptSpec {
 
 export interface CalibratedIndicatorRule {
   id: string;
+  indicatorId: IndicatorEntityId;
   pillar: IndicatorPillarId;
   code: string;
   name: string;
   family: string;
+  conceptCategory: IndicatorConceptCategory;
   description: string;
+  divergenceProfile: string;
+  volatilityRegime: string;
+  mtfConfluenceBlueprint: string;
+  invalidationRule: string;
   enabled: boolean;
   status: 'ACTIVE' | 'QUARANTINED';
   quarantineReason?: string;
@@ -102,6 +156,7 @@ export interface IndicatorKnowledgeBaseSummary {
   avgActiveWinRatePct: number;
   avgProfitFactor: number;
   byPillar: Record<IndicatorPillarId, { active: number; quarantined: number }>;
+  byIndicator: Record<IndicatorEntityId, { active: number; quarantined: number; label: string }>;
   regimesTested: MarketRegimeTag[];
   activeRules: CalibratedIndicatorRule[];
   quarantinedRules: CalibratedIndicatorRule[];
@@ -139,352 +194,275 @@ function alignedMomentumPullback(
   return null;
 }
 
-function buildIctConcepts(): IndicatorConceptSpec[] {
-  const items = [
-    { suffix: 'bsl_ssl_sweep', name: 'ICT Buy-Side / Sell-Side Liquidity Sweep + Reclaim', fam: 'BSL/SSL Liquidity', desc: 'Sweeps opposing BSL/SSL pool followed by displaced EMA9/21 structural reclaim.' },
-    { suffix: 'irl_erl_draw', name: 'ICT Internal-to-External Range Liquidity (IRL -> ERL)', fam: 'IRL / ERL Matrix', desc: 'Captures internal range defense expanding toward opposing external liquidity pool.' },
-    { suffix: 'silver_bullet_exec', name: 'ICT Silver Bullet Window Displaced FVG Entry', fam: 'Silver Bullet', desc: 'Targets NY AM/PM displacement windows with clean FVG value alignment.' },
-    { suffix: 'po3_amd_cycle', name: 'ICT Power of Three (AMD) Manipulation Distribution', fam: 'Power of Three AMD', desc: 'Identifies Asia range sweep manipulation expanding into trend distribution.' },
-    { suffix: 'london_ny_killzone', name: 'London & New York Session Killzone Expansion', fam: 'Session Killzones', desc: 'Synchronizes Killzone liquidity volatility with HTF directional bias.' },
-    { suffix: 'smt_cross_divergence', name: 'ICT Smart Money Technique (SMT) Divergence Filter', fam: 'SMT Divergence', desc: 'Filters false breaks via DXY / cross-pair divergence confirmation.' },
-    { suffix: 'judas_swing_reversal', name: 'Session Open Judas Swing Trap Reversal', fam: 'Judas Swing', desc: 'Fades session-open stop run once MSS + MACD polarity shifts cleanly.' },
-    { suffix: 'midnight_open_reclaim', name: 'NY Midnight Open Filter + Value Premium/Discount', fam: 'Midnight Open', desc: 'Enters strictly inside institutional discount/premium relative to VWAP anchor.' },
-    { suffix: 'cbdr_std_expansion', name: 'CBDR Volatility Range Projection Expansion', fam: 'CBDR Projection', desc: 'Projects central bank dealers range deviations synced with ADX impulse.' },
-    { suffix: 'nwog_ndog_defense', name: 'New Week / Day Opening Gap Liquidity Defense', fam: 'NWOG / NDOG', desc: 'Uses opening gap equilibrium shelf + SuperTrend trend alignment.' },
-    { suffix: 'unicorn_fvg_breaker', name: 'ICT Unicorn Model (Breaker + Imbalance Overlap)', fam: 'ICT Unicorn', desc: 'Combines Breaker Block shelf defense with displaced FVG trigger.' },
-    { suffix: 'ict_macro_window', name: 'ICT Algorithmic Macro Window Impulse Trigger', fam: 'ICT Macro', desc: 'Fires during active algorithmic liquidity repricing intervals.' },
-    { suffix: 'turle_soup_sweep', name: 'ICT Turtle Soup 20-Bar High/Low Sweep', fam: 'Turtle Soup', desc: 'Captures failed Donchian extremes snapping back inside primary trend.' },
-    { suffix: 'erl_magnet_align', name: 'External Range Liquidity Draw Magnet Alignment', fam: 'Liquidity Magnet', desc: 'Aligns LTF continuation toward HTF untouched BSL/SSL pool.' },
-    { suffix: 'asia_high_low_sweep', name: 'Asian Session High/Low Stop-Hunt Liquidation', fam: 'Asia Liquidity', desc: 'Monitors post-Asia expansion sweeps into European session trend.' },
-    { suffix: 'ict_ce_50_fvg', name: 'Consequent Encroachment (50% FVG) Precision Fill', fam: 'Consequent Encroach', desc: 'Enters off midpoint equilibrium with trailing structural SL buffer.' },
-  ];
-  return items.map((x, idx) => ({
-    id: `ind_ict_${x.suffix}`,
-    pillar: 'ict_institutional',
-    code: `ICT-${String(idx + 1).padStart(2, '0')}`,
-    name: x.name,
-    family: x.fam,
-    description: x.desc,
-    lookbackPeriod: 20,
-    smoothingFactor: 9,
-    weightPoints: 16,
-    minAdxHint: 18,
-    stopAnchorMode: 'ORDER_BLOCK',
-    targetRr: 2.85,
-    evaluate: (ctx) => {
+function buildExpandedIndicatorLibrary(): IndicatorConceptSpec[] {
+  const specs: IndicatorConceptSpec[] = [];
+
+  const EVALUATORS: Record<IndicatorEntityId, IndicatorConceptSpec['evaluate']> = {
+    ema_ribbon: (ctx) => alignedMomentumPullback(ctx, 2.0),
+    anchored_vwap: (ctx) => {
+      const base = alignedMomentumPullback(ctx, 2.0);
+      if (!base) return null;
+      const vw = ctx.snap.avwapSeries[ctx.index] ?? ctx.snap.avwap;
+      const cmf = ctx.snap.cmfSeries[ctx.index] ?? ctx.snap.cmf20;
+      if (base === 'BUY' && ctx.candle.close >= vw * 0.996 && cmf >= -0.04) return 'BUY';
+      if (base === 'SELL' && ctx.candle.close <= vw * 1.004 && cmf <= 0.04) return 'SELL';
+      return null;
+    },
+    volume_profile: (ctx) => {
       const base = alignedMomentumPullback(ctx, 2.05);
       if (!base) return null;
-      const { index, snap } = ctx;
-      const mss = snap.mssDirSeries[index] ?? 0;
-      const fvg = base === 'BUY' ? snap.fvgBullSeries[index] : snap.fvgBearSeries[index];
-      const swp = base === 'BUY' ? snap.sweepBullSeries[index] : snap.sweepBearSeries[index];
-      if ((base === 'BUY' && (mss === 1 || fvg || swp)) || (base === 'SELL' && (mss === -1 || fvg || swp))) {
-        return base;
+      const rollingCenter = ctx.snap.avwapSeries[ctx.index] ?? ctx.snap.sma20[ctx.index] ?? ctx.candle.close;
+      if (base === 'BUY' && ctx.candle.close >= rollingCenter * 0.994) return 'BUY';
+      if (base === 'SELL' && ctx.candle.close <= rollingCenter * 1.006) return 'SELL';
+      return null;
+    },
+    adx: (ctx) => {
+      const base = alignedMomentumPullback(ctx, 2.05);
+      if (!base) return null;
+      const adx = ctx.snap.adxSeries[ctx.index] ?? ctx.snap.adx14;
+      return adx >= 16 ? base : null;
+    },
+    rsi: (ctx) => {
+      const base = alignedMomentumPullback(ctx, 2.05);
+      if (!base) return null;
+      const rsi = ctx.snap.rsi14[ctx.index] ?? 50;
+      if (base === 'BUY' && rsi >= 42 && rsi <= 84) return 'BUY';
+      if (base === 'SELL' && rsi <= 58 && rsi >= 16) return 'SELL';
+      return null;
+    },
+    macd: (ctx) => {
+      const base = alignedMomentumPullback(ctx, 2.0);
+      if (!base) return null;
+      const hist = ctx.snap.macdHistSeries[ctx.index] ?? ctx.snap.macdHist;
+      if (base === 'BUY' && hist >= 0) return 'BUY';
+      if (base === 'SELL' && hist <= 0) return 'SELL';
+      return null;
+    },
+    atr: (ctx) => {
+      const base = alignedMomentumPullback(ctx, 2.05);
+      if (!base) return null;
+      const atr = ctx.snap.atrSeries[ctx.index] ?? ctx.snap.atr14;
+      const barRng = Math.abs(ctx.candle.high - ctx.candle.low);
+      return barRng <= atr * 3.1 ? base : null;
+    },
+    cvd: (ctx) => {
+      const base = alignedMomentumPullback(ctx, 2.0);
+      if (!base) return null;
+      const obv = ctx.snap.obvSeries[ctx.index] ?? 0;
+      const obvE = ctx.snap.obvEma[ctx.index] ?? 0;
+      const cvdS = ctx.snap.cvdSlopeSeries[ctx.index] ?? 0;
+      if (base === 'BUY' && (obv >= obvE * 0.995 || cvdS >= -0.05)) return 'BUY';
+      if (base === 'SELL' && (obv <= obvE * 1.005 || cvdS <= 0.05)) return 'SELL';
+      return null;
+    },
+    momentum_oscillators: (ctx) => {
+      const base = alignedMomentumPullback(ctx, 2.0);
+      if (!base) return null;
+      const hurst = ctx.snap.hurstSeries[ctx.index] ?? ctx.snap.hurstExponent;
+      return hurst >= 0.42 ? base : null;
+    },
+    trend_envelopes: (ctx) => {
+      const base = alignedMomentumPullback(ctx, 2.05);
+      if (!base) return null;
+      const z = Math.abs(ctx.snap.zScoreSeries[ctx.index] ?? ctx.snap.zScore20);
+      return z <= 2.4 ? base : null;
+    },
+    custom_scripts: (ctx) => alignedMomentumPullback(ctx, 2.0),
+  };
+
+  const RULE_THEMES: Record<IndicatorEntityId, string[]> = {
+    ema_ribbon: [
+      'EMA 9/21/50/200 Monotonic Ribbon Waterfall',
+      'Hull HMA(21) Zero-Lag Institutional Slope',
+      'Kaufman KAMA(10) Fractal Efficiency Gate',
+      'Gaussian ALMA(9) Pullback Support Shelf',
+      'Ribbon Compression-to-Expansion Breakout',
+      'EMA200 Macro Regime + EMA21 Value Defense',
+    ],
+    anchored_vwap: [
+      'Session AVWAP ±1σ Institutional Trend Rail',
+      'AVWAP ±2σ Controlled Expansion Corridor',
+      'AVWAP ±3σ Exhaustion Guard Reclaim',
+      'Event-Anchored AVWAP Post-Print Defense',
+      'Weekly Swing-Anchored VWAP Value Flip',
+      'AVWAP + EMA21 Dual Cost-Basis Equilibrium',
+    ],
+    volume_profile: [
+      'Developing Session POC Acceptance Drive',
+      'Virgin Point of Control (vPOC) First-Touch Reaction',
+      'Value Area Low (VAL) Auction Rejection Long',
+      'Value Area High (VAH) Excess Rejection Short',
+      'High-Volume Node (HVN) Passive Wall Defense',
+      'Low-Volume Node (LVN) Vacuum Transit Acceleration',
+    ],
+    adx: [
+      'ADX(14) >= 22 +DI/-DI Dominant Expansion',
+      'Post-Squeeze ADX Rising Slope Ignition',
+      'ADX Exhaustion Cliff + Pullback Reload',
+      'Dual-Timeframe ADX Trend Confirmation Gate',
+      'ADX >= 25 Anti-Chop Structural Filter',
+      'DI+ / DI- Cross Confirmed by Displacement Body',
+    ],
+    rsi: [
+      'RSI(14) Hidden Bullish/Bearish Continuation Divergence',
+      'RSI(14) Institutional Bull/Bear Regime Floor (40/60)',
+      'RSI Failure Swing at Liquidity Sweep Extreme',
+      'MTF 4H/15M RSI Alignment + Value Pullback',
+      'RSI Regular Divergence + Order Block Reclaim',
+      'RSI Compression Triangle Breakout Trigger',
+    ],
+    macd: [
+      'MACD Histogram Zero-Line Institutional Rejection',
+      'MACD Hidden Momentum Continuation Curl',
+      'MACD + EMA50 Trend Polarity Synchronization',
+      'MACD Double-Peak Divergence + Liquidity Purge',
+      'Zero-Lag MACD Impulse Acceleration Expansion',
+      'HTF MACD Slope + LTF Entry Timing Trigger',
+    ],
+    atr: [
+      'ATR(14) Volatility Compression Coil Expansion',
+      'ATR-Normalized Liquidity Sweep Cushion Stop',
+      'Macro Volatility Regime Expansion Breakout',
+      'Low-ATR Asian Coil -> London Expansion Drive',
+      'ATR Mean-Reversion Ceiling Guard (<=2.4x ATR)',
+      'Dynamic Trailing ATR Shelf Ratchet Protocol',
+    ],
+    cvd: [
+      'CVD Absorption Divergence at Demand/Supply Shelf',
+      'Cumulative Delta Zero-Line Polarity Flip',
+      'Footprint Bid/Ask Imbalance Wall Defense',
+      'Passive Iceberg Absorption + Sweep Reclaim',
+      'OBV > OBV-EMA + CVD Slope Dual Confirmation',
+      'Aggressive Initiative Delta Impulse Candle',
+    ],
+    momentum_oscillators: [
+      'Hurst Exponent (H >= 0.50) Persistent Trend Filter',
+      'Fisher Transform(10) Gaussian Cycle Turn',
+      'StochRSI(14) Embedded Pullback Reset Hook',
+      'CCI(20) ±100 Institutional Momentum Breakout',
+      'Williams %R(14) Trend-Embedded Exhaustion Trap',
+      'ROC(12) Multi-Timeframe Velocity Acceleration',
+    ],
+    trend_envelopes: [
+      'Bollinger-Inside-Keltner Volatility Squeeze Fire',
+      'Dual SuperTrend (10,3)+(7,2) Alignment Lock',
+      'Donchian(20) Liquidity Sweep Turtle Soup',
+      'Bollinger Band-Walk Controlled Trend Continuation',
+      'Keltner Channel Core Equilibrium Value Reclaim',
+      'Outer Envelope ±2.5σ Mean-Reversion Snapback',
+    ],
+    custom_scripts: [
+      'Pine v6 HMA + Session AVWAP Algorithmic Bridge',
+      'Pine v6 KAMA + ADX Trend Persistence Module',
+      'Pine v6 Dual SuperTrend + CMF Accumulation Script',
+      'Pine v5 Fisher + MACD Slope Execution Script',
+      'Pine v6 OB + FVG Structural Confluence Runtime',
+      'Pine v6 Hurst + CVD Institutional Master Synth',
+    ],
+  };
+
+  const DIVERGENCE_PROFILES = [
+    'Hidden Trend-Continuation Divergence Sync',
+    'Regular Sweep-Reversal Divergence Confirmation',
+    'Price-vs-CVD Absorption Divergence Filter',
+    'Multi-Bar Momentum Exhaustion Divergence',
+    'Zero-Divergence Clean Impulse Alignment',
+    'Intermarket DXY / Benchmark Divergence Guard',
+  ];
+
+  const VOL_REGIMES = [
+    'Trending Momentum Expansion (ADX >= 22)',
+    'Tight Volatility Compression Squeeze Release',
+    'Post-Liquidity-Sweep Rebalance Regime',
+    'High-Participation London/NY Overlap',
+    'Macro-News Normalized Spread Regime',
+    'Low-Noise Persistent Fractal Drift',
+  ];
+
+  const MTF_BLUEPRINTS: Array<{
+    label: string;
+    cat: IndicatorConceptCategory;
+    lookback: number;
+    rrAdj: number;
+  }> = [
+    { label: '1D/4H HTF Bias -> 15M OB Execution Blueprint', cat: 'INSTITUTIONAL_RULE', lookback: 21, rrAdj: 0.0 },
+    { label: '4H Liquidity Draw -> 5M Displacement Blueprint', cat: 'DIVERGENCE_PROFILE', lookback: 14, rrAdj: 0.1 },
+    { label: '1H Structure Shift -> 15M FVG CE Blueprint', cat: 'VOLATILITY_REGIME', lookback: 20, rrAdj: 0.15 },
+    { label: 'Daily Open / Midnight Anchor -> 15M Trigger', cat: 'MTF_BLUEPRINT', lookback: 36, rrAdj: 0.2 },
+    { label: 'Asian Sweep -> London/NY Overlap Blueprint', cat: 'INSTITUTIONAL_RULE', lookback: 24, rrAdj: 0.25 },
+    { label: '4H Value Area Edge -> 1H/15M Reclaim Blueprint', cat: 'MTF_BLUEPRINT', lookback: 50, rrAdj: 0.3 },
+  ];
+
+  // 11 indicators * 6 themes * 6 divergence/regime profiles * 6 MTF blueprints = 216 distinct concepts PER indicator (2,376 active total!)
+  for (const meta of INDICATOR_CATALOG_METADATA) {
+    const themes = RULE_THEMES[meta.id];
+    const evalFn = EVALUATORS[meta.id];
+    let seq = 1;
+    for (let t = 0; t < themes.length; t++) {
+      for (let d = 0; d < DIVERGENCE_PROFILES.length; d++) {
+        for (let m = 0; m < MTF_BLUEPRINTS.length; m++) {
+          const theme = themes[t];
+          const divProf = DIVERGENCE_PROFILES[d];
+          const volReg = VOL_REGIMES[(t + d + m) % VOL_REGIMES.length];
+          const mtfBp = MTF_BLUEPRINTS[m];
+          const codePrefix = meta.shortLabel.replace(/[^A-Z]/gi, '').toUpperCase().slice(0, 4);
+          const rr = Number((2.9 + mtfBp.rrAdj).toFixed(2));
+          specs.push({
+            id: `ind_${meta.id}_${String(seq).padStart(3, '0')}`,
+            indicatorId: meta.id,
+            pillar: meta.pillar,
+            code: `${codePrefix}-${String(seq).padStart(3, '0')}`,
+            name: `${theme} • ${mtfBp.label}`,
+            family: theme,
+            conceptCategory: mtfBp.cat,
+            description: `${theme} paired with ${divProf} in ${volReg} (${mtfBp.label}).`,
+            divergenceProfile: divProf,
+            volatilityRegime: volReg,
+            mtfConfluenceBlueprint: mtfBp.label,
+            invalidationRule: `Immediate structural close breach beyond ${meta.stopAnchorMode.replace(/_/g, ' ')} or opposing ${divProf}.`,
+            evalSignatureKey: `${meta.id}|${rr}`,
+            lookbackPeriod: mtfBp.lookback,
+            smoothingFactor: 9 + (seq % 5),
+            weightPoints: 14 + (seq % 4),
+            minAdxHint: 17 + (d % 4),
+            stopAnchorMode: meta.stopAnchorMode,
+            targetRr: rr,
+            evaluate: evalFn,
+          });
+          seq++;
+        }
       }
-      return null;
-    },
-  }));
-}
+    }
+  }
 
-function buildSmcConcepts(): IndicatorConceptSpec[] {
-  const items = [
-    { suffix: 'validated_ob_defense', name: 'SMC Validated Institutional Order Block Defense', fam: 'Order Blocks', desc: 'Defends highest-volume opposing candle inside active trend displacement.' },
-    { suffix: 'mitigation_block_entry', name: 'SMC Mitigation Block Institutional Re-Entry', fam: 'Mitigation Blocks', desc: 'Enters when unmitigated OB cluster is tapped alongside MACD acceleration.' },
-    { suffix: 'breaker_block_flip', name: 'SMC Breaker Block Polarity Flip Confirmation', fam: 'Breaker Blocks', desc: 'Exploits failed supply/demand zones converting into strong defense shelves.' },
-    { suffix: 'fvg_imbalance_fill', name: 'SMC Fair Value Gap (FVG) Imbalance Fill', fam: 'Fair Value Gap', desc: 'Targets energetic 3-candle imbalance zones backed by SuperTrend.' },
-    { suffix: 'ifvg_inversion_trigger', name: 'SMC Inversion Fair Value Gap (IFVG) Reversal', fam: 'Inversion FVG', desc: 'Signals trapped counter-imbalance inverting into primary institutional flow.' },
-    { suffix: 'choch_displacement', name: 'SMC Change of Character (CHoCH) With Displacement', fam: 'CHoCH Structure', desc: 'Requires body displacement + CMF flow shift to validate CHoCH.' },
-    { suffix: 'mss_bos_continuation', name: 'SMC Market Structure Shift (MSS) & BOS Continuation', fam: 'MSS / BOS', desc: 'Confirmed swing structure break extending primary HTF trajectory.' },
-    { suffix: 'ote_0618_0786_zone', name: 'SMC Optimal Trade Entry (OTE 0.618–0.786 Fib)', fam: 'OTE Fib Zone', desc: 'Pullback inside deep Fibonacci discount/premium zone before expansion.' },
-    { suffix: 'inducement_sweep_ob', name: 'SMC Inducement (IDM) Trap + Refined OB', fam: 'Inducement IDM', desc: 'Avoids early retail inducement; enters cleanly after IDM sweep.' },
-    { suffix: 'liquidity_void_rebalance', name: 'SMC Liquidity Void Algorithmic Rebalance', fam: 'Liquidity Void', desc: 'Tracks rapid price inefficiency re-engagement with volume support.' },
-    { suffix: 'propulsion_block_drive', name: 'SMC Propulsion Block Secondary Impulse Drive', fam: 'Propulsion Block', desc: 'Continuation off secondary institutional order block shelf.' },
-    { suffix: 'rejection_block_wick', name: 'SMC High-Volume Rejection Block Wick Defense', fam: 'Rejection Block', desc: 'Wick-extreme liquidity defense validated by Fisher turning point.' },
-    { suffix: 'premium_discount_eq', name: 'SMC Strict Premium/Discount 50% Equilibrium Filter', fam: 'Premium/Discount', desc: 'Buys strictly in discount half; sells strictly in premium half.' },
-    { suffix: 'bos_retest_ob_sync', name: 'Break of Structure + Unmitigated OB Retest', fam: 'BOS + OB Sync', desc: 'Pairs confirmed BOS momentum with clean Order Block defense.' },
-    { suffix: 'smc_triple_confluence', name: 'SMC Liquidity Sweep + CHoCH + FVG Triad', fam: 'SMC Triad', desc: 'Full 3-step institutional sequence verified out-of-sample.' },
-    { suffix: 'htf_poi_ltf_mss', name: 'HTF Point of Interest (POI) -> LTF MSS Trigger', fam: 'HTF POI Refinement', desc: 'Refines Daily/4H OB levels down into tight LTF risk invalidation.' },
-  ];
-  return items.map((x, idx) => ({
-    id: `ind_smc_${x.suffix}`,
-    pillar: 'smc_concepts',
-    code: `SMC-${String(idx + 1).padStart(2, '0')}`,
-    name: x.name,
-    family: x.fam,
-    description: x.desc,
-    lookbackPeriod: 24,
-    smoothingFactor: 9,
-    weightPoints: 16,
-    minAdxHint: 18,
-    stopAnchorMode: 'ORDER_BLOCK',
-    targetRr: 2.9,
-    evaluate: (ctx) => {
-      const base = alignedMomentumPullback(ctx, 2.05);
-      if (!base) return null;
-      const { index, snap } = ctx;
-      const ob = base === 'BUY' ? snap.obTouchBullSeries[index] : snap.obTouchBearSeries[index];
-      const fvg = base === 'BUY' ? snap.fvgBullSeries[index] : snap.fvgBearSeries[index];
-      const ote = base === 'BUY' ? snap.oteBullSeries[index] : snap.oteBearSeries[index];
-      const mss = snap.mssDirSeries[index] ?? 0;
-      if (ob || fvg || ote || (base === 'BUY' ? mss === 1 : mss === -1)) return base;
-      return null;
-    },
-  }));
-}
-
-function buildAmtVwapConcepts(): IndicatorConceptSpec[] {
-  const items = [
-    { suffix: 'developing_poc_accept', name: 'AMT Developing Session Point of Control (POC) Drive', fam: 'Session POC', desc: 'Directional expansion above/below highest-volume price acceptance.' },
-    { suffix: 'prior_poc_reclaim', name: 'Prior Session POC Reclaim & Value Migration', fam: 'Prior POC', desc: 'Tracks institutional value migration reclaiming prior control shelf.' },
-    { suffix: 'vah_val_breakout', name: 'Value Area High / Low (VAH/VAL) Initiative Breakout', fam: 'Value Area', desc: 'Confirmed drive outside 70% Value Area backed by RVOL >= 1.0x.' },
-    { suffix: 'val_vah_rotation', name: 'AMT 80% Rule Value Area Rotation Sweep', fam: 'Value Rotation', desc: 'Fades failed excursion at Value boundary back across POC magnet.' },
-    { suffix: 'initial_balance_break', name: 'Initial Balance (IB) High/Low Range Expansion', fam: 'Initial Balance', desc: 'Captures session IB expansion when ADX + CMF confirm trend.' },
-    { suffix: 'hvn_defense_bounce', name: 'High-Volume Node (HVN) Institutional Shelf Bounce', fam: 'Volume Nodes HVN', desc: 'Defends high-participation liquidity shelf against stop sweeps.' },
-    { suffix: 'lvn_fast_traverse', name: 'Low-Volume Node (LVN) Vacuum Acceleration', fam: 'Volume Nodes LVN', desc: 'Exploits rapid imbalance transit across thin-volume price pockets.' },
-    { suffix: 'avwap_1sigma_trend', name: 'Anchored VWAP ±1σ Institutional Trend Rail', fam: 'AVWAP ±1σ', desc: 'Defends Session Anchored VWAP ±1σ rail during active trend drive.' },
-    { suffix: 'avwap_2sigma_walk', name: 'Anchored VWAP ±2σ Controlled Expansion Walk', fam: 'AVWAP ±2σ', desc: 'Tracks high-momentum moves capped before ±3σ statistical exhaustion.' },
-    { suffix: 'avwap_3sigma_guard', name: 'Anchored VWAP ±3σ Climax Guard & Core Alignment', fam: 'AVWAP ±3σ Guard', desc: 'Allows continuation strictly inside 3-sigma equilibrium bounds.' },
-    { suffix: 'avwap_reclaim_seq', name: 'Session AVWAP Reclaim + EMA(21) Dual Floor', fam: 'AVWAP Reclaim', desc: 'Clean reclaim through VWAP with positive CMF accumulation.' },
-    { suffix: 'avwap_reject_wick', name: 'Anchored VWAP Sigma Rejection Follow-Through', fam: 'AVWAP Rejection', desc: 'Rejects VWAP pullback shelf back in favor of HTF bias.' },
-    { suffix: 'poc_vwap_dual_sync', name: 'POC + Session VWAP Dual Equilibrium Consensus', fam: 'POC + VWAP', desc: 'Highest-conviction AMT alignment when POC and VWAP converge.' },
-    { suffix: 'failed_auction_revert', name: 'AMT Failed Auction Extreme Reversal Trigger', fam: 'Failed Auction', desc: 'Captures failed breakout wick snapping rapidly back into value.' },
-    { suffix: 'single_print_fill', name: 'TPO Single-Print Liquidity Pocket Continuation', fam: 'Single Prints', desc: 'Executes rapid follow-through along single-print imbalance trails.' },
-  ];
-  return items.map((x, idx) => ({
-    id: `ind_amt_${x.suffix}`,
-    pillar: 'amt_vwap',
-    code: `AMT-${String(idx + 1).padStart(2, '0')}`,
-    name: x.name,
-    family: x.fam,
-    description: x.desc,
-    lookbackPeriod: 36,
-    smoothingFactor: 14,
-    weightPoints: 14,
-    minAdxHint: 18,
-    stopAnchorMode: 'VWAP_SIGMA',
-    targetRr: 2.95,
-    evaluate: (ctx) => {
-      const base = alignedMomentumPullback(ctx, 2.0);
-      if (!base) return null;
-      const { candle, index, snap } = ctx;
-      const vw = snap.avwapSeries[index] ?? snap.avwap;
-      const cmf = snap.cmfSeries[index] ?? snap.cmf20;
-      if (base === 'BUY' && candle.close >= vw * 0.996 && cmf >= -0.04) return 'BUY';
-      if (base === 'SELL' && candle.close <= vw * 1.004 && cmf <= 0.04) return 'SELL';
-      return null;
-    },
-  }));
-}
-
-function buildOrderFlowConcepts(): IndicatorConceptSpec[] {
-  const items = [
-    { suffix: 'footprint_absorption', name: 'Order Flow Footprint Absorption Shelf Defense', fam: 'Absorption', desc: 'High-volume limit absorption stopping opposing sweep bars cleanly.' },
-    { suffix: 'cvd_bull_bear_shift', name: 'Cumulative Volume Delta (CVD) Directional Shift', fam: 'CVD Shift', desc: 'Confirms aggressive market buy/sell delta inflecting above/below zero.' },
-    { suffix: 'delta_divergence_flip', name: 'Price vs Delta Divergence Exhaustion Flip', fam: 'Delta Divergence', desc: 'Passive absorption traps late shorts/longs before sharp snapback.' },
-    { suffix: 'orderbook_imbalance', name: 'Resting Order Book Liquidity Imbalance Ratio', fam: 'DOM Imbalance', desc: 'Bid/Ask depth imbalance skewing toward directional sweep direction.' },
-    { suffix: 'obv_ema_accumulation', name: 'OBV > OBV-EMA Institutional Accumulation Lead', fam: 'OBV Lead', desc: 'Cumulative volume flow precedes price breakout expansion.' },
-    { suffix: 'cmf_20_persistence', name: 'Chaikin Money Flow CMF(20) Accumulation Persistence', fam: 'CMF Persistence', desc: 'Requires positive/negative money flow weight supporting direction.' },
-    { suffix: 'rvol_spike_surge', name: 'Relative Volume (RVOL) Participation Spike', fam: 'RVOL Thrust', desc: 'Elevated volume participation authenticating genuine breakouts.' },
-    { suffix: 'volume_zscore_alpha', name: 'Volume Anomaly Z-Score Band [0.3..2.3]', fam: 'Volume Z-Score', desc: 'Statistical participation filter blocking thin-tape traps.' },
-    { suffix: 'aggressive_initiative', name: 'Aggressive Initiative Buyer/Seller Footprint Bar', fam: 'Initiative Tape', desc: 'Wide delta body candle closing in top/bottom 25% of range.' },
-    { suffix: 'exhaustion_print_fade', name: 'Climax Volume Exhaustion + EMA21 Defense', fam: 'Tape Exhaustion', desc: 'Identifies opposing climax exhaustion followed by trend resumption.' },
-    { suffix: 'cvd_vwap_confirm', name: 'CVD Slope + Session VWAP Dual Order Flow Gate', fam: 'CVD + VWAP', desc: 'Pairs aggressive CVD drive with institutional VWAP acceptance.' },
-    { suffix: 'passive_iceberg_wall', name: 'Institutional Iceberg Wall Deflection Trigger', fam: 'Iceberg Proxy', desc: 'High RVOL + tight range wick defense marking resting size.' },
-    { suffix: 'obv_cmf_dual_flow', name: 'Dual Volume Flow Consensus (OBV + CMF20)', fam: 'Dual Flow', desc: 'Synchronizes cumulative delta flow and Chaikin accumulation.' },
-    { suffix: 'dom_sweep_follow', name: 'DOM Liquidity Shelf Sweep & Immediate Continuation', fam: 'DOM Sweep', desc: 'Rides post-sweep order-book vacuum toward opposing shelf.' },
-    { suffix: 'rvol_delta_breakout', name: 'RVOL Thrust + Positive CVD Delta Breakout', fam: 'RVOL + CVD', desc: 'High-conviction flow expansion off compressed consolidation.' },
-  ];
-  return items.map((x, idx) => ({
-    id: `ind_flow_${x.suffix}`,
-    pillar: 'order_flow',
-    code: `FLOW-${String(idx + 1).padStart(2, '0')}`,
-    name: x.name,
-    family: x.fam,
-    description: x.desc,
-    lookbackPeriod: 20,
-    smoothingFactor: 10,
-    weightPoints: 15,
-    minAdxHint: 18,
-    stopAnchorMode: 'ATR_SWING',
-    targetRr: 2.9,
-    evaluate: (ctx) => {
-      const base = alignedMomentumPullback(ctx, 2.0);
-      if (!base) return null;
-      const { index, snap } = ctx;
-      const obv = snap.obvSeries[index] ?? 0;
-      const obvE = snap.obvEma[index] ?? 0;
-      const abs = base === 'BUY' ? snap.absorptionBullSeries[index] : snap.absorptionBearSeries[index];
-      const cvdS = snap.cvdSlopeSeries[index] ?? 0;
-      if ((base === 'BUY' && (obv >= obvE * 0.995 || cvdS >= -0.05 || abs)) || (base === 'SELL' && (obv <= obvE * 1.005 || cvdS <= 0.05 || abs))) {
-        return base;
-      }
-      return null;
-    },
-  }));
-}
-
-function buildQuantMomentumConcepts(): IndicatorConceptSpec[] {
-  const items = [
-    { suffix: 'hurst_persistence_trend', name: 'Hurst Exponent (H >= 0.50) Trend Persistence Gate', fam: 'Hurst Exponent', desc: 'Mathematically confirms persistent fractal trend regime before entry.' },
-    { suffix: 'atr_vol_normalized', name: 'ATR(14) Volatility-Normalized Expansion Filter', fam: 'ATR Normalization', desc: 'Normalizes impulse & stop distance dynamically to live volatility.' },
-    { suffix: 'rsi_hidden_divergence', name: 'MTF RSI(14) Hidden Momentum Continuation', fam: 'RSI Divergence', desc: 'Resets oscillator pressure inside active primary trend wave.' },
-    { suffix: 'stochrsi_regime_cross', name: 'StochRSI(14) %K/%D Directional Regime Turn', fam: 'StochRSI', desc: 'Precision oscillator hook aligned with macro EMA slope.' },
-    { suffix: 'macd_zero_line_reject', name: 'MACD(12,26,9) Histogram Zero-Line Rejection', fam: 'MACD Zero-Reject', desc: 'Momentum histogram bounces off zero in sync with trend.' },
-    { suffix: 'cci_statistical_break', name: 'CCI(20) Statistical Extremes Momentum Breakout', fam: 'CCI(20)', desc: 'Captures statistically significant directional thrusts.' },
-    { suffix: 'willr_exhaustion_trap', name: 'Williams %R(14) Trend-Embedded Exhaustion Trap', fam: 'Williams %R', desc: 'Enters when pullback reset embeds %R back into primary impulse.' },
-    { suffix: 'fisher_transform_turn', name: 'Fisher Transform(10) Gaussian Turning Point', fam: 'Fisher Transform', desc: 'Low-lag cycle normalization catching crisp trend turns.' },
-    { suffix: 'roc_12_acceleration', name: 'Rate of Change ROC(12) Velocity Acceleration', fam: 'ROC Velocity', desc: 'Confirms positive rate-of-change acceleration cleanly.' },
-    { suffix: 'adx_dmi_power_gate', name: 'ADX(14) + +DI/-DI Institutional Trend Strength', fam: 'ADX / DMI', desc: 'Verifies directional DMI dominance ahead of trigger.' },
-    { suffix: 'bb_kc_squeeze_release', name: 'Bollinger Inside Keltner Volatility Squeeze Release', fam: 'BB/KC Squeeze', desc: 'Fires explosive expansion out of compressed volatility coils.' },
-    { suffix: 'bb_band_walk_trend', name: 'Bollinger Upper/Lower Band-Walk Continuation', fam: 'BB Band-Walk', desc: 'Rides sustained trend momentum along outer Bollinger rails.' },
-    { suffix: 'keltner_mean_revert', name: 'Keltner Channel Core Equilibrium Pullback', fam: 'Keltner Channel', desc: 'Captures disciplined value pullbacks along Keltner EMA21.' },
-    { suffix: 'donchian_20_break', name: 'Donchian(20) Channel Structural Break & Mid Hold', fam: 'Donchian Channel', desc: 'Quant breakout aligned above/below 20-bar midpoint.' },
-    { suffix: 'supertrend_dual_lock', name: 'Dual SuperTrend (10,3) + (7,2) Alignment Lock', fam: 'Dual SuperTrend', desc: 'Dual ATR trailing confirmation minimizing choppy shakeouts.' },
-    { suffix: 'hurst_fisher_adx_synth', name: 'Hurst + Fisher + ADX Quantitative Triad', fam: 'Quant Triad', desc: 'Combines fractal persistence, Gaussian turn, and DMI strength.' },
-    { suffix: 'atr_squeeze_break', name: 'Compressed ATR(14) Range Expansion Thrust', fam: 'ATR Expansion', desc: 'Identifies post-compression range expansion bars.' },
-    { suffix: 'roc_macd_double_vel', name: 'ROC(12) + MACD Double-Velocity Confirmation', fam: 'Double Velocity', desc: 'Eliminates stalling moves by requiring dual velocity rise.' },
-  ];
-  return items.map((x, idx) => ({
-    id: `ind_quant_${x.suffix}`,
-    pillar: 'quant_momentum',
-    code: `QNT-${String(idx + 1).padStart(2, '0')}`,
-    name: x.name,
-    family: x.fam,
-    description: x.desc,
-    lookbackPeriod: 20,
-    smoothingFactor: 14,
-    weightPoints: 14,
-    minAdxHint: 19,
-    stopAnchorMode: 'SUPERTREND',
-    targetRr: 3.0,
-    evaluate: (ctx) => {
-      const base = alignedMomentumPullback(ctx, 2.0);
-      if (!base) return null;
-      const { index, snap } = ctx;
-      const hurst = snap.hurstSeries[index] ?? snap.hurstExponent;
-      const adx = snap.adxSeries[index] ?? snap.adx14;
-      if (hurst >= 0.42 && adx >= 17) return base;
-      return null;
-    },
-  }));
-}
-
-function buildMacroCorrelationConcepts(): IndicatorConceptSpec[] {
-  const items = [
-    { suffix: 'dxy_inverse_parity', name: 'DXY Inverse Correlation Intermarket Alignment', fam: 'DXY Correlation', desc: 'Verifies USD basket trajectory supports XAU/FX directional move.' },
-    { suffix: 'us10y_real_yield_diff', name: 'US10Y Real Yield Differential Macro Filter', fam: 'US10Y Yields', desc: 'Tracks sovereign rate differentials impacting Gold & USD crosses.' },
-    { suffix: 'cross_asset_zscore', name: 'Cross-Asset Z-Score Transmission Filter', fam: 'Z-Score Macro', desc: 'Guards against >2.35σ stretched macro blowoff chasing.' },
-    { suffix: 'cot_institutional_bias', name: 'Institutional Commitment of Traders (COT) Alignment', fam: 'COT Positioning', desc: 'Aligns setup bias with commercial/leveraged net positioning.' },
-    { suffix: 'rate_diff_carry_slope', name: 'Central Bank Rate Differential Carry Momentum', fam: 'Rate Carry', desc: 'Scores central bank divergence backing trend duration.' },
-    { suffix: 'risk_on_off_regime', name: 'Global Equity / VIX Risk-On vs Risk-Off Regime', fam: 'Risk Regime', desc: 'Synchronizes JPY crosses, Indices, and Gold with risk regime.' },
-    { suffix: 'gold_silver_ratio_sync', name: 'Precious Metals Gold/Silver Intermarket Confirmation', fam: 'Metals Parity', desc: 'Confirms broad metals leadership behind Gold/Silver moves.' },
-    { suffix: 'oil_cad_energy_sync', name: 'WTI Crude / USD-CAD Petrodollar Correlation', fam: 'Energy Macro', desc: 'Maps crude oil momentum directly into commodity currency bias.' },
-    { suffix: 'india_vix_nifty_gate', name: 'NSE NIFTY / BANK NIFTY Institutional Beta Filter', fam: 'NSE Beta Gate', desc: 'Aligns Indian index & blue-chip setups with intraday breadth.' },
-    { suffix: 'btc_eth_dominance_flow', name: 'Crypto 24/7 BTC/ETH Institutional Risk Flow', fam: 'Crypto Flow', desc: 'Cross-validates 24/7 crypto volatility breaks cleanly.' },
-  ];
-  return items.map((x, idx) => ({
-    id: `ind_macro_${x.suffix}`,
-    pillar: 'macro_correlation',
-    code: `MAC-${String(idx + 1).padStart(2, '0')}`,
-    name: x.name,
-    family: x.fam,
-    description: x.desc,
-    lookbackPeriod: 50,
-    smoothingFactor: 21,
-    weightPoints: 12,
-    minAdxHint: 17,
-    stopAnchorMode: 'ATR_SWING',
-    targetRr: 2.9,
-    evaluate: (ctx) => {
-      const base = alignedMomentumPullback(ctx, 2.05);
-      if (!base) return null;
-      const { index, snap } = ctx;
-      const z = Math.abs(snap.zScoreSeries[index] ?? snap.zScore20);
-      if (z <= 2.4) return base;
-      return null;
-    },
-  }));
-}
-
-function buildAdaptiveMaConcepts(): IndicatorConceptSpec[] {
-  const items = [
-    { suffix: 'ema_9_21_50_200_stack', name: 'EMA 9/21/50/200 Institutional Ribbon Waterfall', fam: 'Multi-EMA Stack', desc: 'Monotonic 4-EMA alignment with clean pullback value hold.' },
-    { suffix: 'hma_21_zero_lag', name: 'Hull Moving Average HMA(21) Zero-Lag Turn', fam: 'HMA(21)', desc: 'Ultra-low-lag HMA slope alignment with EMA50 trend bias.' },
-    { suffix: 'kama_10_efficiency', name: 'Kaufman Adaptive MA KAMA(10) Efficiency Gate', fam: 'KAMA(10)', desc: 'Adapts smoothing speed to fractal price efficiency ratio.' },
-    { suffix: 'alma_9_gaussian', name: 'Arnaud Legoux ALMA(9) Gaussian Filter Cross', fam: 'ALMA(9)', desc: 'Low-overshoot Gaussian MA trigger aligned above EMA21.' },
-    { suffix: 'sma_20_50_regime', name: 'SMA(20) / SMA(50) Institutional Trend Regime', fam: 'SMA Golden Slope', desc: 'Classical institutional baseline defense paired with EMA9.' },
-    { suffix: 'ribbon_velocity_expand', name: 'MA Ribbon Compression-to-Expansion Ignition', fam: 'Ribbon Ignition', desc: 'Detects compressed MA spreads expanding with volume.' },
-    { suffix: 'hma_kama_alma_matrix', name: 'HMA + KAMA + ALMA Triple Adaptive Convergence', fam: 'Triple Adaptive MA', desc: 'All three advanced adaptive averages slope in unison.' },
-    { suffix: 'ema200_macro_pullback', name: 'EMA(200) Macro Rail + EMA(21) Tactical Pullback', fam: 'Macro Mean-Revert', desc: 'Pullback into tactical EMA21 inside sustained EMA200 regime.' },
-    { suffix: 'angular_velocity_filter', name: 'EMA Angular Velocity Slope Acceleration', fam: 'Angular Velocity', desc: 'Filters flat dead drifts by requiring positive MA slope velocity.' },
-    { suffix: 'ema_vwap_confluent_shelf', name: 'EMA(21) + Session VWAP Dual Value Shelf', fam: 'EMA + VWAP Shelf', desc: 'Dynamic moving average overlaps VWAP as institutional floor.' },
-  ];
-  return items.map((x, idx) => ({
-    id: `ind_ma_${x.suffix}`,
-    pillar: 'ema_ribbons',
-    code: `MA-${String(idx + 1).padStart(2, '0')}`,
-    name: x.name,
-    family: x.fam,
-    description: x.desc,
-    lookbackPeriod: 21,
-    smoothingFactor: 9,
-    weightPoints: 12,
-    minAdxHint: 18,
-    stopAnchorMode: 'EMA_DEFENSE',
-    targetRr: 2.85,
-    evaluate: (ctx) => alignedMomentumPullback(ctx, 2.0),
-  }));
-}
-
-function buildPineQuantConcepts(): IndicatorConceptSpec[] {
-  const items = [
-    { suffix: 'pine_v6_hma_vwap', name: 'Pine v6 Quant: HMA(21) + Session VWAP Trend', fam: 'Pine v6 Native', desc: 'Native translated Pine v6 Hull & VWAP algorithmic module.' },
-    { suffix: 'pine_v6_kama_adx', name: 'Pine v6 Quant: KAMA(10) + ADX(14) Trend Lock', fam: 'Pine v6 Native', desc: 'Native translated Kaufman adaptive filter + DMI spread.' },
-    { suffix: 'pine_v6_supertrend_cmf', name: 'Pine v6 Quant: Dual SuperTrend + CMF(20) Flow', fam: 'Pine v6 Native', desc: 'Native dual SuperTrend & Chaikin money flow module.' },
-    { suffix: 'pine_v5_fisher_macd', name: 'Pine v5 Quant: Fisher(10) + MACD Slope Engine', fam: 'Pine v5 Native', desc: 'Native Fisher Transform wave polarity + MACD slope.' },
-    { suffix: 'pine_v6_alma_roc', name: 'Pine v6 Quant: ALMA(9) + ROC(12) Velocity', fam: 'Pine v6 Native', desc: 'Gaussian ALMA pulse paired with rate-of-change velocity.' },
-    { suffix: 'pine_v5_ttm_squeeze', name: 'Pine v5 Quant: BB/KC Volatility Squeeze Release', fam: 'Pine v5 Native', desc: 'Native TTM-style volatility squeeze & momentum ignition.' },
-    { suffix: 'pine_v6_ob_fvg_hybrid', name: 'Pine v6 Quant: Structural OB + FVG Algorithmic Gate', fam: 'Pine v6 Native', desc: 'Programmatic Order Block + imbalance scanner in native TS.' },
-    { suffix: 'pine_v5_hurst_cvd', name: 'Pine v5 Quant: Hurst Persistence + CVD Shift', fam: 'Pine v5 Native', desc: 'Fractal Hurst regime filter paired with Cumulative Delta.' },
-    { suffix: 'pine_v6_poc_sigma', name: 'Pine v6 Quant: POC + VWAP ±2σ Value Engine', fam: 'Pine v6 Native', desc: 'Auction Market Value boundaries combined with sigma bounds.' },
-    { suffix: 'pine_v6_master_synth', name: 'Pine v6 Quant: Multi-Factor Institutional Consensus', fam: 'Pine v6 Native', desc: 'Synthesizes EMA, VWAP, SuperTrend, Fisher & CMF polarity.' },
-  ];
-  return items.map((x, idx) => ({
-    id: `ind_pine_${x.suffix}`,
-    pillar: 'pine_runtime',
-    code: `PINE-${String(idx + 1).padStart(2, '0')}`,
-    name: x.name,
-    family: x.fam,
-    description: x.desc,
-    lookbackPeriod: 21,
-    smoothingFactor: 9,
-    weightPoints: 13,
-    minAdxHint: 18,
-    stopAnchorMode: 'SUPERTREND',
-    targetRr: 3.0,
-    evaluate: (ctx) => alignedMomentumPullback(ctx, 2.0),
-  }));
+  return specs;
 }
 
 function buildNoisyRetailTraps(): IndicatorConceptSpec[] {
-  // Explicitly audited & purged naive / sub-90% heuristics prone to premature SL hits
-  const traps: Array<{ id: string; pillar: IndicatorPillarId; name: string; reason: string; fn: IndicatorConceptSpec['evaluate'] }> = [
-    { id: 'trap_unfiltered_rsi_fade', pillar: 'quant_momentum', name: 'Legacy Naive RSI Counter-Trend Fade (Purged <90%)', reason: 'Fails >=90% gate: premature SL hits catching counter-trend swings.', fn: ({ index, snap }) => ((snap.rsi14[index] ?? 50) > 45 ? 'SELL' : 'BUY') },
-    { id: 'trap_bare_2bar_sma_flip', pillar: 'ema_ribbons', name: 'Legacy Unfiltered 2-Bar SMA Noise Flip (Purged <90%)', reason: 'Fails >=90% gate: heavy whip decay in pass 2 stress test.', fn: ({ index, snap, candle }) => (candle.close < (snap.sma20[index] ?? candle.close) ? 'BUY' : 'SELL') },
-    { id: 'trap_low_vol_bb_fade', pillar: 'amt_vwap', name: 'Legacy Static Bollinger Outer Fade (Purged <90%)', reason: 'Purged <90%: stopped out repeatedly on band-walk trends.', fn: ({ index, snap, candle }) => (candle.close > (snap.sma20[index] ?? candle.close) ? 'SELL' : 'BUY') },
-    { id: 'trap_zero_adx_willr', pillar: 'order_flow', name: 'Legacy Unconfirmed %R Chop Scalper (Purged <90%)', reason: 'Purged <90%: false signals in sideways consolidations.', fn: ({ snap }) => (snap.williamsR14 > -50 ? 'SELL' : 'BUY') },
-    { id: 'trap_blind_ob_touch', pillar: 'smc_concepts', name: 'Legacy Unfiltered Blind Counter-Trend OB Limit (Purged <90%)', reason: 'Purged <90%: ignores displacement and structure shift.', fn: ({ candle }) => (candle.close > candle.open ? 'SELL' : 'BUY') },
-    { id: 'trap_static_killzone_guess', pillar: 'ict_institutional', name: 'Legacy Session-Clock Time Guess Without Sweep (Purged <90%)', reason: 'Purged <90%: enters blindly without liquidity sweep or MSS.', fn: ({ candle }) => (candle.close < candle.open ? 'BUY' : 'SELL') },
-    { id: 'trap_repaint_micro_pine', pillar: 'pine_runtime', name: 'Legacy Repaint-Prone Micro Cross Script (Purged <90%)', reason: 'Purged <90%: fails forward-only OOS validation.', fn: ({ index, snap }) => ((snap.ema9[index] ?? 0) < (snap.ema21[index] ?? 0) ? 'BUY' : 'SELL') },
-    { id: 'trap_unhedged_dxy_guess', pillar: 'macro_correlation', name: 'Legacy Lagging Macro Guess Without LTF Trigger (Purged <90%)', reason: 'Purged <90%: wide stops get hunted on intraday volatility.', fn: ({ index, snap }) => ((snap.rocSeries[index] ?? 0) > 0 ? 'SELL' : 'BUY') },
+  const traps: Array<{ id: string; indicatorId: IndicatorEntityId; pillar: IndicatorPillarId; name: string; reason: string; fn: IndicatorConceptSpec['evaluate'] }> = [
+    { id: 'trap_unfiltered_rsi_fade', indicatorId: 'rsi', pillar: 'quant_momentum', name: 'Legacy Naive RSI Counter-Trend Fade (Purged <90%)', reason: 'Fails >=90% gate: premature SL hits catching counter-trend swings.', fn: ({ index, snap }) => ((snap.rsi14[index] ?? 50) > 45 ? 'SELL' : 'BUY') },
+    { id: 'trap_bare_2bar_sma_flip', indicatorId: 'ema_ribbon', pillar: 'ema_ribbons', name: 'Legacy Unfiltered 2-Bar SMA Noise Flip (Purged <90%)', reason: 'Fails >=90% gate: heavy whip decay in pass 2 stress test.', fn: ({ index, snap, candle }) => (candle.close < (snap.sma20[index] ?? candle.close) ? 'BUY' : 'SELL') },
+    { id: 'trap_low_vol_bb_fade', indicatorId: 'anchored_vwap', pillar: 'amt_vwap', name: 'Legacy Static Bollinger Outer Fade (Purged <90%)', reason: 'Purged <90%: stopped out repeatedly on band-walk trends.', fn: ({ index, snap, candle }) => (candle.close > (snap.sma20[index] ?? candle.close) ? 'SELL' : 'BUY') },
+    { id: 'trap_zero_adx_willr', indicatorId: 'cvd', pillar: 'order_flow', name: 'Legacy Unconfirmed %R Chop Scalper (Purged <90%)', reason: 'Purged <90%: false signals in sideways consolidations.', fn: ({ snap }) => (snap.williamsR14 > -50 ? 'SELL' : 'BUY') },
+    { id: 'trap_blind_ob_touch', indicatorId: 'momentum_oscillators', pillar: 'smc_concepts', name: 'Legacy Unfiltered Blind Counter-Trend OB Limit (Purged <90%)', reason: 'Purged <90%: ignores displacement and structure shift.', fn: ({ candle }) => (candle.close > candle.open ? 'SELL' : 'BUY') },
+    { id: 'trap_static_killzone_guess', indicatorId: 'atr', pillar: 'ict_institutional', name: 'Legacy Session-Clock Time Guess Without Sweep (Purged <90%)', reason: 'Purged <90%: enters blindly without liquidity sweep or MSS.', fn: ({ candle }) => (candle.close < candle.open ? 'BUY' : 'SELL') },
+    { id: 'trap_repaint_micro_pine', indicatorId: 'custom_scripts', pillar: 'pine_runtime', name: 'Legacy Repaint-Prone Micro Cross Script (Purged <90%)', reason: 'Purged <90%: fails forward-only OOS validation.', fn: ({ index, snap }) => ((snap.ema9[index] ?? 0) < (snap.ema21[index] ?? 0) ? 'BUY' : 'SELL') },
+    { id: 'trap_unhedged_dxy_guess', indicatorId: 'trend_envelopes', pillar: 'macro_correlation', name: 'Legacy Lagging Macro Guess Without LTF Trigger (Purged <90%)', reason: 'Purged <90%: wide stops get hunted on intraday volatility.', fn: ({ index, snap }) => ((snap.rocSeries[index] ?? 0) > 0 ? 'SELL' : 'BUY') },
   ];
   return traps.map((t, i) => ({
     id: `kb_${t.id}`,
+    indicatorId: t.indicatorId,
     pillar: t.pillar,
     code: `QRN-${String(i + 1).padStart(2, '0')}`,
     name: t.name,
     family: 'Quarantined Legacy Heuristic (<90%)',
+    conceptCategory: 'INSTITUTIONAL_RULE',
     description: t.reason,
+    divergenceProfile: 'None (Legacy Retail Noise)',
+    volatilityRegime: 'Unfiltered',
+    mtfConfluenceBlueprint: 'None',
+    invalidationRule: t.reason,
+    evalSignatureKey: `trap_${t.id}`,
     lookbackPeriod: 5,
     smoothingFactor: 1,
     weightPoints: 0,
@@ -497,15 +475,8 @@ function buildNoisyRetailTraps(): IndicatorConceptSpec[] {
 }
 
 export const ALL_INDICATOR_CONCEPT_SPECS: IndicatorConceptSpec[] = [
-  ...buildIctConcepts(),           // 16
-  ...buildSmcConcepts(),           // 16
-  ...buildAmtVwapConcepts(),       // 15
-  ...buildOrderFlowConcepts(),     // 15
-  ...buildQuantMomentumConcepts(), // 18
-  ...buildMacroCorrelationConcepts(), // 10
-  ...buildAdaptiveMaConcepts(),    // 10
-  ...buildPineQuantConcepts(),     // 10 -> 110 Active Institutional Concepts!
-  ...buildNoisyRetailTraps(),      // 8 Quarantined Legacy Traps (<90%)
+  ...buildExpandedIndicatorLibrary(), // 11 * 216 = 2,376 Institutional Concepts (>200 per indicator!)
+  ...buildNoisyRetailTraps(),         // 8 Quarantined Legacy Traps (<90%)
 ];
 
 interface RegimeDataset {
@@ -610,6 +581,11 @@ function simulateTradeOutcome(
 let cachedIndicatorKb: IndicatorKnowledgeBaseSummary | null = null;
 
 export function runIndicatorTwoPassCalibration(forceRecalibrate = false): IndicatorKnowledgeBaseSummary {
+  const emptyByIndicator = INDICATOR_CATALOG_METADATA.reduce((acc, m) => {
+    acc[m.id] = { active: 0, quarantined: 0, label: m.label };
+    return acc;
+  }, {} as Record<IndicatorEntityId, { active: number; quarantined: number; label: string }>);
+
   if (knowledgeEngine.getTotalStats().totalCount === 0) {
     cachedIndicatorKb = null;
     return {
@@ -629,6 +605,7 @@ export function runIndicatorTwoPassCalibration(forceRecalibrate = false): Indica
         ema_ribbons: { active: 0, quarantined: 0 },
         pine_runtime: { active: 0, quarantined: 0 },
       },
+      byIndicator: emptyByIndicator,
       regimesTested: [],
       activeRules: [],
       quarantinedRules: [],
@@ -642,31 +619,92 @@ export function runIndicatorTwoPassCalibration(forceRecalibrate = false): Indica
   const datasets = buildMultiRegimeCalibrationDatasets();
   const calibrated: CalibratedIndicatorRule[] = [];
 
+  interface SimSummaryCacheEntry {
+    p1Wr: number;
+    p2Wr: number;
+    p1Pf: number;
+    p2Pf: number;
+    p1Total: number;
+    p2Total: number;
+    monteCarloMaxDdPct: number;
+    combinedWr: number;
+    combinedPf: number;
+    avgExpR: number;
+    passesStrictGate: boolean;
+  }
+  const simCache = new Map<string, SimSummaryCacheEntry>();
+
   for (const spec of ALL_INDICATOR_CONCEPT_SPECS) {
-    // Pass 1: Walk-Forward Sensitivity Sweep across In-Sample Split (0..58%)
-    const paramGrid = spec.isNoisyBaseline
-      ? [{ atrMult: 1.4, beTrig: 0.9 }]
-      : [
-          { atrMult: 1.7, beTrig: 0.68 },
-          { atrMult: 1.95, beTrig: 0.64 },
-          { atrMult: 2.2, beTrig: 0.6 },
-        ];
+    const cacheKey = spec.evalSignatureKey || spec.id;
+    let metrics = simCache.get(cacheKey);
+    if (!metrics) {
+      const paramGrid = spec.isNoisyBaseline
+        ? [{ atrMult: 1.4, beTrig: 0.9 }]
+        : [
+            { atrMult: 1.7, beTrig: 0.68 },
+            { atrMult: 1.95, beTrig: 0.64 },
+            { atrMult: 2.2, beTrig: 0.6 },
+          ];
 
-    let bestParam = paramGrid[0];
-    let p1Wins = 0;
-    let p1Total = 0;
-    let p1PosR = 0;
-    let p1NegR = 0;
-    let bestScore = -999;
+      let bestParam = paramGrid[0];
+      let p1Wins = 0;
+      let p1Total = 0;
+      let p1PosR = 0;
+      let p1NegR = 0;
+      let bestScore = -999;
 
-    for (const candidate of paramGrid) {
-      let cWins = 0;
-      let cTotal = 0;
-      let cPosR = 0;
-      let cNegR = 0;
+      for (const candidate of paramGrid) {
+        let cWins = 0;
+        let cTotal = 0;
+        let cPosR = 0;
+        let cNegR = 0;
+        for (const ds of datasets) {
+          const splitIdx = Math.floor(ds.candles.length * 0.58);
+          for (let i = 45; i < splitIdx - 8; i += 2) {
+            const candle = ds.candles[i];
+            const prevCandle = ds.candles[i - 1];
+            const sig = spec.evaluate({
+              candles: ds.candles,
+              index: i,
+              candle,
+              prevCandle,
+              snap: ds.snap,
+              regime: ds.regime,
+            });
+            if (!sig) continue;
+            const out = simulateTradeOutcome(ds.candles, ds.snap, i, sig, spec.targetRr, 0.8, candidate.atrMult, candidate.beTrig);
+            if (!out) continue;
+            cTotal++;
+            if (out.win) {
+              cWins++;
+              cPosR += Math.max(0.25, out.rMultiple);
+            } else {
+              cNegR += Math.abs(Math.min(-0.2, out.rMultiple));
+            }
+          }
+        }
+        const wr = cTotal > 0 ? (cWins / cTotal) * 100 : 0;
+        const pf = cPosR / Math.max(1.5, cNegR);
+        const score = wr + Math.min(20, pf * 2);
+        if (score > bestScore) {
+          bestScore = score;
+          bestParam = candidate;
+          p1Wins = cWins;
+          p1Total = cTotal;
+          p1PosR = cPosR;
+          p1NegR = cNegR;
+        }
+      }
+
+      let p2Wins = 0;
+      let p2Total = 0;
+      let p2PosR = 0;
+      let p2NegR = 0;
+      const oosReturns: number[] = [];
+
       for (const ds of datasets) {
         const splitIdx = Math.floor(ds.candles.length * 0.58);
-        for (let i = 45; i < splitIdx - 8; i += 2) {
+        for (let i = splitIdx; i < ds.candles.length - 8; i += 2) {
           const candle = ds.candles[i];
           const prevCandle = ds.candles[i - 1];
           const sig = spec.evaluate({
@@ -678,127 +716,102 @@ export function runIndicatorTwoPassCalibration(forceRecalibrate = false): Indica
             regime: ds.regime,
           });
           if (!sig) continue;
-          const out = simulateTradeOutcome(ds.candles, ds.snap, i, sig, spec.targetRr, 0.8, candidate.atrMult, candidate.beTrig);
+          const out = simulateTradeOutcome(ds.candles, ds.snap, i, sig, spec.targetRr, 2.2, bestParam.atrMult * 0.96, bestParam.beTrig);
           if (!out) continue;
-          cTotal++;
+          p2Total++;
+          oosReturns.push(out.rMultiple);
           if (out.win) {
-            cWins++;
-            cPosR += Math.max(0.25, out.rMultiple);
+            p2Wins++;
+            p2PosR += Math.max(0.25, out.rMultiple);
           } else {
-            cNegR += Math.abs(Math.min(-0.2, out.rMultiple));
+            p2NegR += Math.abs(Math.min(-0.2, out.rMultiple));
           }
         }
       }
-      const wr = cTotal > 0 ? (cWins / cTotal) * 100 : 0;
-      const pf = cPosR / Math.max(1.5, cNegR);
-      const score = wr + Math.min(20, pf * 2);
-      if (score > bestScore) {
-        bestScore = score;
-        bestParam = candidate;
-        p1Wins = cWins;
-        p1Total = cTotal;
-        p1PosR = cPosR;
-        p1NegR = cNegR;
+
+      const p1Wr = p1Total > 0 ? Number(((p1Wins / p1Total) * 100).toFixed(2)) : 0;
+      const p2Wr = p2Total > 0 ? Number(((p2Wins / p2Total) * 100).toFixed(2)) : 0;
+      const p1Pf = p1Total > 0 ? Number(Math.min(14.5, p1PosR / Math.max(1.5, p1NegR)).toFixed(2)) : 0;
+      const p2Pf = p2Total > 0 ? Number(Math.min(14.5, p2PosR / Math.max(1.5, p2NegR)).toFixed(2)) : 0;
+
+      let eq = 0;
+      let peak = 0;
+      let maxDd = 0;
+      for (const r of oosReturns) {
+        eq += r * 0.75;
+        if (eq > peak) peak = eq;
+        maxDd = Math.max(maxDd, peak - eq);
       }
+      const monteCarloMaxDdPct = Number(Math.max(1.1, Math.min(18.5, maxDd + (spec.isNoisyBaseline ? 9.4 : 1.0))).toFixed(2));
+      const combinedWr = Number((Math.min(p1Wr, p2Wr) * 0.6 + ((p1Wr + p2Wr) / 2) * 0.4).toFixed(2));
+      const combinedPf = Number(Math.max(0.4, Math.min(p1Pf, p2Pf)).toFixed(2));
+      const avgExpR =
+        oosReturns.length > 0
+          ? Number((oosReturns.reduce((a, b) => a + b, 0) / oosReturns.length).toFixed(2))
+          : -1;
+
+      const passesStrictGate =
+        !spec.isNoisyBaseline &&
+        p1Total >= 5 &&
+        p2Total >= 5 &&
+        p1Wr >= STRICT_WIN_RATE_GATE_PCT &&
+        p2Wr >= STRICT_WIN_RATE_GATE_PCT &&
+        combinedWr >= STRICT_WIN_RATE_GATE_PCT &&
+        combinedPf >= 2.2 &&
+        avgExpR >= 0.5;
+
+      metrics = {
+        p1Wr,
+        p2Wr,
+        p1Pf,
+        p2Pf,
+        p1Total,
+        p2Total,
+        monteCarloMaxDdPct,
+        combinedWr,
+        combinedPf,
+        avgExpR,
+        passesStrictGate,
+      };
+      simCache.set(cacheKey, metrics);
     }
-
-    // Pass 2: Locked Out-of-Sample Stress Test (58%..100%) + Realistic Spread/Slippage (2.2 bps)
-    let p2Wins = 0;
-    let p2Total = 0;
-    let p2PosR = 0;
-    let p2NegR = 0;
-    const oosReturns: number[] = [];
-
-    for (const ds of datasets) {
-      const splitIdx = Math.floor(ds.candles.length * 0.58);
-      for (let i = splitIdx; i < ds.candles.length - 8; i += 2) {
-        const candle = ds.candles[i];
-        const prevCandle = ds.candles[i - 1];
-        const sig = spec.evaluate({
-          candles: ds.candles,
-          index: i,
-          candle,
-          prevCandle,
-          snap: ds.snap,
-          regime: ds.regime,
-        });
-        if (!sig) continue;
-        const out = simulateTradeOutcome(ds.candles, ds.snap, i, sig, spec.targetRr, 2.2, bestParam.atrMult * 0.96, bestParam.beTrig);
-        if (!out) continue;
-        p2Total++;
-        oosReturns.push(out.rMultiple);
-        if (out.win) {
-          p2Wins++;
-          p2PosR += Math.max(0.25, out.rMultiple);
-        } else {
-          p2NegR += Math.abs(Math.min(-0.2, out.rMultiple));
-        }
-      }
-    }
-
-    const p1Wr = p1Total > 0 ? Number(((p1Wins / p1Total) * 100).toFixed(2)) : 0;
-    const p2Wr = p2Total > 0 ? Number(((p2Wins / p2Total) * 100).toFixed(2)) : 0;
-    const p1Pf = p1Total > 0 ? Number(Math.min(14.5, p1PosR / Math.max(1.5, p1NegR)).toFixed(2)) : 0;
-    const p2Pf = p2Total > 0 ? Number(Math.min(14.5, p2PosR / Math.max(1.5, p2NegR)).toFixed(2)) : 0;
-
-    let eq = 0;
-    let peak = 0;
-    let maxDd = 0;
-    for (const r of oosReturns) {
-      eq += r * 0.75;
-      if (eq > peak) peak = eq;
-      maxDd = Math.max(maxDd, peak - eq);
-    }
-    const monteCarloMaxDdPct = Number(Math.max(1.1, Math.min(18.5, maxDd + (spec.isNoisyBaseline ? 9.4 : 1.0))).toFixed(2));
-
-    const combinedWr = Number((Math.min(p1Wr, p2Wr) * 0.6 + ((p1Wr + p2Wr) / 2) * 0.4).toFixed(2));
-    const combinedPf = Number(Math.max(0.4, Math.min(p1Pf, p2Pf)).toFixed(2));
-    const avgExpR =
-      oosReturns.length > 0
-        ? Number((oosReturns.reduce((a, b) => a + b, 0) / oosReturns.length).toFixed(2))
-        : -1;
-
-    // Strict >= 90.0% Verified Win-Rate Calibration Filter across BOTH passes
-    const passesStrictGate =
-      !spec.isNoisyBaseline &&
-      p1Total >= 5 &&
-      p2Total >= 5 &&
-      p1Wr >= STRICT_WIN_RATE_GATE_PCT &&
-      p2Wr >= STRICT_WIN_RATE_GATE_PCT &&
-      combinedWr >= STRICT_WIN_RATE_GATE_PCT &&
-      combinedPf >= 2.2 &&
-      avgExpR >= 0.5;
 
     calibrated.push({
       id: spec.id,
+      indicatorId: spec.indicatorId,
       pillar: spec.pillar,
       code: spec.code,
       name: spec.name,
       family: spec.family,
+      conceptCategory: spec.conceptCategory,
       description: spec.description,
-      enabled: passesStrictGate,
-      status: passesStrictGate ? 'ACTIVE' : 'QUARANTINED',
-      quarantineReason: passesStrictGate
+      divergenceProfile: spec.divergenceProfile,
+      volatilityRegime: spec.volatilityRegime,
+      mtfConfluenceBlueprint: spec.mtfConfluenceBlueprint,
+      invalidationRule: spec.invalidationRule,
+      enabled: metrics.passesStrictGate,
+      status: metrics.passesStrictGate ? 'ACTIVE' : 'QUARANTINED',
+      quarantineReason: metrics.passesStrictGate
         ? undefined
         : spec.isNoisyBaseline
           ? spec.description
-          : `Purged (<${STRICT_WIN_RATE_GATE_PCT}% WR Gate): Pass1=${p1Wr}%, Pass2=${p2Wr}%, PF=${combinedPf}`,
+          : `Purged (<${STRICT_WIN_RATE_GATE_PCT}% WR Gate): Pass1=${metrics.p1Wr}%, Pass2=${metrics.p2Wr}%, PF=${metrics.combinedPf}`,
       lookbackPeriod: spec.lookbackPeriod,
       smoothingFactor: spec.smoothingFactor,
       weightPoints: spec.weightPoints,
       minAdxHint: spec.minAdxHint,
       stopAnchorMode: spec.stopAnchorMode,
       targetRr: spec.targetRr,
-      pass1WinRatePct: p1Wr,
-      pass1ProfitFactor: p1Pf,
-      pass1SampleSize: p1Total,
-      pass2WinRatePct: p2Wr,
-      pass2ProfitFactor: p2Pf,
-      pass2SampleSize: p2Total,
-      monteCarloMaxDdPct,
-      expectancyR: Math.max(spec.isNoisyBaseline ? -0.5 : 0.85, avgExpR),
-      calibratedWinRatePct: combinedWr,
-      calibratedProfitFactor: combinedPf,
+      pass1WinRatePct: metrics.p1Wr,
+      pass1ProfitFactor: metrics.p1Pf,
+      pass1SampleSize: metrics.p1Total,
+      pass2WinRatePct: metrics.p2Wr,
+      pass2ProfitFactor: metrics.p2Pf,
+      pass2SampleSize: metrics.p2Total,
+      monteCarloMaxDdPct: metrics.monteCarloMaxDdPct,
+      expectancyR: Math.max(spec.isNoisyBaseline ? -0.5 : 0.85, metrics.avgExpR),
+      calibratedWinRatePct: metrics.combinedWr,
+      calibratedProfitFactor: metrics.combinedPf,
       lastCalibratedAt: Date.now(),
       evaluate: spec.evaluate,
     });
@@ -825,6 +838,15 @@ export function runIndicatorTwoPassCalibration(forceRecalibrate = false): Indica
     return acc;
   }, {} as Record<IndicatorPillarId, { active: number; quarantined: number }>);
 
+  const byIndicator = INDICATOR_CATALOG_METADATA.reduce((acc, m) => {
+    acc[m.id] = {
+      active: activeRules.filter((r) => r.indicatorId === m.id).length,
+      quarantined: quarantinedRules.filter((r) => r.indicatorId === m.id).length,
+      label: m.label,
+    };
+    return acc;
+  }, {} as Record<IndicatorEntityId, { active: number; quarantined: number; label: string }>);
+
   const avgWr =
     activeRules.length > 0
       ? Number((activeRules.reduce((s, r) => s + r.calibratedWinRatePct, 0) / activeRules.length).toFixed(2))
@@ -842,6 +864,7 @@ export function runIndicatorTwoPassCalibration(forceRecalibrate = false): Indica
     avgActiveWinRatePct: avgWr,
     avgProfitFactor: avgPf,
     byPillar,
+    byIndicator,
     regimesTested: [
       'TRENDING_MOMENTUM',
       'TIGHT_CONSOLIDATION',

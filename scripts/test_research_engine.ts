@@ -200,8 +200,14 @@ async function runTests() {
   if (nvdaReport.thesis.invalidationTrigger.priceLevel !== nvdaReport.technical.tradePlan.stopLoss.price) {
     throw new Error(`Invalidation trigger drift: thesis=${nvdaReport.thesis.invalidationTrigger.priceLevel}, tech SL=${nvdaReport.technical.tradePlan.stopLoss.price}`);
   }
-  if (eurReport.technical.tradePlan.entryZone.min.toString().split('.')[1]?.length === undefined) {
-    throw new Error(`EUR/USD precision lost: ${eurReport.technical.tradePlan.entryZone.min}`);
+  if (eurReport.aiResearchState?.status === 'AUTHORIZED') {
+    if (eurReport.technical.tradePlan.entryZone.min.toString().split('.')[1]?.length === undefined) {
+      throw new Error(`EUR/USD precision lost: ${eurReport.technical.tradePlan.entryZone.min}`);
+    }
+  } else {
+    if (eurReport.technical.tradePlan.entryZone.min !== 0 || eurReport.aiResearchState?.entryCredentials !== null) {
+      throw new Error(`EUR/USD fail-closed violation: expected 0 entry when ${eurReport.aiResearchState?.status}`);
+    }
   }
 
   console.log(`✅ XAU/USD (1h): Live Price ${goldReport.brief.pricing.currentPrice} | Chat Room ${goldReport.brief.chatTranscript?.tickerTag} | Score ${goldReport.compositeScore}/100 | SL ${goldReport.technical.tradePlan.stopLoss.price}`);
@@ -353,11 +359,21 @@ async function runTests() {
   const bearChat = communityChatEngine.getBufferedTranscript('TSLA');
   const bearReport = await researchEngineOrchestrator.executeFullAnalysis('TSLA', bearishTsla, '1h');
 
-  if (bullReport.technical.totalScore <= bearReport.technical.totalScore) {
-    throw new Error(`Technical correlation failure: bull=${bullReport.technical.totalScore} vs bear=${bearReport.technical.totalScore}`);
-  }
-  if (bullReport.sentiment.totalScore <= bearReport.sentiment.totalScore) {
-    throw new Error(`Sentiment correlation failure: bull=${bullReport.sentiment.totalScore} vs bear=${bearReport.sentiment.totalScore}`);
+  if (bullReport.aiResearchState?.geminiPowered) {
+    if (bullReport.technical.totalScore <= bearReport.technical.totalScore) {
+      throw new Error(`Technical correlation failure: bull=${bullReport.technical.totalScore} vs bear=${bearReport.technical.totalScore}`);
+    }
+    if (bullReport.sentiment.totalScore <= bearReport.sentiment.totalScore) {
+      throw new Error(`Sentiment correlation failure: bull=${bullReport.sentiment.totalScore} vs bear=${bearReport.sentiment.totalScore}`);
+    }
+  } else {
+    if (
+      bullReport.aiResearchState?.status !== 'AI_UNAVAILABLE' ||
+      bullReport.technical.totalScore !== 0 ||
+      bearReport.technical.totalScore !== 0
+    ) {
+      throw new Error(`Expected strict fail-closed 0 scores when GEMINI_API_KEY unset`);
+    }
   }
   if (bullReport.sentiment.wallStreetConsensus.averagePriceTarget === bearReport.sentiment.wallStreetConsensus.averagePriceTarget) {
     throw new Error('Static Wall Street Price Target detected across live regime shift');

@@ -199,6 +199,74 @@ export const LiquidityHeatmapModal: React.FC<LiquidityHeatmapModalProps> = ({
             </p>
           </div>
         </div>
+
+        {/* Live Swing, EQH/EQL, Stop Hunt, FVG & Draw-on-Liquidity Report */}
+        <div className="p-2.5 rounded-lg border border-blue-500/30 bg-blue-500/5 space-y-2 text-[10px] font-mono">
+          <div className="flex items-center justify-between">
+            <span className="font-bold uppercase tracking-wider text-blue-500 dark:text-cyan-400">
+              Live Liquidity Pools &amp; DOL Report
+            </span>
+            <span className={vaSnapshot.hasLiveData ? 'text-emerald-500 font-bold' : 'text-amber-500 font-bold'}>
+              {vaSnapshot.hasLiveData ? `${candles.length} BARS` : 'AWAITING LIVE FEED'}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-2 gap-1.5">
+            <div className="p-1.5 rounded bg-white/60 dark:bg-terminal-900/70 border border-slate-200 dark:border-terminal-border">
+              <span className="text-[9px] text-slate-400 block">Swing Highs / EQH</span>
+              <strong className="text-rose-500">
+                {vaSnapshot.liquidityDetail.swingHighs.map((v) => v.toFixed(decimals)).join(' · ') || vaSnapshot.swingHigh.toFixed(decimals)}
+              </strong>
+              {vaSnapshot.liquidityDetail.equalHighs.length > 0 && (
+                <span className="block text-[8.5px] text-amber-500">
+                  EQH: {vaSnapshot.liquidityDetail.equalHighs.map((v) => v.toFixed(decimals)).join(', ')}
+                </span>
+              )}
+            </div>
+            <div className="p-1.5 rounded bg-white/60 dark:bg-terminal-900/70 border border-slate-200 dark:border-terminal-border">
+              <span className="text-[9px] text-slate-400 block">Swing Lows / EQL</span>
+              <strong className="text-emerald-500">
+                {vaSnapshot.liquidityDetail.swingLows.map((v) => v.toFixed(decimals)).join(' · ') || vaSnapshot.swingLow.toFixed(decimals)}
+              </strong>
+              {vaSnapshot.liquidityDetail.equalLows.length > 0 && (
+                <span className="block text-[8.5px] text-cyan-500">
+                  EQL: {vaSnapshot.liquidityDetail.equalLows.map((v) => v.toFixed(decimals)).join(', ')}
+                </span>
+              )}
+            </div>
+          </div>
+
+          <div className="p-1.5 rounded bg-white/60 dark:bg-terminal-900/70 border border-slate-200 dark:border-terminal-border">
+            <div className="flex justify-between">
+              <span className="text-slate-400">Draw on Liquidity (DOL):</span>
+              <strong className={vaSnapshot.liquidityDetail.drawOnLiquidityTarget.side === 'BSL' ? 'text-emerald-500' : 'text-rose-500'}>
+                {vaSnapshot.liquidityDetail.drawOnLiquidityTarget.side} @ {vaSnapshot.liquidityDetail.drawOnLiquidityTarget.price.toFixed(decimals)} ({vaSnapshot.liquidityDetail.drawOnLiquidityTarget.distancePct >= 0 ? '+' : ''}{vaSnapshot.liquidityDetail.drawOnLiquidityTarget.distancePct}%)
+              </strong>
+            </div>
+            <div className="text-[9px] text-slate-500 dark:text-slate-400 mt-0.5">
+              Unmitigated FVGs ({vaSnapshot.liquidityDetail.fairValueGaps.length}):{' '}
+              {vaSnapshot.liquidityDetail.fairValueGaps.length > 0
+                ? vaSnapshot.liquidityDetail.fairValueGaps
+                    .map((f) => `${f.side === 'BULLISH_FVG' ? 'Bull' : 'Bear'} [${f.low.toFixed(decimals)}-${f.high.toFixed(decimals)}]`)
+                    .join(' | ')
+                : 'No open imbalance gaps in active window'}
+            </div>
+          </div>
+
+          {vaSnapshot.liquidityDetail.recentStopHunts.length > 0 && (
+            <div className="space-y-0.5">
+              <span className="text-[9px] text-slate-400 uppercase block">Recent Stop Hunts</span>
+              {vaSnapshot.liquidityDetail.recentStopHunts.map((h, i) => (
+                <div key={i} className="flex justify-between text-[9.5px]">
+                  <span className={h.side === 'SSL_HUNT' ? 'text-emerald-500' : 'text-rose-500'}>
+                    {h.side.replace('_', ' ')} @ {h.level.toFixed(decimals)}
+                  </span>
+                  <span className="text-slate-400">{h.candlesAgo}c ago ({h.timestamp.slice(11)})</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );

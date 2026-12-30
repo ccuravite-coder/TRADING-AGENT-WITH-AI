@@ -362,7 +362,30 @@ export class KnowledgeQueryGateway {
 
     // Follow Relational Confluence Graph for Reinforcements & Prune Mutually Exclusive conflicts
     const edges = unifiedKnowledgeStore.getConfluenceEdges();
-    const selected = scored.slice(0, req.mode === 'SINGLE_STRATEGY_ISOLATION' ? 4 : 8).map((x) => x.rec);
+    const maxSelect = req.mode === 'SINGLE_STRATEGY_ISOLATION' ? 4 : 8;
+    const selected: UnifiedKnowledgeStrategyRecord[] = [];
+    if (req.mode === 'SINGLE_STRATEGY_ISOLATION') {
+      for (const item of scored.slice(0, maxSelect)) selected.push(item.rec);
+    } else {
+      // Multi-silo diversity first: pick top candidate from each aligned silo, then fill remainder by highest score
+      const pickedIds = new Set<string>();
+      const seenSilos = new Set<KnowledgeSiloId>();
+      for (const item of scored) {
+        if (!seenSilos.has(item.rec.siloId)) {
+          seenSilos.add(item.rec.siloId);
+          selected.push(item.rec);
+          pickedIds.add(item.rec.unifiedId);
+          if (selected.length >= maxSelect) break;
+        }
+      }
+      for (const item of scored) {
+        if (selected.length >= maxSelect) break;
+        if (!pickedIds.has(item.rec.unifiedId)) {
+          selected.push(item.rec);
+          pickedIds.add(item.rec.unifiedId);
+        }
+      }
+    }
     const selectedIds = new Set(selected.map((s) => s.unifiedId));
 
     // Check mutually exclusive graph conflicts

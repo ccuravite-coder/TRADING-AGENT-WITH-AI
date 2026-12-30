@@ -260,6 +260,22 @@
     var avgVol20 = volSlice.length > 0 ? volSlice.reduce(function (a, b) { return a + b; }, 0) / volSlice.length : 1000;
     var curVol = candleBuffer.length > 0 ? Math.max(1, candleBuffer[candleBuffer.length - 1].volume || 1000) : 1000;
     var volumeRatio = Number((curVol / Math.max(1, avgVol20)).toFixed(2));
+    // Cumulative Volume Delta & Volume Profile POC inside Worker thread (off main UI thread)
+    var cvdDelta = 0;
+    var pocPrice = liveMid;
+    var maxBucketVol = -1;
+    var vpSlice = candleBuffer.slice(-60);
+    for (var vi = 0; vi < vpSlice.length; vi++) {
+      var vc = vpSlice[vi];
+      var vRng = Math.max(vc.high - vc.low, 1e-9);
+      var buyShare = Math.max(0.1, Math.min(0.9, (vc.close - vc.low) / vRng));
+      var vVol = Math.max(1, vc.volume || 1000);
+      cvdDelta += vVol * (buyShare * 2 - 1);
+      if (vVol > maxBucketVol) {
+        maxBucketVol = vVol;
+        pocPrice = Number(((vc.high + vc.low + vc.close) / 3).toFixed(5));
+      }
+    }
     var smc = detectSmcWorker(candleBuffer);
 
     // Dynamic Quantum Vision Probability & 100-Point Full Matrix Calculation
@@ -350,6 +366,8 @@
         bbKcSqueeze: bbKcSqueeze,
         zScore20: zScore20,
         volumeRatio: volumeRatio,
+        cvdDelta: Number(cvdDelta.toFixed(1)),
+        pocPrice: pocPrice,
         rsi14: rsi14,
         atr14: atr14,
         macdLine: macdLine,

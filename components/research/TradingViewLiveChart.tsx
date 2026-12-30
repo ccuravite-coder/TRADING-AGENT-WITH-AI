@@ -78,6 +78,8 @@ import {
   type PineScriptDefinition,
 } from '@/lib/indicators/PineScriptRuntime';
 import { indicatorPerformanceAuditor } from '@/lib/indicators/IndicatorPerformanceAuditor';
+import type { IndicatorEntityId } from '@/lib/indicators/IndicatorKnowledgeBase';
+import { useOffMainThreadQuant } from '@/lib/streaming/useOffMainThreadQuant';
 import { InteractiveEntryCard } from '../charts/InteractiveEntryCard';
 import {
   EntryZoneCategory,
@@ -202,6 +204,7 @@ export const ChartJsResearchChart: React.FC<TradingViewLiveChartProps> = memo(({
   ]);
   const [unifiedIndicatorMode, setUnifiedIndicatorMode] = useState<boolean>(false);
   const [indicatorQualityFilter, setIndicatorQualityFilter] = useState<SetupQualityFilter>('A+_A');
+  const [enabledIndicators, setEnabledIndicators] = useState<IndicatorEntityId[] | undefined>(undefined);
   const [indicatorStrategies, setIndicatorStrategies] = useState<IndicatorStrategyConfig[]>(
     DEFAULT_INDICATOR_STRATEGIES
   );
@@ -281,34 +284,73 @@ export const ChartJsResearchChart: React.FC<TradingViewLiveChartProps> = memo(({
 
   const visionCandles: Candle[] = normalizedStream.candles;
 
-  const strategySummary = useMemo(() => {
-    return evaluateVisionStrategies({
-      candles: visionCandles.slice(-120),
-      symbol: canonicalSymbol,
-      timeframe: strategyDataScope === 'HISTORICAL_60D' ? '1d' : timeframe,
-      priceDecimals,
-      activeStrategies,
-      qualityFilter,
-      unifiedMode: unifiedStrategyMode,
-      rrTargetMode,
-      dataScope: strategyDataScope,
-    });
-  }, [
-    visionCandles,
-    canonicalSymbol,
-    timeframe,
-    priceDecimals,
-    activeStrategies,
-    qualityFilter,
-    unifiedStrategyMode,
-    rrTargetMode,
-    strategyDataScope,
-  ]);
+  const emptyStrategyFallback = useMemo(
+    () =>
+      evaluateVisionStrategies({
+        candles: [],
+        symbol: canonicalSymbol,
+        timeframe: strategyDataScope === 'HISTORICAL_60D' ? '1d' : timeframe,
+        priceDecimals,
+        activeStrategies,
+        qualityFilter,
+        unifiedMode: unifiedStrategyMode,
+        rrTargetMode,
+        dataScope: strategyDataScope,
+      }),
+    [canonicalSymbol, timeframe, priceDecimals, activeStrategies, qualityFilter, unifiedStrategyMode, rrTargetMode, strategyDataScope]
+  );
 
-  const indicatorSummary = useMemo(
+  const visionTail = visionCandles[visionCandles.length - 1];
+  const visionImmediateSig = `${canonicalSymbol}|${timeframe}|${strategyDataScope}|${unifiedStrategyMode}|${activeStrategies.join(',')}|${qualityFilter}|${rrTargetMode}`;
+  const visionSig = `${visionImmediateSig}|${visionCandles.length}|${visionTail?.timestamp || 0}|${visionTail?.close || 0}`;
+
+  const { data: strategySummary } = useOffMainThreadQuant({
+    signature: visionSig,
+    immediateSignature: visionImmediateSig,
+    fallback: emptyStrategyFallback,
+    debounceMs: 120,
+    compute: () =>
+      evaluateVisionStrategies({
+        candles: visionCandles.slice(-120),
+        symbol: canonicalSymbol,
+        timeframe: strategyDataScope === 'HISTORICAL_60D' ? '1d' : timeframe,
+        priceDecimals,
+        activeStrategies,
+        qualityFilter,
+        unifiedMode: unifiedStrategyMode,
+        rrTargetMode,
+        dataScope: strategyDataScope,
+      }),
+  });
+
+  const emptyIndicatorFallback = useMemo(
     () =>
       evaluateIndicatorEngine({
         activeMethodologies: activeIndicatorMethodologies,
+        enabledIndicators,
+        unifiedMode: unifiedIndicatorMode,
+        qualityFilter: indicatorQualityFilter,
+        candles: [],
+        symbol: canonicalSymbol,
+        timeframe: strategyDataScope === 'HISTORICAL_60D' ? '1d' : timeframe,
+        strategies: indicatorStrategies,
+        pineScripts: indicatorPineScripts,
+      }),
+    [activeIndicatorMethodologies, enabledIndicators, unifiedIndicatorMode, indicatorQualityFilter, canonicalSymbol, strategyDataScope, timeframe, indicatorStrategies, indicatorPineScripts]
+  );
+
+  const indicatorImmediateSig = `${canonicalSymbol}|${timeframe}|${strategyDataScope}|${unifiedIndicatorMode}|${activeIndicatorMethodologies.join(',')}|${(enabledIndicators || []).join(',')}|${indicatorQualityFilter}|${indicatorPineScripts.map((p) => `${p.id}:${p.enabled}`).join(',')}`;
+  const indicatorSig = `${indicatorImmediateSig}|${visionCandles.length}|${visionTail?.timestamp || 0}|${visionTail?.close || 0}`;
+
+  const { data: indicatorSummary } = useOffMainThreadQuant({
+    signature: indicatorSig,
+    immediateSignature: indicatorImmediateSig,
+    fallback: emptyIndicatorFallback,
+    debounceMs: 140,
+    compute: () =>
+      evaluateIndicatorEngine({
+        activeMethodologies: activeIndicatorMethodologies,
+        enabledIndicators,
         unifiedMode: unifiedIndicatorMode,
         qualityFilter: indicatorQualityFilter,
         candles: visionCandles.slice(-120),
@@ -317,18 +359,7 @@ export const ChartJsResearchChart: React.FC<TradingViewLiveChartProps> = memo(({
         strategies: indicatorStrategies,
         pineScripts: indicatorPineScripts,
       }),
-    [
-      activeIndicatorMethodologies,
-      unifiedIndicatorMode,
-      indicatorQualityFilter,
-      visionCandles,
-      canonicalSymbol,
-      strategyDataScope,
-      timeframe,
-      indicatorStrategies,
-      indicatorPineScripts,
-    ]
-  );
+  });
 
   const activeEntryZoneSetup: EntryZoneSetup | null = useMemo(() => {
     const list = strategySummary.entryZonesByCategory?.[activeEntryZoneTab] || [];
@@ -1102,7 +1133,18 @@ export const ChartJsResearchChart: React.FC<TradingViewLiveChartProps> = memo(({
               summary={indicatorSummary}
               candles={visionCandles}
               theme={theme}
+              enabledIndicators={enabledIndicators}
+              onToggleIndicator={(indId) => {
+                setUnifiedIndicatorMode(false);
+                setEnabledIndicators((prev) => {
+                  const current = prev ?? indicatorSummary.enabledIndicators ?? [];
+                  return current.includes(indId)
+                    ? current.filter((x) => x !== indId)
+                    : [...current, indId];
+                });
+              }}
               onToggleMethodology={(id) => {
+                setEnabledIndicators(undefined);
                 if (unifiedIndicatorMode) {
                   setUnifiedIndicatorMode(false);
                   setActiveIndicatorMethodologies([id]);
@@ -1115,8 +1157,12 @@ export const ChartJsResearchChart: React.FC<TradingViewLiveChartProps> = memo(({
               onHideAllMethodologies={() => {
                 setUnifiedIndicatorMode(false);
                 setActiveIndicatorMethodologies([]);
+                setEnabledIndicators([]);
               }}
-              onToggleUnifiedMode={setUnifiedIndicatorMode}
+              onToggleUnifiedMode={(en) => {
+                setUnifiedIndicatorMode(en);
+                if (en) setEnabledIndicators(undefined);
+              }}
               onChangeQualityFilter={setIndicatorQualityFilter}
               onTogglePineScript={(id) =>
                 setIndicatorPineScripts((prev) =>

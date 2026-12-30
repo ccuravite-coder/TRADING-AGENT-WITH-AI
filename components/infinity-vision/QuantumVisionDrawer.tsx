@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { 
   X, 
   RotateCcw, 
@@ -47,7 +47,7 @@ export const QuantumVisionDrawer: React.FC<QuantumVisionDrawerProps> = ({
 }) => {
   const isLight = theme === 'light';
   const [activeViewMode, setActiveViewMode] = useState<'Candles' | 'Line'>('Candles');
-  const [selectedScenario, setSelectedScenario] = useState<string>('Support breakdown - 32% of paths');
+  const [selectedScenario, setSelectedScenario] = useState<'BULLISH' | 'BEARISH' | 'CONSOLIDATION'>('BULLISH');
   const [isHowToUseOpen, setIsHowToUseOpen] = useState<boolean>(false);
   const [openAccordions, setOpenAccordions] = useState<Record<string, boolean>>({
     comparison: false,
@@ -56,14 +56,18 @@ export const QuantumVisionDrawer: React.FC<QuantumVisionDrawerProps> = ({
     distribution: false,
   });
 
-  const vaSnapshot = computeLiveVisionAtlasSnapshot({
-    pair,
-    timeframe,
-    livePrice: propLivePrice,
-    candles,
-    horizonCandles,
-    report,
-  });
+  const vaSnapshot = useMemo(
+    () =>
+      computeLiveVisionAtlasSnapshot({
+        pair,
+        timeframe,
+        livePrice: propLivePrice,
+        candles,
+        horizonCandles,
+        report,
+      }),
+    [pair, timeframe, propLivePrice, candles, horizonCandles, report]
+  );
 
   const decimals = vaSnapshot.priceDecimals;
   const activePrice = vaSnapshot.livePrice;
@@ -90,18 +94,23 @@ export const QuantumVisionDrawer: React.FC<QuantumVisionDrawerProps> = ({
 
   const handleExportCsv = () => {
     const now = Date.now();
-    let csvContent = 'data:text/csv;charset=utf-8,Step,Timestamp,UpperPath,MedianPath,LowerPath,Confidence\n';
-    for (let step = 1; step <= 5; step++) {
-      const stepTime = new Date(now + step * 15 * 60 * 1000).toISOString();
-      const upper = (activePrice * (1 + 0.003 * step)).toFixed(decimals);
-      const median = (activePrice * (1 + 0.0005 * step)).toFixed(decimals);
-      const lower = (activePrice * (1 - 0.003 * step)).toFixed(decimals);
-      csvContent += `${step},${stepTime},${upper},${median},${lower},0.50\n`;
+    const tfMinutes = timeframe === '1m' ? 1 : timeframe === '5m' ? 5 : timeframe === '15m' ? 15 : timeframe === '4h' ? 240 : timeframe === '1d' ? 1440 : 60;
+    const stepAtr = Math.max(vaSnapshot.atr14, activePrice * 0.0005);
+    const driftRatio = (vaSnapshot.quantum.bullishProb - 50) / 50;
+    let csvContent = 'data:text/csv;charset=utf-8,Step,Timestamp,UpperPath,MedianPath,LowerPath,HurstExponent\n';
+    for (let step = 1; step <= horizonCandles; step++) {
+      const stepTime = new Date(now + step * tfMinutes * 60 * 1000).toISOString();
+      const medianVal = activePrice + driftRatio * stepAtr * 0.45 * step * 0.4;
+      const spreadVal = stepAtr * 1.25 * Math.sqrt(step);
+      const upper = (medianVal + spreadVal).toFixed(decimals);
+      const median = medianVal.toFixed(decimals);
+      const lower = Math.max(0.0001, medianVal - spreadVal).toFixed(decimals);
+      csvContent += `${step},${stepTime},${upper},${median},${lower},${vaSnapshot.quantDetail.hurstExponent}\n`;
     }
     const encodedUri = encodeURI(csvContent);
     const link = document.createElement('a');
     link.setAttribute('href', encodedUri);
-    link.setAttribute('download', 'quantum_vision_simulation.csv');
+    link.setAttribute('download', `${pair.replace('/', '')}_${timeframe}_quantum_vision.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -278,17 +287,35 @@ export const QuantumVisionDrawer: React.FC<QuantumVisionDrawerProps> = ({
           Monte Carlo projection anchored strictly to {pair} spot ({activePrice.toFixed(decimals)}), ATR ({vaSnapshot.atr14.toFixed(decimals)}), and RSI ({vaSnapshot.rsi14}). Median path target: {vaSnapshot.quantum.expectedMedian.toFixed(decimals)}.
         </div>
 
+        {/* Live Statistical & Volatility Regime Telemetry */}
+        <div className="p-2.5 rounded-lg border border-cyan-500/30 bg-cyan-500/5 space-y-1.5 font-mono text-[10px]">
+          <div className="flex items-center justify-between">
+            <span className="font-bold text-cyan-600 dark:text-cyan-400 uppercase">Statistical &amp; Volatility Regime</span>
+            <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-500 font-bold text-[9px]">
+              {vaSnapshot.quantDetail.volatilityRegime.replace(/_/g, ' ')}
+            </span>
+          </div>
+          <div className="grid grid-cols-2 gap-1.5">
+            <div>Realized Vol: <strong>{vaSnapshot.quantDetail.realizedVolPct}%</strong></div>
+            <div>Hurst (R/S): <strong>{vaSnapshot.quantDetail.hurstExponent}</strong></div>
+            <div>Z-Score(20): <strong>{vaSnapshot.quantDetail.zScore20}σ</strong></div>
+            <div>ATR Pctile: <strong>{vaSnapshot.quantDetail.atrPercentile}th</strong></div>
+            <div>BB/KC Squeeze: <strong className={vaSnapshot.quantDetail.bbKcSqueeze ? 'text-amber-500' : 'text-emerald-500'}>{vaSnapshot.quantDetail.bbKcSqueeze ? 'COMPRESSED' : 'EXPANDING'}</strong></div>
+            <div>RSI(14): <strong>{vaSnapshot.rsi14}</strong></div>
+          </div>
+        </div>
+
         {/* Scenario Selection Dropdown */}
         <div className="pt-1">
           <label className="text-[10px] font-bold text-slate-500 uppercase block mb-1">Scenario Selection</label>
           <select
             value={selectedScenario}
-            onChange={(e) => setSelectedScenario(e.target.value)}
+            onChange={(e) => setSelectedScenario(e.target.value as 'BULLISH' | 'BEARISH' | 'CONSOLIDATION')}
             className="w-full px-2 py-1 rounded border border-slate-300 dark:border-terminal-border text-xs font-bold bg-white dark:bg-terminal-900 text-slate-800 dark:text-slate-100 focus:outline-none"
           >
-            <option>Bullish expansion toward {keyResistance} ({vaSnapshot.quantum.bullishProb}% weight)</option>
-            <option>Support retest toward {keySupport} ({vaSnapshot.quantum.bearishProb}% weight)</option>
-            <option>Consolidation around {vaSnapshot.quantum.expectedMedian.toFixed(decimals)}</option>
+            <option value="BULLISH">Bullish expansion toward {keyResistance} ({vaSnapshot.quantum.bullishProb}% weight)</option>
+            <option value="BEARISH">Support retest toward {keySupport} ({vaSnapshot.quantum.bearishProb}% weight)</option>
+            <option value="CONSOLIDATION">Consolidation around {vaSnapshot.quantum.expectedMedian.toFixed(decimals)}</option>
           </select>
         </div>
 

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { 
   Dna, 
   Search, 
@@ -38,15 +38,6 @@ export const MarketDnaSidebar: React.FC<MarketDnaSidebarProps> = ({
   report = null,
 }) => {
   const isLight = theme === 'light';
-  const vaSnapshot = computeLiveVisionAtlasSnapshot({
-    pair,
-    timeframe,
-    livePrice: propLivePrice,
-    candles,
-    report,
-  });
-  const decimals = vaSnapshot.priceDecimals;
-  const activePrice = vaSnapshot.livePrice;
   const [activeSubTab, setActiveSubTab] = useState<'overview' | 'twins' | 'entry' | 'stats' | 'confirmation' | 'replay'>('overview');
   const [patternLength, setPatternLength] = useState<number>(40);
   const [outcomeLength, setOutcomeLength] = useState<number>(20);
@@ -55,15 +46,38 @@ export const MarketDnaSidebar: React.FC<MarketDnaSidebarProps> = ({
   const [updateOnClose, setUpdateOnClose] = useState<boolean>(true);
   const [patternOnChart, setPatternOnChart] = useState<boolean>(true);
   const [chartMode, setChartMode] = useState<'Candles' | 'Line'>('Candles');
-  const [candleSeconds, setCandleSeconds] = useState<number>(368); // 6:08
 
-  // Live countdown timer for 15M candle forming
+  const vaSnapshot = useMemo(
+    () =>
+      computeLiveVisionAtlasSnapshot({
+        pair,
+        timeframe,
+        livePrice: propLivePrice,
+        candles,
+        patternLength,
+        outcomeLength,
+        report,
+      }),
+    [pair, timeframe, propLivePrice, candles, patternLength, outcomeLength, report]
+  );
+  const decimals = vaSnapshot.priceDecimals;
+  const activePrice = vaSnapshot.livePrice;
+
+  const getRemainingSeconds = () => {
+    const tfMin = timeframe === '1m' ? 1 : timeframe === '5m' ? 5 : timeframe === '15m' ? 15 : timeframe === '4h' ? 240 : timeframe === '1d' ? 1440 : 60;
+    const periodSec = tfMin * 60;
+    return periodSec - (Math.floor(Date.now() / 1000) % periodSec);
+  };
+  const [candleSeconds, setCandleSeconds] = useState<number>(getRemainingSeconds);
+
+  // Synchronized live countdown timer for active timeframe candle close
   useEffect(() => {
+    setCandleSeconds(getRemainingSeconds());
     const timer = setInterval(() => {
-      setCandleSeconds(prev => (prev > 0 ? prev - 1 : 900));
+      setCandleSeconds(getRemainingSeconds());
     }, 1000);
     return () => clearInterval(timer);
-  }, []);
+  }, [timeframe, pair]);
 
   const formattedTimer = `${Math.floor(candleSeconds / 60)}:${(candleSeconds % 60).toString().padStart(2, '0')}`;
 
@@ -333,42 +347,39 @@ export const MarketDnaSidebar: React.FC<MarketDnaSidebarProps> = ({
           </>
         )}
 
-        {/* Historical Twins Subtab */}
+        {/* Historical Twins Subtab (Real Cosine Similarity Across Live Candles) */}
         {activeSubTab === 'twins' && (
           <div className="space-y-2">
             <span className="text-[11px] font-bold uppercase text-slate-600 dark:text-slate-400">
-              Matched Pattern Fractals (Top 3)
+              Matched Pattern Fractals ({vaSnapshot.marketDnaDetail.historicalTwins.length})
             </span>
             <div className="space-y-2">
-              <div className="p-2.5 rounded border border-amber-500/40 bg-amber-500/5 space-y-1">
-                <div className="flex justify-between font-mono text-[11px]">
-                  <strong className="text-amber-700 dark:text-amber-400">Match #1 (67.3%)</strong>
-                  <span>2025-10-29 14:00</span>
+              {vaSnapshot.marketDnaDetail.historicalTwins.length > 0 ? (
+                vaSnapshot.marketDnaDetail.historicalTwins.map((twin) => (
+                  <div
+                    key={twin.rank}
+                    className={`p-2.5 rounded border space-y-1 ${
+                      twin.rank === 1
+                        ? 'border-amber-500/40 bg-amber-500/5'
+                        : 'border-slate-200 dark:border-terminal-border'
+                    }`}
+                  >
+                    <div className="flex justify-between font-mono text-[11px]">
+                      <strong className={twin.rank === 1 ? 'text-amber-700 dark:text-amber-400' : 'text-slate-800 dark:text-slate-200'}>
+                        Match #{twin.rank} ({twin.similarityPct}%)
+                      </strong>
+                      <span>{twin.timestamp}</span>
+                    </div>
+                    <p className="text-[10px] text-slate-600 dark:text-slate-400">
+                      Reaction: {twin.reactionSummary}
+                    </p>
+                  </div>
+                ))
+              ) : (
+                <div className="p-2.5 rounded border border-slate-200 dark:border-terminal-border text-[10px] text-slate-500">
+                  Collecting {candles.length} live candles for rolling pattern similarity ({patternLength}p / {outcomeLength}o)...
                 </div>
-                <p className="text-[10px] text-slate-600 dark:text-slate-400">
-                  Reaction: +2.4R bullish expansion after sweeping London S1.
-                </p>
-              </div>
-
-              <div className="p-2.5 rounded border border-slate-200 dark:border-terminal-border space-y-1">
-                <div className="flex justify-between font-mono text-[11px]">
-                  <strong className="text-slate-800 dark:text-slate-200">Match #2 (64.1%)</strong>
-                  <span>2025-08-14 09:15</span>
-                </div>
-                <p className="text-[10px] text-slate-600 dark:text-slate-400">
-                  Reaction: -1.0R stop out during Asian range contraction.
-                </p>
-              </div>
-
-              <div className="p-2.5 rounded border border-slate-200 dark:border-terminal-border space-y-1">
-                <div className="flex justify-between font-mono text-[11px]">
-                  <strong className="text-slate-800 dark:text-slate-200">Match #3 (61.8%)</strong>
-                  <span>2025-06-03 16:30</span>
-                </div>
-                <p className="text-[10px] text-slate-600 dark:text-slate-400">
-                  Reaction: +3.1R target hit at NY session close.
-                </p>
-              </div>
+              )}
             </div>
           </div>
         )}
@@ -377,28 +388,30 @@ export const MarketDnaSidebar: React.FC<MarketDnaSidebarProps> = ({
         {activeSubTab === 'entry' && (
           <div className="space-y-2.5">
             <span className="text-[11px] font-bold uppercase text-slate-600 dark:text-slate-400">
-              High-Confluence Criteria Checklist
+              Live Structural Checklist ({pair} {timeframe})
             </span>
             <div className="space-y-1.5 text-[11px]">
-              <div className="p-2 rounded bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-between">
-                <span>Sell-side liquidity sweep</span>
-                <span className="font-bold text-emerald-600">CONFIRMED</span>
-              </div>
-              <div className="p-2 rounded bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-between">
-                <span>Premium/Discount alignment</span>
-                <span className="font-bold text-emerald-600">PREMIUM (68%)</span>
-              </div>
-              <div className="p-2 rounded bg-cyan-500/10 border border-cyan-500/30 flex items-center justify-between">
-                <span>Bearish FVG at 61.8% Fib</span>
-                <span className="font-bold text-cyan-600">OVERLAPPING</span>
-              </div>
-              <div className="p-2 rounded bg-amber-500/10 border border-amber-500/30 flex items-center justify-between">
-                <span>15m candle close below S1</span>
-                <span className="font-bold text-amber-600">PENDING (WAITING)</span>
-              </div>
+              {vaSnapshot.marketDnaDetail.entryChecklist.map((chk, idx) => (
+                <div
+                  key={idx}
+                  className={`p-2 rounded border flex items-center justify-between ${
+                    chk.status === 'CONFIRMED'
+                      ? 'bg-emerald-500/10 border-emerald-500/30'
+                      : chk.status === 'ACTIVE'
+                      ? 'bg-cyan-500/10 border-cyan-500/30'
+                      : 'bg-amber-500/10 border-amber-500/30'
+                  }`}
+                >
+                  <div className="min-w-0 pr-2">
+                    <span className="block font-medium">{chk.label}</span>
+                    <span className="text-[9.5px] font-mono text-slate-500">{chk.detail}</span>
+                  </div>
+                  <span className="font-bold font-mono text-[10px] shrink-0">{chk.status}</span>
+                </div>
+              ))}
             </div>
-            <div className="p-2 rounded border border-slate-200 dark:border-terminal-border text-[10px] text-slate-500">
-              Calculated RR Ratio: <strong>1:3.2</strong> · Institutional Confidence Grade: <strong>A+</strong>
+            <div className="p-2 rounded border border-slate-200 dark:border-terminal-border text-[10px] text-slate-500 font-mono">
+              Session: <strong>{vaSnapshot.marketDnaDetail.sessionFingerprint.activeSession}</strong> • BarRange {vaSnapshot.marketDnaDetail.sessionFingerprint.avgBarRangeAtr}× ATR • {vaSnapshot.marketDnaDetail.sessionFingerprint.wickRejectionBias.replace('_', ' ')}
             </div>
           </div>
         )}
@@ -407,24 +420,24 @@ export const MarketDnaSidebar: React.FC<MarketDnaSidebarProps> = ({
         {activeSubTab === 'stats' && (
           <div className="space-y-2">
             <span className="text-[11px] font-bold uppercase text-slate-600 dark:text-slate-400">
-              Walk-Forward Permutation Statistics
+              Live Walk-Forward Fractal Statistics ({vaSnapshot.marketDnaDetail.stats.sampleCount} matches)
             </span>
             <div className="grid grid-cols-2 gap-2 text-center font-mono">
               <div className="p-2 rounded border border-slate-200 dark:border-terminal-border">
                 <span className="text-[10px] text-slate-500 block">Win Rate</span>
-                <strong className="text-emerald-600 text-sm">68.2%</strong>
+                <strong className="text-emerald-600 text-sm">{vaSnapshot.marketDnaDetail.stats.winRatePct}%</strong>
               </div>
               <div className="p-2 rounded border border-slate-200 dark:border-terminal-border">
                 <span className="text-[10px] text-slate-500 block">Avg R-Multiple</span>
-                <strong className="text-cyan-600 text-sm">2.15R</strong>
+                <strong className="text-cyan-600 text-sm">{vaSnapshot.marketDnaDetail.stats.avgRMultiple}R</strong>
               </div>
               <div className="p-2 rounded border border-slate-200 dark:border-terminal-border">
                 <span className="text-[10px] text-slate-500 block">Max Drawdown</span>
-                <strong className="text-amber-600 text-sm">0.85 ATR</strong>
+                <strong className="text-amber-600 text-sm">{vaSnapshot.marketDnaDetail.stats.maxDrawdownAtr} ATR</strong>
               </div>
               <div className="p-2 rounded border border-slate-200 dark:border-terminal-border">
                 <span className="text-[10px] text-slate-500 block">Profit Factor</span>
-                <strong className="text-slate-900 dark:text-white text-sm">2.41</strong>
+                <strong className="text-slate-900 dark:text-white text-sm">{vaSnapshot.marketDnaDetail.stats.profitFactor}</strong>
               </div>
             </div>
           </div>
@@ -434,21 +447,17 @@ export const MarketDnaSidebar: React.FC<MarketDnaSidebarProps> = ({
         {activeSubTab === 'confirmation' && (
           <div className="space-y-2">
             <span className="text-[11px] font-bold uppercase text-slate-600 dark:text-slate-400">
-              Confirmation Log
+              Live Confirmation Log ({candles.length} candles)
             </span>
-            <div className="space-y-1.5 font-mono text-[11px]">
-              <div className="p-2 rounded border border-slate-200 dark:border-terminal-border flex justify-between">
-                <span>22:15 UTC</span>
-                <span className="font-bold text-emerald-600">Sweep Low Confirmed</span>
-              </div>
-              <div className="p-2 rounded border border-slate-200 dark:border-terminal-border flex justify-between">
-                <span>20:30 UTC</span>
-                <span className="font-bold text-rose-600">Internal CHoCH Reversal</span>
-              </div>
-              <div className="p-2 rounded border border-slate-200 dark:border-terminal-border flex justify-between">
-                <span>19:45 UTC</span>
-                <span className="font-bold text-purple-600">Bearish Order Block Formed</span>
-              </div>
+            <div className="space-y-1.5 font-mono text-[10.5px]">
+              {vaSnapshot.marketDnaDetail.confirmationLog.map((ev, idx) => (
+                <div key={idx} className="p-2 rounded border border-slate-200 dark:border-terminal-border flex justify-between gap-2">
+                  <span className="text-slate-400 shrink-0">{ev.timestamp}</span>
+                  <span className={`font-bold text-right ${ev.tone === 'emerald' ? 'text-emerald-600' : ev.tone === 'rose' ? 'text-rose-600' : 'text-purple-500'}`}>
+                    {ev.event}
+                  </span>
+                </div>
+              ))}
             </div>
           </div>
         )}

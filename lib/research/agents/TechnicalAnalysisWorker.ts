@@ -14,6 +14,8 @@ import {
 } from '../types';
 import { communityChatEngine } from '../CommunityChatEngine';
 import { roundAssetPrice } from '../LiveChartTelemetryService';
+import { geminiBackendClient } from '../../ai/GeminiBackendClient';
+import { knowledgeEngine } from '../../knowledge/KnowledgeEngine';
 
 export class TechnicalAnalysisWorker {
   private extractSwingLevels(
@@ -355,103 +357,139 @@ export class TechnicalAnalysisWorker {
       });
     }
 
-    // 7. Five Deterministic 0-20 Sub-Scores combining live chart indicators + chat technical consensus
-    const tf = (brief.chartContext?.timeframe || '1h').toLowerCase();
-    const tfSensitivity = tf === '1m' || tf === '5m' ? 1.15 : tf === '15m' || tf === '30m' ? 1.05 : tf === '1d' || tf === '1w' ? 0.92 : 1.0;
+    // 7. Live Server-Side Gemini Technical Research Reasoning (Strict Tier 2 — Fails Closed if Unavailable)
+    const matchedKbRules = knowledgeEngine
+      .getAllRules()
+      .filter((kr) => kr.category === 'TECHNICAL' && kr.expectedWinRate >= 80)
+      .slice(0, 6)
+      .map((kr) => `[${kr.ruleName}] WR=${kr.expectedWinRate}% (${kr.executableSpec?.exactEntryTriggerMechanics || kr.invalidationCriteria})`);
 
-    const trendScore = Math.min(
-      20,
-      Math.max(
-        4,
-        Math.round(
-          (emaAlignment === 'BULLISH_STACK'
-            ? 15
-            : emaAlignment === 'BEARISH_STACK'
-            ? 6
-            : emaAlignment === 'GOLDEN_CROSS_PENDING'
-            ? 13
-            : 11) +
-            (livePrice > ema20 ? 2 : -2) +
-            (ema20 > ema50 ? 1 : -1) +
-            (transcript.consensusSentiment === 'BULLISH' ? 2 : transcript.consensusSentiment === 'BEARISH' ? -2 : 0)
-        )
-      )
-    );
+    const geminiTech = await geminiBackendClient.runTechnicalResearchAgent({
+      symbol: brief.symbol,
+      timeframe: brief.chartContext?.timeframe || '1h',
+      livePrice,
+      atr14: atr,
+      ema20,
+      ema50,
+      ema200,
+      rsi14,
+      macdHistogram,
+      supports: supportLevels.map((s) => s.price),
+      resistances: resistanceLevels.map((res) => res.price),
+      orderFlowEntry: exactEntry,
+      orderFlowStop: stopLossPrice,
+      orderFlowTarget: target1Price,
+      orderFlowRR: rr1,
+      matchedKbRules,
+      chatSummary: messages[0]?.text || `Live OHLCV structure for ${brief.symbol}`,
+    });
 
-    const momentumScore = Math.min(
-      20,
-      Math.max(
-        4,
-        Math.round(
-          (rsi14 >= 52 && rsi14 <= 72 ? 15 : rsi14 < 32 ? 8 : rsi14 < 46 ? 10 : rsi14 > 75 ? 12 : 13) +
-            (macdHistogram > 0 ? 2 : macdHistogram < 0 ? -2 : 0) +
-            (stochK > stochD ? 2 : stochK < stochD ? -1 : 0)
-        )
-      )
-    );
+    if (!geminiTech.geminiPowered) {
+      return {
+        agentName: 'Technical Analysis Agent',
+        weight: 0.25,
+        status: 'FAILED',
+        trendDirection: 'NEUTRAL_RANGE',
+        emaAlignment: 'COMPRESSED',
+        ema20,
+        ema50,
+        ema200,
+        marketStructure: 'CHOP_CONSOLIDATION',
+        supportLevels,
+        resistanceLevels,
+        rsi14,
+        rsiCondition,
+        macd: {
+          macdLine,
+          signalLine: macdSignal,
+          histogram: macdHistogram,
+          crossover: macdCrossover,
+        },
+        stochastic: {
+          k: stochK,
+          d: stochD,
+          state: stochState,
+        },
+        obvTrend: 'FLAT',
+        activeChartPatterns: [],
+        bollingerBands: {
+          upper: bbUpper,
+          middle: bbMiddle,
+          lower: bbLower,
+          percentB,
+          isSqueeze,
+        },
+        goldenDeathCrossStatus: 'NEUTRAL',
+        relativeStrengthVsBenchmark: {
+          benchmark: brief.benchmarkIndex,
+          rsScore1m: 50,
+          performanceDifferencePercent: 0,
+        },
+        fibonacciRetracements,
+        tradePlan: {
+          ...tradePlan,
+          entryZone: { min: 0, max: 0, note: 'FAIL-CLOSED NO_TRADE: Gemini Technical Agent unavailable.' },
+        },
+        subScores: { trend: 0, momentum: 0, volume: 0, patternQuality: 0, relativeStrength: 0 },
+        totalScore: 0,
+        keyInsights: [`FAIL-CLOSED: ${geminiTech.error || 'Live Gemini API unavailable for Technical Analysis Agent.'}`],
+        geminiTelemetry: {
+          geminiPowered: false,
+          model: geminiTech.model,
+          latencyMs: geminiTech.latencyMs,
+          totalTokens: 0,
+          error: geminiTech.error,
+        },
+      };
+    }
 
-    const volumeScore = Math.min(
-      20,
-      Math.max(
-        6,
-        Math.round(
-          10 +
-            Math.min(5, brief.volume.volumeSurgeRatio * 2.4) +
-            (transcript.chatVelocityScore / 100) * 3 +
-            (Math.abs(brief.pricing.changePercent) * tfSensitivity >= 0.8 ? 1 : 0)
-        )
-      )
-    );
+    const clampSub = (v: number | undefined, fallbackVal: number) =>
+      Math.min(20, Math.max(0, Math.round(typeof v === 'number' && Number.isFinite(v) ? v : fallbackVal)));
 
-    const patternQualityScore = Math.min(
-      20,
-      Math.max(
-        6,
-        Math.round(
-          (hasPatternTalk ? 14 : 12) +
-            Math.min(3, techAPlusMatches.length) +
-            (isSqueeze ? 2 : 0) +
-            (Math.abs(techBullSignals) >= 3 ? 3 : Math.abs(techBullSignals) >= 1 ? 1 : -1) +
-            (percentB >= 0.45 && percentB <= 0.88 ? 1 : 0)
-        )
-      )
-    );
-
-    const relativeStrengthScore = Math.min(
-      20,
-      Math.max(
-        4,
-        Math.round(
-          11 +
-            Math.max(-5, Math.min(6, brief.pricing.changePercent * 1.45 * tfSensitivity)) +
-            (techBullSignals >= 2 ? 2 : techBullSignals <= -2 ? -2 : 0)
-        )
-      )
-    );
-
+    const aiData = geminiTech.data;
+    const trendScore = clampSub(aiData.subScores?.trend, 12);
+    const momentumScore = clampSub(aiData.subScores?.momentum, 12);
+    const volumeScore = clampSub(aiData.subScores?.volume, 12);
+    const patternQualityScore = clampSub(aiData.subScores?.patternQuality, 12);
+    const relativeStrengthScore = clampSub(aiData.subScores?.relativeStrength, 12);
     const totalScore = trendScore + momentumScore + volumeScore + patternQualityScore + relativeStrengthScore;
 
-    const sampleChatMsg = messages[0]?.text || `Active ${brief.symbol} technical structure evaluation.`;
-    const insights = [
-      `Live Chart Structure (${brief.chartContext?.timeframe?.toUpperCase() || '1H'}): ${brief.symbol} trading at ${brief.pricing.currency} ${livePrice} (${trendDirection}, EMA alignment: ${emaAlignment}).`,
-      `Active Indicator Readings: RSI-14 at ${rsi14} (${rsiCondition}), MACD ${macdCrossover} (Hist ${macdHistogram}), ATR-14 ${atr} (${brief.volatility.atrPercent}%).`,
-      `Immediate Trade Plan: Entry Trigger ${exactEntry}, SL ${stopLossPrice} (-${tradePlan.stopLoss.riskPercent}%), Single Target ${target1Price} (${rr1}:1 R:R).`,
-      ...(techAPlusMatches.length > 0
-        ? [`A+ Setup Index (ICT/SMC/PA/EW): ${techAPlusMatches.map((m) => `${m.categoryTag} (${m.confidenceScore}%)`).join(', ')}.`]
-        : []),
-      `Chat Confluence (${transcript.tickerTag}): "${sampleChatMsg.slice(0, 105)}..."`,
-    ];
+    // Align tradePlan direction cleanly with Gemini's BUY/SELL classification if actionable
+    if (aiData.proposedDirection === 'BUY' || aiData.proposedDirection === 'SELL') {
+      const wantBuy = aiData.proposedDirection === 'BUY';
+      const alignedDir = wantBuy
+        ? target1Price >= exactEntry
+        : target1Price <= exactEntry;
+      if (!alignedDir) {
+        const riskD = Math.max(atr * 1.15, Math.abs(exactEntry - stopLossPrice));
+        const adjSl = wantBuy ? r(Math.max(exactEntry * 0.5, exactEntry - riskD)) : r(exactEntry + riskD);
+        const adjTp = wantBuy ? r(exactEntry + riskD * 3.1) : r(Math.max(exactEntry * 0.25, exactEntry - riskD * 3.1));
+        tradePlan.stopLoss.price = adjSl;
+        tradePlan.stopLoss.distancePoints = r(Math.abs(exactEntry - adjSl));
+        tradePlan.target1.price = adjTp;
+        tradePlan.target1.distancePoints = r(Math.abs(adjTp - exactEntry));
+        tradePlan.target1.riskRewardRatio = 3.1;
+        tradePlan.target2 = { ...tradePlan.target1 };
+      }
+    }
+
+    const aiInsights = aiData.keyInsights && aiData.keyInsights.length > 0
+      ? aiData.keyInsights
+      : [
+          `Gemini Technical Analysis (${brief.symbol} @ ${livePrice}): ${aiData.trendDirection} (${aiData.emaAlignment}, ${aiData.marketStructure}). Pattern: ${aiData.patternSummary}`,
+          `Exact Single-Point Entry: ${tradePlan.entryZone.min} | SL ${tradePlan.stopLoss.price} | Single TP ${tradePlan.target1.price} (1:${tradePlan.target1.riskRewardRatio} R:R).`,
+        ];
 
     return {
       agentName: 'Technical Analysis Agent',
       weight: 0.25,
       status: 'SUCCESS',
-      trendDirection,
-      emaAlignment,
+      trendDirection: aiData.trendDirection || trendDirection,
+      emaAlignment: aiData.emaAlignment || emaAlignment,
       ema20,
       ema50,
       ema200,
-      marketStructure,
+      marketStructure: aiData.marketStructure || marketStructure,
       supportLevels,
       resistanceLevels,
       rsi14,
@@ -468,7 +506,14 @@ export class TechnicalAnalysisWorker {
         state: stochState,
       },
       obvTrend: brief.pricing.changePercent > 0.3 ? 'ACCUMULATION' : brief.pricing.changePercent < -0.3 ? 'DISTRIBUTION' : 'FLAT',
-      activeChartPatterns,
+      activeChartPatterns: [
+        {
+          name: aiData.patternSummary || activeChartPatterns[0]?.name || 'Live Structure',
+          completionPercent: Math.min(99, Math.max(40, Math.round(aiData.confidencePct || 75))),
+          bias: aiData.proposedDirection === 'BUY' ? 'BULLISH' : aiData.proposedDirection === 'SELL' ? 'BEARISH' : 'NEUTRAL',
+        },
+        ...activeChartPatterns.slice(1, 4),
+      ],
       bollingerBands: {
         upper: bbUpper,
         middle: bbMiddle,
@@ -497,7 +542,14 @@ export class TechnicalAnalysisWorker {
         relativeStrength: relativeStrengthScore,
       },
       totalScore,
-      keyInsights: insights,
+      keyInsights: aiInsights,
+      geminiTelemetry: {
+        geminiPowered: true,
+        model: geminiTech.model,
+        interactionId: geminiTech.interactionId,
+        latencyMs: geminiTech.latencyMs,
+        totalTokens: geminiTech.usage.totalTokens,
+      },
     };
   }
 }

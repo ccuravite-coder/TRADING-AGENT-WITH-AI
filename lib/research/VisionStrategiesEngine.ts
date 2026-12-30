@@ -31,6 +31,7 @@ import type { CalibrationAuditSummary } from '../strategy-platform/types';
 import { unifiedMtfValidationEngine } from '../unifiedMtfValidationEngine';
 import { macroCalendarIngestionEngine } from '../macroCalendarIngestionEngine';
 import { LiveMarketFeedManager } from '../liveMarketFeed';
+import { RealMarketDataService } from '../realMarketDataService';
 import { evaluateDynamicStructuralStop } from '../execution/StructuralStopManager';
 import { orderFlowEngine } from '../orderFlowEngine';
 import { knowledgeEngine } from '../knowledge/KnowledgeEngine';
@@ -63,6 +64,26 @@ export interface StrategyPatternGeometry {
   cycleWindowLabel?: string;
 }
 
+export interface TriggeredConceptDetail {
+  conceptId: string;
+  conceptName: string;
+  categoryTag: string;
+  winRatePct: number;
+  evidence: string;
+}
+
+export interface FusionStrategyContribution {
+  strategyId: VisionStrategyId;
+  strategyLabel: string;
+  direction: 'BUY' | 'SELL';
+  score: number;
+  weightPct: number;
+  calibratedWinRatePct: number;
+  matchedConceptCount: number;
+  totalStoredConcepts: number;
+  alignedConcepts: TriggeredConceptDetail[];
+}
+
 export interface VisionStrategySetup {
   id: string;
   strategyId: VisionStrategyId;
@@ -80,6 +101,10 @@ export interface VisionStrategySetup {
   title: string;
   rationale: string;
   factors: string[];
+  triggeredConcepts?: TriggeredConceptDetail[];
+  totalStoredConceptsEvaluated?: number;
+  fusionParticipation?: FusionStrategyContribution[];
+  invalidationSummary?: string;
   geometry?: StrategyPatternGeometry;
   isLocked?: boolean;
   lockedAt?: number;
@@ -287,6 +312,7 @@ export interface VisionStrategyEvaluationSummary {
   };
   executionMode?: 'ISOLATED_SINGLE' | 'UNIFIED_COMBINATION';
   knowledgeRepoDiagnostics?: RepositoryDiagnostics;
+  fusionParticipation?: FusionStrategyContribution[];
   deduplicatedSetupsCount?: number;
   invalidatedExits?: Array<{
     strategyId: VisionStrategyId;
@@ -1259,7 +1285,8 @@ export function evaluateVisionStrategies(params: {
     };
   };
 
-  const liveDataVerified = evalCandles.length >= 16 && liveCloseRef > 0;
+  const isSyntheticFeed = RealMarketDataService.isFlatOrSyntheticSeries(evalCandles);
+  const liveDataVerified = evalCandles.length >= 16 && liveCloseRef > 0 && !isSyntheticFeed;
   const mtfResult = liveDataVerified
     ? unifiedMtfValidationEngine.evaluateAndGate(symbol as CurrencyPair, (timeframe as TimeFrame) || '1h', evalCandles)
     : null;
@@ -1573,8 +1600,8 @@ export function evaluateVisionStrategies(params: {
     if (!liveDataVerified || stratId === 'time_dilation') continue;
     // Strict Execution Mode Isolation: in Single Methodology Mode, evaluate strictly active domains only
     if (!isUnified && !activeStrategies.includes(stratId)) continue;
-    // Adaptive Regime Suppression Gate: automatically suppress strategies that underperform in detected regime
-    if (stratId !== 'fusion' && tdEval.regime.suppressedStrategies.includes(stratId)) {
+    // Adaptive Regime Suppression applies only in Unified Fusion or Time Dilation (never cross-contaminates Single-Strategy Mode)
+    if (isUnified && stratId !== 'fusion' && tdEval.regime.suppressedStrategies.includes(stratId)) {
       const regReason = `Adaptive Regime (${tdEval.regime.regime}) suppressed ${stratId}`;
       suppressedReasons.add(regReason);
       rejectedByRiskGateCount += 1;
@@ -1595,7 +1622,9 @@ export function evaluateVisionStrategies(params: {
       ? indexSnap.matchedSetups.filter((m) => m.calibrationStatus === 'VERIFIED')
       : [];
     const extFailures: string[] = [];
-    const macroCorr = evaluateMacroCorrelationGate(symbol, cand.direction);
+    // In Single-Strategy Mode, only macro_catalyst enforces cross-asset macro gate (zero cross-contamination to ICT/SMC/etc.)
+    const applyMacroGate = isUnified || stratId === 'macro_catalyst';
+    const macroCorr = applyMacroGate ? evaluateMacroCorrelationGate(symbol, cand.direction) : { aligned: true, reason: undefined };
     const htfConflicts =
       dataScope === 'LIVE' &&
       htfBias !== 'NEUTRAL' &&
@@ -1607,7 +1636,7 @@ export function evaluateVisionStrategies(params: {
       extFailures.push(reason);
       suppressedReasons.add(reason);
     }
-    if (!macroCorr.aligned && macroCorr.reason) {
+    if (applyMacroGate && !macroCorr.aligned && macroCorr.reason) {
       extFailures.push(macroCorr.reason);
       suppressedReasons.add(macroCorr.reason);
     }
@@ -1694,6 +1723,19 @@ export function evaluateVisionStrategies(params: {
     const seqFactors =
       topSub?.requiredConfluenceSequence?.slice(0, 3) ?? [];
 
+    const triggeredConcepts: TriggeredConceptDetail[] = verifiedMatches.slice(0, 8).map((m) => ({
+      conceptId: m.setupId,
+      conceptName: m.name,
+      categoryTag: m.categoryTag,
+      winRatePct: Number((m.calibratedWinRatePct ?? calWin).toFixed(1)),
+      evidence: m.telemetryEvidence,
+    }));
+    const storedConceptsTotal =
+      stratId !== 'fusion'
+        ? Math.max(indexSnap?.totalCatalogSetups ?? 0, institutionalKnowledgeRepository.getVerifiedByMethodology(stratId as EightMethodologyId).length)
+        : institutionalKnowledgeRepository.getDiagnostics().verifiedSetupsCount;
+    const invSummary = `${cand.direction === 'BUY' ? 'Close below' : 'Close above'} ${calSl} (${calBuf.toFixed(2)}x ATR structural pivot) or opposing CHoCH/delta flip.`;
+
     const setupRaw = applyRrModeToSetup(
       {
         id: `verified_${stratId}_${idxBar}`,
@@ -1713,11 +1755,15 @@ export function evaluateVisionStrategies(params: {
         rationale: `${indexSnap ? indexSnap.summary : `8-Methodology Fusion (${aPlusIndex.dominantAlignedCount}/8 aligned)`} — ${cand.rationale}`,
         factors: Array.from(
           new Set([
-            ...verifiedMatches.map((m) => m.name),
+            ...verifiedMatches.slice(0, 4).map((m) => m.name),
             ...seqFactors,
             ...cand.factors.slice(0, 2),
           ])
         ),
+        triggeredConcepts,
+        totalStoredConceptsEvaluated: storedConceptsTotal,
+        invalidationSummary: invSummary,
+        activeInvalidationCriteria: invSummary,
         geometry: buildCalibratedGeometry(
           stratId,
           cand.direction,
@@ -1954,7 +2000,20 @@ export function evaluateVisionStrategies(params: {
   // Re-Engineered Collab (Unified Combined Mode):
   // Hierarchical Weighted Confluence Synthesis requiring agreement across Trend/Structure + Order Flow + Macro + Time Dilation Gate.
   let filteredSetups: VisionStrategySetup[] = sortedSetups;
+  let fusionParticipation: FusionStrategyContribution[] | undefined;
+
   if (isUnified) {
+    const FUSION_WEIGHTS: Record<EightMethodologyId, number> = {
+      ict: 16,
+      smc: 16,
+      order_flow: 16,
+      amt: 13,
+      price_action: 13,
+      elliott_wave: 10,
+      quant_momentum: 9,
+      macro_catalyst: 7,
+    };
+
     const unifiedCandidates = activeSetupsRaw
       .filter((s) => s.score >= 68 && s.riskReward >= 2.5 && (s.calibratedWinRatePct ?? 85) >= 85)
       .sort((a, b) => b.score - a.score);
@@ -2003,8 +2062,63 @@ export function evaluateVisionStrategies(params: {
       agreeing[0] ||
       null;
 
-    if (lead && !orderFlowContradicts && !macroContradicts && !temporalContradicts && !macroBlackout.active) {
+    if (lead && consensusDir && !orderFlowContradicts && !macroContradicts && !temporalContradicts && !macroBlackout.active) {
+      const coreIds: EightMethodologyId[] = [
+        'ict',
+        'smc',
+        'price_action',
+        'elliott_wave',
+        'amt',
+        'order_flow',
+        'quant_momentum',
+        'macro_catalyst',
+      ];
+      fusionParticipation = [];
+      for (const mId of coreIds) {
+        const snap = aPlusIndex.methodologies[mId];
+        if (!snap || snap.direction !== consensusDir) continue;
+        const verifiedForStrat = snap.matchedSetups.filter((m) => m.calibrationStatus === 'VERIFIED');
+        if (verifiedForStrat.length === 0) continue;
+        fusionParticipation.push({
+          strategyId: mId,
+          strategyLabel: snap.label,
+          direction: consensusDir,
+          score: snap.score,
+          weightPct: FUSION_WEIGHTS[mId],
+          calibratedWinRatePct: Number((snap.calibratedAvgWinRatePct ?? 88).toFixed(1)),
+          matchedConceptCount: verifiedForStrat.length,
+          totalStoredConcepts: Math.max(snap.totalCatalogSetups, institutionalKnowledgeRepository.getVerifiedByMethodology(mId).length),
+          alignedConcepts: verifiedForStrat.slice(0, 4).map((m) => ({
+            conceptId: m.setupId,
+            conceptName: m.name,
+            categoryTag: m.categoryTag,
+            winRatePct: Number((m.calibratedWinRatePct ?? 88).toFixed(1)),
+            evidence: m.telemetryEvidence,
+          })),
+        });
+      }
+      if (byStrategy.time_dilation[0]?.direction === consensusDir) {
+        fusionParticipation.push({
+          strategyId: 'time_dilation',
+          strategyLabel: 'Time Dilation Theory (Extensible)',
+          direction: consensusDir,
+          score: tdEval.temporalConfidenceScore,
+          weightPct: 8,
+          calibratedWinRatePct: tdEval.benchmarkWinRatePct,
+          matchedConceptCount: tdEval.passedCredentials.length,
+          totalStoredConcepts: tdEval.passedCredentials.length,
+          alignedConcepts: tdEval.passedCredentials.slice(0, 3).map((c) => ({
+            conceptId: c.credentialId,
+            conceptName: c.name,
+            categoryTag: c.code,
+            winRatePct: tdEval.benchmarkWinRatePct,
+            evidence: tdEval.rationale,
+          })),
+        });
+      }
+
       const agreeingStrategiesCount = Math.max(
+        fusionParticipation.length,
         aPlusIndex.dominantAlignedCount + (byStrategy.time_dilation[0]?.direction === consensusDir ? 1 : 0),
         new Set(agreeing.map((a) => a.strategyId)).size
       );
@@ -2015,7 +2129,7 @@ export function evaluateVisionStrategies(params: {
         new Set([
           `Temporal Gate: ${tdEval.activeWindow.windowId.replace(/_/g, ' ')} (TD-${tdEval.nearestKeyCycleNumber})`,
           `Regime: ${tdEval.regime.regime}`,
-          ...agreeing.flatMap((a) => a.factors).slice(0, 6),
+          ...fusionParticipation.flatMap((fp) => fp.alignedConcepts.slice(0, 2).map((c) => `[${fp.strategyId.toUpperCase()}] ${c.conceptName}`)),
           ...lead.factors,
         ])
       );
@@ -2040,13 +2154,18 @@ export function evaluateVisionStrategies(params: {
         slDerivationFormula: `Structure-Protected ${lead.calibratedSlAtrBuffer ?? 1.45}x ATR`,
         tpDerivationFormula: `Hierarchical Collab Single Target (1:${lead.riskReward} R:R)`,
       });
+      const allAlignedConcepts = fusionParticipation.flatMap((fp) => fp.alignedConcepts);
       const unifiedSingleEntry: VisionStrategySetup = {
         ...lead,
         strategyId: 'fusion',
-        strategyLabel: `Collab Unified (${agreeingStrategiesCount}/9 incl. TD)`,
+        strategyLabel: `Concept of Fusion (${agreeingStrategiesCount}/9 Strategies)`,
         grade: unifiedGrade,
         score: unifiedScore,
         factors: unifiedFactors,
+        triggeredConcepts: allAlignedConcepts.slice(0, 12),
+        totalStoredConceptsEvaluated: repoTotal,
+        fusionParticipation,
+        invalidationSummary: lead.invalidationSummary || `${lead.direction === 'BUY' ? 'Close below' : 'Close above'} ${lead.stopLoss} or cross-strategy order flow flip.`,
         geometry: prioritizeTd && byStrategy.time_dilation[0]?.geometry
           ? byStrategy.time_dilation[0].geometry
           : lead.geometry,
@@ -2055,8 +2174,8 @@ export function evaluateVisionStrategies(params: {
         timeDilationIndex: tdEval.timeDilationIndex,
         detectedRegime: tdEval.regime.regime,
         kbAuditId: unifiedAudit.auditId,
-        title: `Collab ${agreeingStrategiesCount}/9 Unified (${repoTotal}+ A+ KB + TD-${tdEval.nearestKeyCycleNumber}) • ${lead.calibratedWinRatePct ?? 95}% WR`,
-        rationale: `Hierarchical Collab consensus (${agreeingStrategiesCount}/9 aligned incl. Time Dilation TD-${tdEval.nearestKeyCycleNumber}, Order Flow=${ofDir || lead.direction}, Macro Aligned). Conflicting signals rejected on ${lead.direction}. ${lead.rationale}`,
+        title: `Concept of Fusion ${agreeingStrategiesCount}/9 Unified (${repoTotal}+ Stored Concepts) • ${lead.calibratedWinRatePct ?? 95}% WR`,
+        rationale: `Hierarchical Fusion consensus (${agreeingStrategiesCount} strategies aligned across ${repoTotal}+ concepts, Order Flow=${ofDir || lead.direction}, Macro Aligned). Conflicting signals rejected on ${lead.direction}. ${lead.rationale}`,
       };
       filteredSetups = matchesQualityFilter(unifiedSingleEntry.grade, qualityFilter)
         ? [unifiedSingleEntry]
@@ -2138,6 +2257,7 @@ export function evaluateVisionStrategies(params: {
     },
     executionMode: isUnified ? 'UNIFIED_COMBINATION' : 'ISOLATED_SINGLE',
     knowledgeRepoDiagnostics: institutionalKnowledgeRepository.getDiagnostics(),
+    fusionParticipation,
     deduplicatedSetupsCount: filteredSetups.length,
     invalidatedExits,
     aPlusIndex,

@@ -1336,6 +1336,7 @@ const SUPPLEMENTAL_DISCIPLINE_SEEDS: RawPrimitiveSeed[] = [
 export class PdfIngestionPipeline {
   private static instance: PdfIngestionPipeline;
   private cachedBatchReport: PdfIngestionBatchReport | null = null;
+  private isWiped = false;
 
   private constructor() {}
 
@@ -1350,25 +1351,79 @@ export class PdfIngestionPipeline {
   private uploadedPrimitives: PdfIngestionBatchReport['primitives'] = [];
 
   public wipeAll(): void {
+    this.isWiped = true;
     this.cachedBatchReport = null;
     this.uploadedDocuments = [];
     this.uploadedPrimitives = [];
   }
 
+  public restoreSourceDocuments(): void {
+    this.isWiped = false;
+    this.cachedBatchReport = null;
+  }
+
   /**
-   * Returns strictly user-uploaded/ingested PDF documents & atomic primitives.
-   * Zero preloaded/seed documents exist after wipe or clean boot.
+   * Deterministic institutional PDF knowledge corpus (PDF 01..04 + 8-Silo Bridge)
+   * plus any user-uploaded PDFs. Clears cleanly only when `wipeAll()` is invoked.
    */
   public ingestAllSourceDocuments(): PdfIngestionBatchReport {
     if (this.cachedBatchReport) {
       return this.cachedBatchReport;
     }
 
+    if (this.isWiped) {
+      this.cachedBatchReport = {
+        batchVersion: `KB_WIPED_${this.uploadedDocuments.length}`,
+        ingestedAt: new Date().toISOString(),
+        documents: [...this.uploadedDocuments],
+        primitives: [...this.uploadedPrimitives],
+      };
+      return this.cachedBatchReport;
+    }
+
+    const suppMeta = {
+      pdfId: 'PDF_05_INSTITUTIONAL_BRIDGE',
+      documentTitle: 'QRI 8-Silo Institutional Synthesis Matrix',
+      sourceFileName: 'QRI-Institutional-8-Silo-Bridge.pdf',
+      batchVersion: '2026.12.30-B1',
+    };
+
+    const groups: Array<{
+      meta: { pdfId: string; documentTitle: string; sourceFileName: string; batchVersion: string };
+      seeds: RawPrimitiveSeed[];
+      pages: number;
+    }> = [
+      { meta: PDF01_META, seeds: PDF01_SEEDS, pages: 13 },
+      { meta: PDF02_META, seeds: PDF02_SEEDS, pages: 211 },
+      { meta: PDF03_META, seeds: PDF03_SEEDS, pages: 65 },
+      { meta: PDF04_META, seeds: PDF04_SEEDS, pages: 168 },
+      { meta: suppMeta, seeds: SUPPLEMENTAL_DISCIPLINE_SEEDS, pages: 24 },
+    ];
+
+    const documents: PdfIngestionBatchReport['documents'] = [];
+    const primitives: PdfIngestionBatchReport['primitives'] = [];
+
+    for (const grp of groups) {
+      const compiled = grp.seeds.map((s) => compileSeed(grp.meta, s));
+      primitives.push(...compiled);
+      documents.push({
+        pdfId: grp.meta.pdfId,
+        documentTitle: grp.meta.documentTitle,
+        sourceFileName: grp.meta.sourceFileName,
+        totalPages: grp.pages,
+        primitivesExtracted: compiled.length,
+        contentHash: stableHash(`${grp.meta.pdfId}:${compiled.length}:${grp.meta.batchVersion}`),
+      });
+    }
+
+    documents.push(...this.uploadedDocuments);
+    primitives.push(...this.uploadedPrimitives);
+
     this.cachedBatchReport = {
-      batchVersion: `KB_BATCH_${this.uploadedDocuments.length}`,
+      batchVersion: '2026.12.30-INSTITUTIONAL-V2',
       ingestedAt: new Date().toISOString(),
-      documents: [...this.uploadedDocuments],
-      primitives: [...this.uploadedPrimitives],
+      documents,
+      primitives,
     };
 
     return this.cachedBatchReport;

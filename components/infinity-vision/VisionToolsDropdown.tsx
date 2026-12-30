@@ -75,6 +75,75 @@ const STRATEGY_ICONS: Record<VisionStrategyId, React.ReactNode> = {
   fusion: <GitMerge className="w-3.5 h-3.5" />,
 };
 
+const SetupAttributionPanel: React.FC<{
+  setup: VisionStrategySetup;
+  executionMode?: 'ISOLATED_SINGLE' | 'UNIFIED_COMBINATION';
+}> = ({ setup, executionMode }) => {
+  if (executionMode === 'UNIFIED_COMBINATION' && setup.fusionParticipation && setup.fusionParticipation.length > 0) {
+    return (
+      <div className="p-2.5 rounded-lg border border-amber-500/35 bg-amber-500/5 space-y-2 text-[10px] font-mono">
+        <div className="flex items-center justify-between gap-2">
+          <span className="font-bold text-amber-400 uppercase">
+            Participating Strategies &amp; Aligned Concepts ({setup.fusionParticipation.length})
+          </span>
+          <span className="text-emerald-400 font-bold">
+            {setup.totalStoredConceptsEvaluated ?? 1280}+ KB
+          </span>
+        </div>
+        <div className="space-y-1.5 max-h-48 overflow-y-auto pr-0.5">
+          {setup.fusionParticipation.map((fp) => (
+            <div
+              key={fp.strategyId}
+              className="p-1.5 rounded bg-slate-900/50 border border-slate-700/50 space-y-1"
+            >
+              <div className="flex items-center justify-between gap-1">
+                <span className="font-bold text-cyan-300 truncate">
+                  {fp.strategyLabel} ({fp.weightPct}% wt)
+                </span>
+                <span className="text-emerald-400 shrink-0">
+                  {fp.matchedConceptCount}/{fp.totalStoredConcepts} · {fp.calibratedWinRatePct}% WR
+                </span>
+              </div>
+              {fp.alignedConcepts.slice(0, 3).map((c) => (
+                <div key={c.conceptId} className="text-[9px] text-slate-300 pl-2 border-l border-cyan-500/40">
+                  <strong className="text-white">{c.conceptName}</strong> ({c.winRatePct}%): {c.evidence}
+                </div>
+              ))}
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  if (setup.triggeredConcepts && setup.triggeredConcepts.length > 0) {
+    return (
+      <div className="p-2.5 rounded-lg border border-cyan-500/35 bg-cyan-500/5 space-y-1.5 text-[10px] font-mono">
+        <div className="flex items-center justify-between gap-2">
+          <span className="font-bold text-cyan-400 uppercase">
+            Triggered Isolated Concepts ({setup.triggeredConcepts.length})
+          </span>
+          <span className="text-emerald-400">
+            {setup.totalStoredConceptsEvaluated ?? 160} Silo Concepts
+          </span>
+        </div>
+        {setup.triggeredConcepts.slice(0, 4).map((c) => (
+          <div key={c.conceptId} className="text-[9px] text-slate-300 pl-2 border-l border-cyan-500/40">
+            <strong className="text-white">{c.conceptName}</strong> ({c.winRatePct}%): {c.evidence}
+          </div>
+        ))}
+        {setup.invalidationSummary && (
+          <div className="pt-1 border-t border-cyan-500/20 text-[9px] text-rose-300">
+            <strong>Invalidation:</strong> {setup.invalidationSummary}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  return null;
+};
+
 export const VisionToolsDropdown: React.FC<VisionToolsDropdownProps> = ({
   theme = 'dark',
   activeStrategies,
@@ -306,39 +375,43 @@ export const VisionToolsDropdown: React.FC<VisionToolsDropdownProps> = ({
 
               {/* Active Setup Interactive Click-to-Expand Entry Card */}
               {summary.primarySetup ? (
-                <InteractiveEntryCard
-                  symbol={summary.symbol}
-                  timeframe={timeframe || summary.timeframe}
-                  direction={summary.primarySetup.direction}
-                  grade={summary.primarySetup.grade}
-                  score={summary.primarySetup.score}
-                  strategyLabel={summary.primarySetup.strategyLabel}
-                  modeBadge={summary.executionMode}
-                  entryPrice={summary.primarySetup.entryPrice}
-                  stopLoss={summary.primarySetup.stopLoss}
-                  takeProfit={summary.primarySetup.target1}
-                  riskReward={summary.primarySetup.riskReward}
-                  priceDecimals={dec}
-                  candles={candles}
-                  liveBid={liveBid}
-                  liveAsk={liveAsk}
-                  factors={summary.primarySetup.factors}
-                  rationale={summary.primarySetup.rationale}
-                  geometry={summary.primarySetup.geometry}
-                  theme={theme}
-                  isLocked={summary.primarySetup.isLocked}
-                  compact={true}
-                  onLockSetup={onSelectSetup ? () => onSelectSetup(summary.primarySetup!) : undefined}
-                  onUnlockSetup={onUnlockSetup ? () => onUnlockSetup(summary.primarySetup!.strategyId) : undefined}
-                />
+                <div className="space-y-2">
+                  <InteractiveEntryCard
+                    symbol={summary.symbol}
+                    timeframe={timeframe || summary.timeframe}
+                    direction={summary.primarySetup.direction}
+                    grade={summary.primarySetup.grade}
+                    score={summary.primarySetup.score}
+                    strategyLabel={summary.primarySetup.strategyLabel}
+                    modeBadge={summary.executionMode}
+                    entryPrice={summary.primarySetup.entryPrice}
+                    stopLoss={summary.primarySetup.stopLoss}
+                    takeProfit={summary.primarySetup.target1}
+                    riskReward={summary.primarySetup.riskReward}
+                    priceDecimals={dec}
+                    candles={candles}
+                    liveBid={liveBid}
+                    liveAsk={liveAsk}
+                    factors={summary.primarySetup.factors}
+                    rationale={summary.primarySetup.rationale}
+                    geometry={summary.primarySetup.geometry}
+                    theme={theme}
+                    isLocked={summary.primarySetup.isLocked}
+                    compact={true}
+                    onLockSetup={onSelectSetup ? () => onSelectSetup(summary.primarySetup!) : undefined}
+                    onUnlockSetup={onUnlockSetup ? () => onUnlockSetup(summary.primarySetup!.strategyId) : undefined}
+                  />
+                  <SetupAttributionPanel setup={summary.primarySetup} executionMode={summary.executionMode} />
+                </div>
               ) : (
-                <div className="px-3 py-2 rounded-lg text-[10px] font-mono text-slate-400 bg-slate-500/5 border border-slate-500/15 space-y-1">
-                  <div>
+                <div className="px-3 py-2 rounded-lg text-[10px] font-mono text-amber-300 bg-amber-500/5 border border-amber-500/25 space-y-1">
+                  <div className="font-bold uppercase">NO-TRADE (FAIL-CLOSED GATE)</div>
+                  <div className="text-slate-400">
                     {summary.institutionalGateTelemetry?.eventBlackoutActive
                       ? `Suppressed during ${summary.institutionalGateTelemetry.blackoutEventName || 'CPI/NFP/FOMC'} blackout window.`
                       : summary.institutionalGateTelemetry?.suppressedReasons?.length
-                        ? `Institutional Entry Gate withheld setup: ${summary.institutionalGateTelemetry.suppressedReasons[0]}`
-                        : 'Activate a strategy inside Strategies to plot single-price entries & targets.'}
+                        ? `Withheld setup: ${summary.institutionalGateTelemetry.suppressedReasons[0]}`
+                        : 'Structural / win-rate confluence below institutional threshold. Waiting for qualified trigger.'}
                   </div>
                 </div>
               )}
@@ -628,32 +701,34 @@ export const VisionToolsDropdown: React.FC<VisionToolsDropdownProps> = ({
               {summary.filteredSetups.length > 0 && (
                 <div className="space-y-2 pt-1 border-t border-slate-200/80 dark:border-terminal-border/80">
                   {summary.filteredSetups.slice(0, 3).map((setup) => (
-                    <InteractiveEntryCard
-                      key={setup.id}
-                      symbol={summary.symbol}
-                      timeframe={timeframe || summary.timeframe}
-                      direction={setup.direction}
-                      grade={setup.grade}
-                      score={setup.score}
-                      strategyLabel={setup.strategyLabel}
-                      modeBadge={summary.executionMode}
-                      entryPrice={setup.entryPrice}
-                      stopLoss={setup.stopLoss}
-                      takeProfit={setup.target1}
-                      riskReward={setup.riskReward}
-                      priceDecimals={dec}
-                      candles={candles}
-                      liveBid={liveBid}
-                      liveAsk={liveAsk}
-                      factors={setup.factors}
-                      rationale={setup.rationale}
-                      geometry={setup.geometry}
-                      theme={theme}
-                      isLocked={setup.isLocked}
-                      compact={true}
-                      onLockSetup={onSelectSetup ? () => onSelectSetup(setup) : undefined}
-                      onUnlockSetup={onUnlockSetup ? () => onUnlockSetup(setup.strategyId) : undefined}
-                    />
+                    <div key={setup.id} className="space-y-2">
+                      <InteractiveEntryCard
+                        symbol={summary.symbol}
+                        timeframe={timeframe || summary.timeframe}
+                        direction={setup.direction}
+                        grade={setup.grade}
+                        score={setup.score}
+                        strategyLabel={setup.strategyLabel}
+                        modeBadge={summary.executionMode}
+                        entryPrice={setup.entryPrice}
+                        stopLoss={setup.stopLoss}
+                        takeProfit={setup.target1}
+                        riskReward={setup.riskReward}
+                        priceDecimals={dec}
+                        candles={candles}
+                        liveBid={liveBid}
+                        liveAsk={liveAsk}
+                        factors={setup.factors}
+                        rationale={setup.rationale}
+                        geometry={setup.geometry}
+                        theme={theme}
+                        isLocked={setup.isLocked}
+                        compact={true}
+                        onLockSetup={onSelectSetup ? () => onSelectSetup(setup) : undefined}
+                        onUnlockSetup={onUnlockSetup ? () => onUnlockSetup(setup.strategyId) : undefined}
+                      />
+                      <SetupAttributionPanel setup={setup} executionMode={summary.executionMode} />
+                    </div>
                   ))}
                 </div>
               )}

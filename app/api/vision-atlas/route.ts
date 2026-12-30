@@ -15,7 +15,7 @@ import {
 } from '@/lib/research/VisionStrategiesEngine';
 import { getVisionEntryKnowledgeAuditTrails } from '@/lib/knowledge/TimeDilationTheoryKB';
 import { CurrencyPair, TimeFrame } from '@/lib/types';
-import { geminiBackendClient } from '@/lib/ai/GeminiBackendClient';
+import { computeLiveVisionAtlasSnapshot } from '@/lib/research/VisionAtlasLiveAnalytics';
 import { geminiStructureReasoningEngine } from '@/lib/ai/GeminiStructureReasoningEngine';
 import { strategyPlatformService } from '@/lib/strategy-platform/StrategyPlatformService';
 import { externalSourceHub } from '@/lib/connectors/ExternalSourceHub';
@@ -104,22 +104,13 @@ export async function GET(req: NextRequest) {
       livePrice: hydrated.livePrice || payload.telemetry?.currentPrice,
     });
 
-    const geminiVision = await geminiBackendClient.synthesizeVisionAtlasNarrative({
-      symbol,
-      timeframe,
+    // Strict Tier 1 Stored-Data Deterministic Separation: zero live LLM synthesis inside Vision Atlas API.
+    const liveDiagnostics = computeLiveVisionAtlasSnapshot({
+      pair: symbol,
+      timeframe: fetchTf,
       livePrice: payload.telemetry?.currentPrice || hydrated.livePrice,
-      bias: payload.telemetry?.directionalBias || 'NEUTRAL',
-      compositeScore: payload.multiFactorConfluence?.compositeScore || 75,
-      grade: payload.multiFactorConfluence?.grade || 'A',
-      entry: payload.executionBlueprint?.recommendedEntry || payload.telemetry?.currentPrice,
-      stopLoss: payload.executionBlueprint?.hardStopLoss || payload.telemetry?.currentPrice,
-      takeProfit1: payload.executionBlueprint?.takeProfit1 || payload.telemetry?.currentPrice,
-      fallbackSummary: payload.marketReport?.executiveSummary || '',
+      candles: activeCandles || [],
     });
-
-    if (geminiVision.geminiPowered && payload.marketReport) {
-      payload.marketReport.executiveSummary = `${geminiVision.data.executiveSummary} (${geminiVision.data.confluenceInsight})`;
-    }
     const structureParity = geminiStructureReasoningEngine.peekSynchronizedEvaluation(symbol, timeframe);
     const mtfAlignment = unifiedMtfValidationEngine.evaluateAndGate(
       symbol,
@@ -167,8 +158,10 @@ export async function GET(req: NextRequest) {
 
     return NextResponse.json({
       success: true,
+      tier: 'TIER_1_DETERMINISTIC_STORED_DATA',
       accessPass: getVisionTwoMonthAccessPass(),
       data: payload,
+      liveDiagnostics,
       strategyEvaluation,
       aPlusIndex: strategyEvaluation.aPlusIndex ?? null,
       mtfAlignment,
@@ -181,12 +174,9 @@ export async function GET(req: NextRequest) {
       immutableReport: platformExec?.report ?? null,
       externalMetrics: externalSourceHub.getNormalizedMetrics(symbol, 15),
       geminiTelemetry: {
-        geminiPowered: geminiVision.geminiPowered,
-        model: geminiVision.model,
-        interactionId: geminiVision.interactionId,
-        latencyMs: geminiVision.latencyMs,
-        usage: geminiVision.usage,
-        insights: geminiVision.data,
+        geminiPowered: false,
+        tier: 'TIER_1_DETERMINISTIC_STORED_DATA',
+        reason: 'Strict Tier 1 deterministic separation: Vision Atlas runs on stored concept silos & live chart data only.',
       },
     });
   } catch (error: any) {

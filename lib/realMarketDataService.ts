@@ -90,10 +90,15 @@ export class RealMarketDataService {
     const sample = candles.slice(-20);
     const closes = new Set<number>();
     let totalRange = 0;
+    let allFlatBody = true;
     for (const c of sample) {
       closes.add(Number(c.close.toFixed(6)));
       totalRange += Math.abs(c.high - c.low);
+      if (Math.abs(c.close - c.open) > 1e-8 || Math.abs(c.close - sample[0].close) > 1e-8) {
+        allFlatBody = false;
+      }
     }
+    if (allFlatBody || closes.size <= 1) return true;
     return closes.size <= 2 && totalRange / sample.length <= Math.max(1e-7, Math.abs(sample[0].close) * 0.00025);
   }
 

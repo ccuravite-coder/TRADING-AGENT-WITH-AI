@@ -33,6 +33,7 @@ import type {
   IndicatorEngineEvaluationSummary,
   IndicatorSignalPayload,
 } from '@/lib/indicators/IndicatorEngine';
+import type { IndicatorEntityId } from '@/lib/indicators/IndicatorKnowledgeBase';
 import { InteractiveEntryCard } from '@/components/charts/InteractiveEntryCard';
 import { VisionErrorBoundary } from './VisionErrorBoundary';
 
@@ -42,6 +43,8 @@ export interface IndicatorEngineDropdownProps {
   liveBid?: number;
   liveAsk?: number;
   theme?: 'light' | 'dark';
+  enabledIndicators?: IndicatorEntityId[];
+  onToggleIndicator?: (indicatorId: IndicatorEntityId) => void;
   onToggleMethodology: (methodologyId: IndicatorCategoryId) => void;
   onHideAllMethodologies: () => void;
   onToggleUnifiedMode: (enabled: boolean) => void;
@@ -73,6 +76,8 @@ export const IndicatorEngineDropdown: React.FC<IndicatorEngineDropdownProps> = (
   liveBid,
   liveAsk,
   theme = 'dark',
+  enabledIndicators,
+  onToggleIndicator,
   onToggleMethodology,
   onHideAllMethodologies,
   onToggleUnifiedMode,
@@ -128,11 +133,17 @@ export const IndicatorEngineDropdown: React.FC<IndicatorEngineDropdownProps> = (
         (r) =>
           r.name.toLowerCase().includes(q) ||
           r.code.toLowerCase().includes(q) ||
+          r.indicatorId.toLowerCase().includes(q) ||
           r.family.toLowerCase().includes(q) ||
           r.pillar.toLowerCase().includes(q)
       )
       .slice(0, 44);
   }, [kb.activeRulesPreview, kbQuery]);
+
+  const activeIndicatorList = enabledIndicators ?? summary.enabledIndicators ?? [];
+  const indicatorEntries = Object.entries(kb.byIndicator || {}) as Array<
+    [IndicatorEntityId, { active: number; quarantined: number; label: string }]
+  >;
 
   return (
     <div ref={wrapRef} className="relative inline-block">
@@ -282,6 +293,41 @@ export const IndicatorEngineDropdown: React.FC<IndicatorEngineDropdownProps> = (
                   );
                 })}
               </div>
+
+              {/* Individual Indicator Stored-Rule Filters (>200 Stored Concepts Per Indicator) */}
+              {indicatorEntries.length > 0 && (
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-[9.5px] font-mono text-slate-400">
+                    <span className="uppercase tracking-wider">Indicator Concept Silos (&gt;200/ea)</span>
+                    <span className="text-purple-300 font-bold">
+                      {activeIndicatorList.length}/{indicatorEntries.length} active
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap gap-1">
+                    {indicatorEntries.map(([indId, meta]) => {
+                      const isIndOn = activeIndicatorList.includes(indId);
+                      return (
+                        <button
+                          key={indId}
+                          type="button"
+                          onClick={() => onToggleIndicator?.(indId)}
+                          disabled={!onToggleIndicator}
+                          className={`px-1.5 py-0.5 rounded-md border text-[9px] font-mono transition-colors ${
+                            isIndOn
+                              ? 'bg-purple-600/25 border-purple-500/60 text-purple-200 font-bold'
+                              : isLight
+                                ? 'bg-slate-50 border-slate-200 text-slate-500 hover:bg-slate-100'
+                                : 'bg-terminal-900/70 border-terminal-border text-slate-400 hover:text-slate-200'
+                          }`}
+                          title={`${meta.label}: ${meta.active} calibrated institutional concepts stored in backend`}
+                        >
+                          {meta.label} <span className="text-emerald-400">({meta.active})</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
 
               {/* Unified Combined Mode Synthesis Switch */}
               <div
@@ -465,14 +511,69 @@ export const IndicatorEngineDropdown: React.FC<IndicatorEngineDropdownProps> = (
                         }
                       />
                     </VisionErrorBoundary>
+
+                    {/* Active Indicator State Across Enabled Engines */}
+                    {summary.primarySignal.activeIndicatorState && (
+                      <div className="p-2 rounded-lg border border-purple-500/25 bg-purple-500/5 text-[9px] font-mono space-y-1">
+                        <div className="font-bold text-purple-300 uppercase tracking-wider">
+                          Active Indicator Regime State
+                        </div>
+                        <div className="grid grid-cols-2 gap-x-2 gap-y-0.5 text-slate-300">
+                          <span className="truncate">EMA: <strong>{summary.primarySignal.activeIndicatorState.emaStack}</strong></span>
+                          <span className="truncate">AVWAP: <strong>{summary.primarySignal.activeIndicatorState.avwapState}</strong></span>
+                          <span className="truncate">VP/POC: <strong>{summary.primarySignal.activeIndicatorState.volumeProfileState}</strong></span>
+                          <span className="truncate">ADX: <strong>{summary.primarySignal.activeIndicatorState.adxState}</strong></span>
+                          <span className="truncate">RSI: <strong>{summary.primarySignal.activeIndicatorState.rsiState}</strong></span>
+                          <span className="truncate">MACD: <strong>{summary.primarySignal.activeIndicatorState.macdState}</strong></span>
+                          <span className="truncate">ATR: <strong>{summary.primarySignal.activeIndicatorState.atrRegime}</strong></span>
+                          <span className="truncate">CVD: <strong>{summary.primarySignal.activeIndicatorState.cvdState}</strong></span>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Triggered Stored Institutional Concepts & Volatility/MTF Rules */}
+                    {summary.primarySignal.triggeredConcepts && summary.primarySignal.triggeredConcepts.length > 0 && (
+                      <div className="p-2 rounded-lg border border-emerald-500/25 bg-emerald-500/5 text-[9px] font-mono space-y-1">
+                        <div className="flex items-center justify-between font-bold text-emerald-300">
+                          <span>TRIGGERED STORED CONCEPTS ({summary.primarySignal.triggeredConcepts.length})</span>
+                          <span>TIER 1 DETERMINISTIC</span>
+                        </div>
+                        <div className="space-y-1 max-h-32 overflow-y-auto custom-scrollbar">
+                          {summary.primarySignal.triggeredConcepts.slice(0, 6).map((c) => (
+                            <div key={c.id} className="border-t border-emerald-500/15 pt-1 first:border-t-0 first:pt-0">
+                              <div className="flex items-center justify-between gap-1 text-slate-200 font-semibold">
+                                <span className="truncate">[{c.indicatorId.toUpperCase()}] {c.name}</span>
+                                <span className="text-emerald-400 shrink-0">{c.winRatePct.toFixed(1)}% WR</span>
+                              </div>
+                              <div className="text-[8.5px] text-slate-400 truncate">
+                                {c.divergenceProfile} • {c.volatilityRegime}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Real-Time Invalidation Triggers */}
+                    {summary.primarySignal.invalidationTriggers && summary.primarySignal.invalidationTriggers.length > 0 && (
+                      <div className="p-2 rounded-lg border border-rose-500/30 bg-rose-500/5 text-[9px] font-mono space-y-0.5 text-rose-300">
+                        <div className="font-bold uppercase tracking-wider">Real-Time Invalidation Triggers</div>
+                        {summary.primarySignal.invalidationTriggers.slice(0, 3).map((trig, idx) => (
+                          <div key={idx} className="truncate">• {trig}</div>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 ) : (
-                  <div className="p-2.5 rounded-lg border border-slate-500/20 bg-slate-500/5 text-[10px] font-mono text-slate-400 space-y-1">
-                    <div className="flex items-center gap-1.5 text-purple-300 font-bold">
-                      <ShieldCheck className="w-3.5 h-3.5" />
+                  <div className="p-2.5 rounded-lg border border-amber-500/30 bg-amber-500/5 text-[10px] font-mono text-slate-300 space-y-1">
+                    <div className="flex items-center gap-1.5 text-amber-300 font-bold">
+                      <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
                       <span>
-                        Scanning {kb.activeCount} &ge;90%-WR Models ({summary.qualityFilter.replace(/_/g, '+')} Tier)
+                        FAIL-CLOSED NO-TRADE • {kb.activeCount} Concepts Scanned ({activeIndicatorList.length}/{indicatorEntries.length || 11} Indicators)
                       </span>
+                    </div>
+                    <div className="text-[9px] text-slate-400">
+                      Win-rate, structural alignment, or Order Flow single-price gate unmet ({summary.qualityFilter.replace(/_/g, '+')} tier).
                     </div>
                     {g.blockedReasons.length > 0 && (
                       <div className="text-[9.5px] text-amber-400">

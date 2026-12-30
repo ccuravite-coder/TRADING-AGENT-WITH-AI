@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { 
   Compass, 
   HelpCircle, 
@@ -60,13 +60,17 @@ export const VisionAtlasLabSidebar: React.FC<VisionAtlasLabSidebarProps> = ({
   const activeCondition: ScenarioSimulatorCondition = selectedScenarioCondition || localCondition;
   const isSimulatorPlotted = Boolean(selectedScenarioCondition) || showSimulatorPlot;
 
-  const vaSnapshot = computeLiveVisionAtlasSnapshot({
-    pair,
-    timeframe,
-    livePrice: propLivePrice,
-    candles,
-    report,
-  });
+  const vaSnapshot = useMemo(
+    () =>
+      computeLiveVisionAtlasSnapshot({
+        pair,
+        timeframe,
+        livePrice: propLivePrice,
+        candles,
+        report,
+      }),
+    [pair, timeframe, propLivePrice, candles, report]
+  );
   const decimals = vaSnapshot.priceDecimals;
   const activePrice = vaSnapshot.livePrice;
   const sweepPrice = (vaSnapshot.sweepPrice ?? activePrice).toFixed(decimals);
@@ -77,14 +81,18 @@ export const VisionAtlasLabSidebar: React.FC<VisionAtlasLabSidebarProps> = ({
   const entryMax = (entryZone?.min ?? activePrice).toFixed(decimals);
   const stopThreshold = (dangerZone?.max ?? activePrice).toFixed(decimals);
 
-  const liveScenarioProjection = evaluateLiveScenarioProjection({
-    candles,
-    symbol: pair,
-    timeframe,
-    priceDecimals: decimals,
-    condition: activeCondition,
-    livePrice: activePrice,
-  });
+  const liveScenarioProjection = useMemo(
+    () =>
+      evaluateLiveScenarioProjection({
+        candles,
+        symbol: pair,
+        timeframe,
+        priceDecimals: decimals,
+        condition: activeCondition,
+        livePrice: activePrice,
+      }),
+    [candles, pair, timeframe, decimals, activeCondition, activePrice]
+  );
 
   const handleSelectScenario = (cond: ScenarioSimulatorCondition) => {
     setLocalCondition(cond);
@@ -397,21 +405,37 @@ export const VisionAtlasLabSidebar: React.FC<VisionAtlasLabSidebarProps> = ({
             </div>
             <div className="grid grid-cols-2 gap-x-2 gap-y-0.5">
               <div>
-                <span className="text-slate-400">Entry: </span>
+                <span className="text-slate-400">Entry (Exact): </span>
                 <strong>{liveScenarioProjection.entryPrice.toFixed(decimals)}</strong>
               </div>
               <div>
                 <span className="text-slate-400">Struct SL: </span>
                 <strong className="text-rose-500">{liveScenarioProjection.structuralStopLoss.toFixed(decimals)}</strong>
               </div>
-              <div>
-                <span className="text-slate-400">Struct TP1: </span>
+              <div className="col-span-2">
+                <span className="text-slate-400">Single Target (TP): </span>
                 <strong className="text-emerald-500">{liveScenarioProjection.structuralTakeProfit1.toFixed(decimals)}</strong>
               </div>
-              <div>
-                <span className="text-slate-400">Struct TP2: </span>
-                <strong className="text-emerald-400">{liveScenarioProjection.structuralTakeProfit2.toFixed(decimals)}</strong>
+            </div>
+
+            {/* Active HTF & LTF Execution Zones */}
+            <div className="pt-1.5 border-t border-slate-200/70 dark:border-terminal-border/70 space-y-1 text-[9.5px] font-mono">
+              <div className="flex justify-between text-cyan-600 dark:text-cyan-400 font-bold">
+                <span>HTF: {vaSnapshot.visionAtlasZones.htfBias}</span>
+                <span>LTF: {vaSnapshot.visionAtlasZones.ltfBias}</span>
               </div>
+              {vaSnapshot.visionAtlasZones.htfZones.slice(0, 2).map((hz, i) => (
+                <div key={`htf-${i}`} className="flex justify-between text-slate-500 dark:text-slate-400">
+                  <span className="truncate">{hz.label}</span>
+                  <strong>{hz.low.toFixed(decimals)} - {hz.high.toFixed(decimals)}</strong>
+                </div>
+              ))}
+              {vaSnapshot.visionAtlasZones.ltfZones.slice(0, 2).map((lz, i) => (
+                <div key={`ltf-${i}`} className="flex justify-between text-slate-500 dark:text-slate-400">
+                  <span className="truncate">{lz.label}</span>
+                  <strong>{lz.low === lz.high ? lz.low.toFixed(decimals) : `${lz.low.toFixed(decimals)} - ${lz.high.toFixed(decimals)}`}</strong>
+                </div>
+              ))}
             </div>
             <p className="text-[10px] font-sans leading-snug text-slate-600 dark:text-slate-300 pt-1 border-t border-slate-200/70 dark:border-terminal-border/70">
               {selectedLanguage === 'ta'

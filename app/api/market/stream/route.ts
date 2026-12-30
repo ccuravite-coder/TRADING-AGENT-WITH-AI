@@ -127,7 +127,7 @@ export async function GET(req: NextRequest) {
             timeframe,
             bid: Number(bid.toFixed(dec)),
             ask: Number(ask.toFixed(dec)),
-            mid: Number(livePrice.toFixed(dec)),
+            mid: Number(effectiveMid.toFixed(dec)),
             spreadPips,
             momentumBps: momentum.momentumBps,
             rsi14: momentum.rsi14,
@@ -135,6 +135,7 @@ export async function GET(req: NextRequest) {
           });
           const busMetrics = unifiedEventBus.getMetrics();
           const latencyMs = Math.max(1, Math.round(performance.now() - t0));
+          const verifiedLiveFeed = Boolean(ssotVerified && !RealMarketDataService.isFlatOrSyntheticSeries(candles));
 
           const payload = {
             type: seq === 1 ? 'SNAPSHOT' : 'MARKET_TICK',
@@ -142,7 +143,7 @@ export async function GET(req: NextRequest) {
             symbol: pair,
             pair,
             timeframe,
-            livePrice: Number(livePrice.toFixed(dec)),
+            livePrice: Number(effectiveMid.toFixed(dec)),
             bid: Number(bid.toFixed(dec)),
             ask: Number(ask.toFixed(dec)),
             spreadPips,
@@ -163,7 +164,7 @@ export async function GET(req: NextRequest) {
               executableAsk: Number(ask.toFixed(dec)),
               latestParityAudit: busMetrics.latestParityAudit,
             },
-            ssotVerified,
+            ssotVerified: verifiedLiveFeed,
             dataSource,
             timestamp: Date.now(),
             latencyMs,

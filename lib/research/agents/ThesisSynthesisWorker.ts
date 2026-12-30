@@ -8,16 +8,25 @@
 import {
   CatalystItem,
   DiscoveryBrief,
+  FundamentalAgentResult,
+  RiskAgentResult,
+  SentimentAgentResult,
   TechnicalAgentResult,
   ThesisAgentResult,
 } from '../types';
 import { communityChatEngine } from '../CommunityChatEngine';
 import { roundAssetPrice } from '../LiveChartTelemetryService';
+import { geminiBackendClient } from '../../ai/GeminiBackendClient';
 
 export class ThesisSynthesisWorker {
   public async analyze(
     brief: DiscoveryBrief,
-    technicalContext?: TechnicalAgentResult
+    technicalContext?: TechnicalAgentResult,
+    upstream?: {
+      fundamental?: FundamentalAgentResult;
+      sentiment?: SentimentAgentResult;
+      risk?: RiskAgentResult;
+    }
   ): Promise<ThesisAgentResult> {
     const r = (val: number) => roundAssetPrice(val, brief.assetClass, brief.symbol);
     const price = brief.chartContext?.livePrice || brief.pricing.currentPrice;
@@ -108,49 +117,140 @@ export class ThesisSynthesisWorker {
       },
     ];
 
+    // Server-side Live Gemini Cross-Verification & Thesis Synthesis (Strict Tier 2 — Fails Closed)
     const entryZone = technicalContext?.tradePlan?.entryZone;
+    const entryPx = entryZone?.min || price;
+    const rr1 = technicalContext?.tradePlan?.target1?.riskRewardRatio ?? 3.0;
+
+    const techSummary = technicalContext
+      ? `${technicalContext.status}: ${technicalContext.trendDirection} (${technicalContext.emaAlignment}), Score=${technicalContext.totalScore}/100. ${technicalContext.keyInsights?.[0] || ''}`
+      : 'UNAVAILABLE';
+    const fundSummary = upstream?.fundamental
+      ? `${upstream.fundamental.status}: Score=${upstream.fundamental.totalScore}/100. ${upstream.fundamental.keyInsights?.[0] || ''}`
+      : 'UNAVAILABLE';
+    const sentSummary = upstream?.sentiment
+      ? `${upstream.sentiment.status}: ${upstream.sentiment.wallStreetConsensus?.consensusRating}, Flow=${upstream.sentiment.institutionalActivity?.smartMoneyFlow}, Score=${upstream.sentiment.totalScore}/100.`
+      : 'UNAVAILABLE';
+    const riskSummary = upstream?.risk
+      ? `${upstream.risk.status}: Risk=${upstream.risk.liquidityAssessment?.executionRisk}, NAV=${upstream.risk.positionSizingKelly?.recommendedPositionPercentNAV}%, Score=${upstream.risk.totalScore}/100.`
+      : 'UNAVAILABLE';
+
+    const geminiThesis = await geminiBackendClient.runThesisSynthesisAndCrossVerifyAgent({
+      symbol: brief.symbol,
+      timeframe: brief.chartContext?.timeframe || '1h',
+      livePrice: price,
+      entryPrice: entryPx,
+      stopLoss: invalidationLevel,
+      singleTarget: activeTarget,
+      riskRewardRatio: rr1,
+      technicalSummary: techSummary,
+      fundamentalSummary: fundSummary,
+      sentimentSummary: sentSummary,
+      riskSummary,
+      kbConstraints: `Strict >=60% conviction floor, >=3.0:1 single-target Order Flow R:R, structure-anchored SL (${invalidationLevel}), capital preservation.`,
+    });
+
+    if (!geminiThesis.geminiPowered) {
+      return {
+        agentName: 'Thesis Synthesis Agent',
+        weight: 0.15,
+        status: 'FAILED',
+        executiveThesis: `FAIL-CLOSED NO_TRADE: ${geminiThesis.error || 'Live Gemini API unavailable for Thesis Cross-Verification.'}`,
+        primaryTimeframe:
+          brief.chartContext?.timeframe === '1m' || brief.chartContext?.timeframe === '5m' || brief.chartContext?.timeframe === '15m'
+            ? 'DAY_TRADE'
+            : brief.chartContext?.timeframe === '1d' || brief.chartContext?.timeframe === '1w'
+            ? 'MULTI_WEEK'
+            : 'SWING_TRADE',
+        bullCatalysts,
+        bearRisks,
+        catalystCalendar,
+        scalingPlan: {
+          initialTranchePercent: 0,
+          scalingTriggers: ['NO_TRADE: Live Gemini AI Thesis Synthesis required before authorizing setup.'],
+          profitTakingSchedule: ['Fail-closed capital preservation active.'],
+        },
+        invalidationTrigger: {
+          priceLevel: invalidationLevel,
+          macroOrEventCondition: 'Fail-closed awaiting live Gemini AI reasoning.',
+          exitAction: 'Do not execute until live Gemini consensus clears.',
+        },
+        subScores: { catalystClarity: 0, timing: 0, asymmetry: 0, edge: 0, conviction: 0 },
+        totalScore: 0,
+        keyInsights: [`FAIL-CLOSED: ${geminiThesis.error || 'Live Gemini API unavailable for Thesis Synthesis Agent.'}`],
+        geminiTelemetry: {
+          geminiPowered: false,
+          model: geminiThesis.model,
+          latencyMs: geminiThesis.latencyMs,
+          totalTokens: 0,
+          error: geminiThesis.error,
+        },
+      };
+    }
+
+    const aiTh = geminiThesis.data;
+    const clampAi = (v: number | undefined, fallbackVal: number) =>
+      Math.min(20, Math.max(0, Math.round(typeof v === 'number' && Number.isFinite(v) ? v : fallbackVal)));
+
+    const catalystClarityScore = clampAi(aiTh.subScores?.catalystClarity, 12);
+    const timingScore = clampAi(aiTh.subScores?.timing, 12);
+    const asymmetryScore = clampAi(aiTh.subScores?.asymmetry, 12);
+    const edgeScore = clampAi(aiTh.subScores?.edge, 12);
+    const convictionScore = clampAi(aiTh.subScores?.conviction, 12);
+    const totalScore = catalystClarityScore + timingScore + asymmetryScore + edgeScore + convictionScore;
+
+    const finalBullCatalysts = [
+      {
+        title: aiTh.bullCatalystTitle || bullCatalysts[0].title,
+        catalystExplanation: aiTh.bullCatalystExplanation || bullCatalysts[0].catalystExplanation,
+        upsideTargetPrice: upsideTarget1,
+        upsidePotentialPercent: upsidePotential,
+      },
+    ];
+    const finalBearRisks = [
+      {
+        title: aiTh.bearRiskTitle || bearRisks[0].title,
+        riskExplanation: aiTh.bearRiskExplanation || bearRisks[0].riskExplanation,
+        downsideTargetPrice: downsideFloor1,
+        downsideRiskPercent: downsideRisk,
+      },
+      bearRisks[1],
+    ];
+
     const scalingPlan = {
-      initialTranchePercent: 100,
+      initialTranchePercent: aiTh.consensusDirection === 'NO_TRADE' ? 0 : 100,
       scalingTriggers: [
-        `Execute 100% single-ticket entry strictly upon exact Order Flow Entry Trigger (${entryZone ? entryZone.min : price}).`,
+        aiTh.consensusDirection === 'NO_TRADE'
+          ? `NO_TRADE: Cross-verification blocked entry (${aiTh.invalidationRule}).`
+          : `Execute 100% single-ticket entry strictly upon exact Order Flow Entry Trigger (${entryPx}).`,
         `Ratchet Stop Loss to breakeven at 1:1 R:R progress toward single target ${brief.pricing.currency} ${activeTarget}.`,
       ],
       profitTakingSchedule: [
-        `Single Target Exit: Capture 100% at ${brief.pricing.currency} ${activeTarget} (1:${technicalContext?.tradePlan?.target1?.riskRewardRatio ?? 3.0} R:R) — multi-target scaling disabled.`,
+        `Single Target Exit: Capture 100% at ${brief.pricing.currency} ${activeTarget} (1:${rr1} R:R) — multi-target scaling disabled.`,
       ],
     };
 
     const invalidationTrigger = {
       priceLevel: invalidationLevel,
-      macroOrEventCondition: `${brief.chartContext?.timeframe?.toUpperCase() || '1H'} close beyond ${brief.pricing.currency} ${invalidationLevel} violating active chart swing structure.`,
+      macroOrEventCondition:
+        aiTh.invalidationRule ||
+        `${brief.chartContext?.timeframe?.toUpperCase() || '1H'} close beyond ${brief.pricing.currency} ${invalidationLevel} violating active chart swing structure.`,
       exitAction: `Close ${brief.symbol} exposure immediately upon invalidation breach; re-evaluate only after structure stabilizes.`,
     };
-
-    const aPlusIdx = brief.aPlusSetupIndex;
-    const confluenceBonus = aPlusIdx && aPlusIdx.dominantAlignedCount >= 4 ? 2 : aPlusIdx && aPlusIdx.dominantAlignedCount >= 3 ? 1 : 0;
-    const rr1 = technicalContext?.tradePlan?.target1?.riskRewardRatio ?? 1.8;
-    const catalystClarityScore = fullText.includes('earnings') || fullText.includes('fed') || fullText.includes('catalyst') ? 18 : 15;
-    const timingScore = Math.min(20, Math.max(8, isBull ? 16 : 12) + (technicalContext && Math.abs(technicalContext.rsi14 - 50) < 18 ? 1 : 0) + confluenceBonus);
-    const asymmetryScore = Math.min(20, Math.max(8, rr1 >= 2.2 ? 19 : rr1 >= 1.7 ? 17 : 13));
-    const edgeScore = Math.min(20, Math.max(10, (transcript.dominantThemes.length >= 3 ? 18 : 15) + confluenceBonus));
-    const convictionScore = Math.min(20, Math.max(8, Math.round(10 + (consensusPct / 100) * 8 + (rr1 >= 1.8 ? 1 : 0) + (aPlusIdx && aPlusIdx.liveDataVerified ? 1 : -2))));
-
-    const totalScore =
-      catalystClarityScore + timingScore + asymmetryScore + edgeScore + convictionScore;
 
     return {
       agentName: 'Thesis Synthesis Agent',
       weight: 0.15,
       status: 'SUCCESS',
-      executiveThesis,
+      executiveThesis: aiTh.executiveThesis || executiveThesis,
       primaryTimeframe:
         brief.chartContext?.timeframe === '1m' || brief.chartContext?.timeframe === '5m' || brief.chartContext?.timeframe === '15m'
           ? 'DAY_TRADE'
           : brief.chartContext?.timeframe === '1d' || brief.chartContext?.timeframe === '1w'
           ? 'MULTI_WEEK'
           : 'SWING_TRADE',
-      bullCatalysts,
-      bearRisks,
+      bullCatalysts: finalBullCatalysts,
+      bearRisks: finalBearRisks,
       catalystCalendar,
       scalingPlan,
       invalidationTrigger,
@@ -162,15 +262,23 @@ export class ThesisSynthesisWorker {
         conviction: convictionScore,
       },
       totalScore,
-      keyInsights: [
-        `Executive Thesis (${brief.symbol}): ${executiveThesis.slice(0, 140)}...`,
-        `Single-Target Order Flow Asymmetry: Target ${brief.pricing.currency} ${activeTarget} vs SL ${brief.pricing.currency} ${invalidationLevel} (1:${rr1} R:R).`,
-        `Hard Invalidation Level: ${brief.pricing.currency} ${invalidationTrigger.priceLevel} strictly derived from live chart swing structure.`,
-        ...(aPlusIdx
-          ? [`8-Methodology A+ Confluence: ${aPlusIdx.dominantAlignedCount}/8 ${aPlusIdx.dominantDirection} (${aPlusIdx.multiStrategyConfluenceScore}%) | ${aPlusIdx.aPlusQualifiedSetups.length} A+ criteria triggered.`]
-          : []),
-        `Swarm Alignment Score: ${convictionScore}/20 conviction across ${transcript.tickerTag} participants and live indicators.`,
-      ],
+      keyInsights:
+        aiTh.keyInsights && aiTh.keyInsights.length > 0
+          ? [
+              ...aiTh.keyInsights,
+              `Gemini Cross-Verify Verdict: ${aiTh.consensusDirection} (Conviction ${aiTh.convictionScore}%) — ${aiTh.aiJustification}`,
+            ]
+          : [
+              `Gemini Cross-Verify Verdict: ${aiTh.consensusDirection} (${aiTh.convictionScore}%) — ${aiTh.aiJustification}`,
+              aiTh.executiveThesis,
+            ],
+      geminiTelemetry: {
+        geminiPowered: true,
+        model: geminiThesis.model,
+        interactionId: geminiThesis.interactionId,
+        latencyMs: geminiThesis.latencyMs,
+        totalTokens: geminiThesis.usage.totalTokens,
+      },
     };
   }
 }

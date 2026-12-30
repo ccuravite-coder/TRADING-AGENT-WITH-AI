@@ -30,6 +30,8 @@ import { canonicalMarketStore } from '../canonicalMarketStore';
 import { unifiedMtfValidationEngine } from '../unifiedMtfValidationEngine';
 import { proximityValidationEngine } from '../proximityValidationEngine';
 import { orderFlowEngine } from '../orderFlowEngine';
+import { RealMarketDataService } from '../realMarketDataService';
+import { geminiBackendClient } from '../ai/GeminiBackendClient';
 import { BASE_PRICES } from '../marketData';
 import type { CurrencyPair, TimeFrame } from '../types';
 import { strategyPlatformService } from '../strategy-platform/StrategyPlatformService';
@@ -206,20 +208,25 @@ export class ResearchEngineOrchestrator {
       validTech.tradePlan.target2.rewardPercent = validTech.tradePlan.target1.rewardPercent;
     }
 
-    const [riskRes, thesisRes] = await Promise.all([
-      riskAssessmentWorker.analyze(brief, validTech).catch(err => ({
-        agentName: 'Risk Assessment Agent' as const,
-        weight: baseWeights.risk,
-        status: 'FAILED' as const,
-        error: err.message,
-      } as any)),
-      thesisSynthesisWorker.analyze(brief, validTech).catch(err => ({
-        agentName: 'Thesis Synthesis Agent' as const,
-        weight: baseWeights.thesis,
-        status: 'FAILED' as const,
-        error: err.message,
-      } as any)),
-    ]);
+    const riskRes = await riskAssessmentWorker.analyze(brief, validTech).catch(err => ({
+      agentName: 'Risk Assessment Agent' as const,
+      weight: baseWeights.risk,
+      status: 'FAILED' as const,
+      error: err.message,
+      geminiTelemetry: { geminiPowered: false, model: geminiBackendClient.getModelName(), latencyMs: 0, totalTokens: 0, error: err.message },
+    } as any));
+
+    const thesisRes = await thesisSynthesisWorker.analyze(brief, validTech, {
+      fundamental: fundRes.status === 'SUCCESS' ? fundRes : undefined,
+      sentiment: sentRes.status === 'SUCCESS' ? sentRes : undefined,
+      risk: riskRes.status === 'SUCCESS' ? riskRes : undefined,
+    }).catch(err => ({
+      agentName: 'Thesis Synthesis Agent' as const,
+      weight: baseWeights.thesis,
+      status: 'FAILED' as const,
+      error: err.message,
+      geminiTelemetry: { geminiPowered: false, model: geminiBackendClient.getModelName(), latencyMs: 0, totalTokens: 0, error: err.message },
+    } as any));
 
     // -------------------------------------------------------------
     // PROPORTIONAL WEIGHT RECALCULATION
@@ -369,8 +376,40 @@ export class ResearchEngineOrchestrator {
     ]);
 
     const gateReasons: string[] = [];
-    const liveDataVerified = Boolean(brief.liveDataVerified);
-    if (!liveDataVerified) {
+    const geminiConfigured = geminiBackendClient.isConfigured();
+    const agentTelemetry = agentsList.map((a) => ({
+      agentName: a.role,
+      status: (a.res.status === 'SUCCESS' ? 'SUCCESS' : 'FAILED') as 'SUCCESS' | 'FAILED',
+      geminiPowered: Boolean(a.res.geminiTelemetry?.geminiPowered),
+      model: a.res.geminiTelemetry?.model || geminiBackendClient.getModelName(),
+      interactionId: a.res.geminiTelemetry?.interactionId,
+      latencyMs: a.res.geminiTelemetry?.latencyMs || 0,
+      tokens: a.res.geminiTelemetry?.totalTokens || 0,
+      error: a.res.geminiTelemetry?.error || a.res.error,
+    }));
+    const geminiSuccessCount = agentTelemetry.filter((t) => t.status === 'SUCCESS' && t.geminiPowered).length;
+    const allAgentsGeminiPowered =
+      geminiConfigured &&
+      geminiSuccessCount >= 4 &&
+      thesisRes.status === 'SUCCESS' &&
+      Boolean(thesisRes.geminiTelemetry?.geminiPowered);
+
+    if (!geminiConfigured) {
+      gateReasons.push('GEMINI_API_KEY unconfigured on server: Multi-Agent AI Research failed closed to NO_TRADE.');
+    } else if (!allAgentsGeminiPowered) {
+      gateReasons.push(
+        `GEMINI_AI_INCOMPLETE: Only ${geminiSuccessCount}/5 live Gemini agents completed (${agentTelemetry.find((t) => !t.geminiPowered)?.error || 'rate limit/timeout'}) — failing closed to NO_TRADE.`
+      );
+    }
+
+    const isSyntheticStream =
+      liveCandlesForMtf.length > 0 && RealMarketDataService.isFlatOrSyntheticSeries(liveCandlesForMtf as any);
+    if (isSyntheticStream) {
+      gateReasons.push('SYNTHETIC_FEED_BLOCKED: Live real OHLCV feed required before AI entry credentials can be generated.');
+    }
+
+    const liveDataVerified = Boolean(brief.liveDataVerified) && !isSyntheticStream;
+    if (!liveDataVerified && !isSyntheticStream) {
       gateReasons.push('Live data feed verification pending (<16 live OHLCV bars or quote-only anchor).');
     }
     const multiStrategyAlignedCount = aPlusIdx?.dominantAlignedCount ?? 0;
@@ -387,7 +426,10 @@ export class ResearchEngineOrchestrator {
       );
     }
     if (compositeScore < 60) {
-      gateReasons.push(`Composite 5-agent score ${compositeScore} < 60% institutional quality floor.`);
+      gateReasons.push(`Composite 5-agent Gemini score ${compositeScore} < 60% institutional quality floor.`);
+    }
+    if (thesisRes.status === 'SUCCESS' && /NO_TRADE/i.test(thesisRes.executiveThesis || '')) {
+      gateReasons.push('Gemini Chief Thesis Synthesis withheld trade authorization (NO_TRADE).');
     }
     const calAudit = aPlusIdx?.calibrationSummary;
     if (calAudit && (calAudit.verifiedCount < 16 || calAudit.avgVerifiedWinRatePct < 60 || calAudit.avgVerifiedExpectancyR <= 0)) {
@@ -398,7 +440,12 @@ export class ResearchEngineOrchestrator {
     const deterministicGateStatus: 'ACCEPTED' | 'REJECTED_UNVERIFIED' =
       gateReasons.length === 0 ? 'ACCEPTED' : 'REJECTED_UNVERIFIED';
 
-    if (canonSig && canonSig.symbol === resolvedSym && canonSig.haltedByCircuitBreaker) {
+    if (!allAgentsGeminiPowered) {
+      signal = 'AVOID';
+      grade = 'F';
+      compositeScore = 0;
+      gradeDescription = `AI_UNAVAILABLE / NO_TRADE: ${gateReasons[0]}`;
+    } else if (canonSig && canonSig.symbol === resolvedSym && canonSig.haltedByCircuitBreaker) {
       signal = 'AVOID';
       grade = 'F';
       gradeDescription = `CIRCUIT BREAKER HALT: ${canonSig.invalidationReason || 'Feed staleness/drift detected.'}`;
@@ -407,7 +454,7 @@ export class ResearchEngineOrchestrator {
       if (grade === 'A+' || grade === 'A' || grade === 'B') {
         grade = 'C';
       }
-      gradeDescription = `QUALITY GATE HOLD (UNVERIFIED ENTRY BLOCKED): ${gateReasons[0]}`;
+      gradeDescription = `NO_TRADE GATE (UNVERIFIED ENTRY BLOCKED): ${gateReasons[0]}`;
     } else if (canonSig && canonSig.symbol === resolvedSym) {
       if (canonSig.direction === 'HOLD') {
         signal = 'NEUTRAL_CAUTION';
@@ -581,6 +628,56 @@ export class ResearchEngineOrchestrator {
         })
       : null;
 
+    // Fail-closed tradePlan cleanup: NEVER leave live entry numbers populated when gate rejected or AI unavailable
+    if (deterministicGateStatus !== 'ACCEPTED' || !allAgentsGeminiPowered) {
+      if (techRes.tradePlan) {
+        techRes.tradePlan.entryZone = {
+          min: 0,
+          max: 0,
+          note: `NO_TRADE — Fail-closed protection active (${gateReasons[0] || 'Threshold unmet'})`,
+        };
+        techRes.tradePlan.stopLoss.price = 0;
+        techRes.tradePlan.target1.price = 0;
+        techRes.tradePlan.target2.price = 0;
+      }
+      if (thesisRes?.invalidationTrigger) {
+        thesisRes.invalidationTrigger.priceLevel = 0;
+      }
+    }
+
+    const totalAiTokens = agentTelemetry.reduce((s, a) => s + a.tokens, 0);
+    const activeAiLatencies = agentTelemetry.filter((a) => a.latencyMs > 0);
+    const avgAiLatencyMs =
+      activeAiLatencies.length > 0
+        ? Math.round(activeAiLatencies.reduce((s, a) => s + a.latencyMs, 0) / activeAiLatencies.length)
+        : 0;
+    const isAuthorizedEntry =
+      allAgentsGeminiPowered &&
+      deterministicGateStatus === 'ACCEPTED' &&
+      Boolean(techRes.tradePlan && techRes.tradePlan.entryZone.min > 0 && techRes.tradePlan.stopLoss.price > 0 && techRes.tradePlan.target1.price > 0);
+
+    const aiStatus: 'AUTHORIZED' | 'NO_TRADE' | 'AI_UNAVAILABLE' = isAuthorizedEntry
+      ? 'AUTHORIZED'
+      : !geminiConfigured || geminiSuccessCount === 0
+      ? 'AI_UNAVAILABLE'
+      : 'NO_TRADE';
+
+    const entryCredentials = isAuthorizedEntry && techRes.tradePlan
+      ? {
+          direction: (techRes.tradePlan.target1.price >= techRes.tradePlan.entryZone.min ? 'BUY' : 'SELL') as 'BUY' | 'SELL',
+          entryPrice: techRes.tradePlan.entryZone.min,
+          stopLoss: techRes.tradePlan.stopLoss.price,
+          takeProfit: techRes.tradePlan.target1.price,
+          riskRewardRatio: techRes.tradePlan.target1.riskRewardRatio,
+          convictionScore: compositeScore,
+          invalidationRule:
+            thesisRes.invalidationTrigger?.macroOrEventCondition ||
+            techRes.tradePlan.stopLoss.rationale,
+          justification: thesisRes.executiveThesis || gradeDescription,
+          orderFlowBasis: techRes.tradePlan.entryZone.note,
+        }
+      : null;
+
     if (tdEval) {
       const thesisCheckIdx = roleCrossChecks.findIndex((c) => c.role === 'Thesis');
       if (thesisCheckIdx >= 0) {
@@ -590,18 +687,18 @@ export class ResearchEngineOrchestrator {
           verdictSummary: `${roleCrossChecks[thesisCheckIdx].verdictSummary} • ${tdEval.activeWindow.windowId.replace(/_/g, ' ')} (${tdEval.compressionState.replace(/_/g, ' ')}, TDI=${tdEval.timeDilationIndex}, ${tdEval.benchmarkWinRatePct}% WR)`,
         };
       }
-      if (isTimeDilationSelected && tdEval.temporalGateAuthorized && tdEval.recommendedDirection !== 'NEUTRAL') {
+      if (isTimeDilationSelected && isAuthorizedEntry && tdEval.temporalGateAuthorized && tdEval.recommendedDirection !== 'NEUTRAL') {
         grade = tdEval.temporalConfidenceScore >= 85 ? 'A+' : 'A';
         signal = tdEval.recommendedDirection === 'BUY' ? 'STRONG_BUY' : 'AVOID';
         gradeDescription = `Time Dilation Theory (TD-${tdEval.nearestKeyCycleNumber}) active window ${tdEval.activeWindow.windowId} (${tdEval.benchmarkWinRatePct}% calibrated KB win rate).`;
       }
-      if (validTech?.tradePlan) {
+      if (isAuthorizedEntry && validTech?.tradePlan && validTech.tradePlan.entryZone.min > 0) {
         logVisionEntryKnowledgeAudit({
           symbol: resolvedSym,
           timeframe: effectiveTf,
           mode: strictIsolation || isTimeDilationSelected ? 'ISOLATED' : 'COLLAB_UNIFIED',
           strategyId: options?.strategyId || 'research_5agent_collab',
-          direction: validTech.tradePlan.takeProfit >= validTech.tradePlan.entryPrice ? 'BUY' : 'SELL',
+          direction: validTech.tradePlan.target1.price >= validTech.tradePlan.entryZone.min ? 'BUY' : 'SELL',
           grade,
           confidenceScore: Math.max(compositeScore, tdEval.temporalConfidenceScore),
           passedCredentialIds: tdEval.passedCredentials.map((c) => c.credentialId),
@@ -610,11 +707,11 @@ export class ResearchEngineOrchestrator {
           timeDilationIndex: tdEval.timeDilationIndex,
           htfLiquidityState: mtfGate.unifiedDirection,
           detectedRegime: tdEval.regime.regime,
-          entryPrice: validTech.tradePlan.entryPrice,
-          stopLoss: validTech.tradePlan.stopLoss,
-          takeProfit: validTech.tradePlan.takeProfit,
+          entryPrice: validTech.tradePlan.entryZone.min,
+          stopLoss: validTech.tradePlan.stopLoss.price,
+          takeProfit: validTech.tradePlan.target1.price,
           slDerivationFormula: `Order Flow + Structure-Protected ${tdEval.calibratedSlAtrBuffer}x ATR`,
-          tpDerivationFormula: `Single Target Order Flow Liquidity Draw (1:${validTech.tradePlan.riskRewardRatio} R:R)`,
+          tpDerivationFormula: `Single Target Order Flow Liquidity Draw (1:${validTech.tradePlan.target1.riskRewardRatio} R:R)`,
         });
       }
     }
@@ -644,6 +741,19 @@ export class ResearchEngineOrchestrator {
       signal,
       gradeDescription,
       all25SubScores,
+      aiResearchState: {
+        tier: 'TIER_2_LIVE_GEMINI_AI',
+        geminiPowered: allAgentsGeminiPowered,
+        status: aiStatus,
+        reason: isAuthorizedEntry
+          ? `Live 5-Agent Gemini Consensus Authorized (${geminiSuccessCount}/5 agents, ${compositeScore}% score)`
+          : gateReasons[0] || 'Multi-agent thresholds unmet — failing closed to NO_TRADE.',
+        model: geminiBackendClient.getModelName(),
+        totalTokens: totalAiTokens,
+        avgLatencyMs: avgAiLatencyMs,
+        entryCredentials,
+        agentTelemetry,
+      },
       mtfAlignment: {
         authorized: mtfGate.authorized,
         alignedCount: mtfGate.alignedCount,

@@ -17,6 +17,15 @@ export type DefinitiveSignal =
   | 'CAUTION' 
   | 'AVOID';
 
+export interface AgentGeminiTelemetry {
+  geminiPowered: boolean;
+  model: string;
+  interactionId?: string;
+  latencyMs: number;
+  totalTokens: number;
+  error?: string;
+}
+
 export interface LocalizedPricing {
   currentPrice: number;
   currency: string; // USD, INR, EUR, GBP, JPY
@@ -285,6 +294,7 @@ export interface TechnicalAgentResult {
   };
   totalScore: number; // 0-100
   keyInsights: string[];
+  geminiTelemetry?: AgentGeminiTelemetry;
 }
 
 // -------------------------------------------------------------
@@ -337,6 +347,7 @@ export interface FundamentalAgentResult {
   };
   totalScore: number; // 0-100
   keyInsights: string[];
+  geminiTelemetry?: AgentGeminiTelemetry;
 }
 
 // -------------------------------------------------------------
@@ -390,6 +401,7 @@ export interface SentimentAgentResult {
   };
   totalScore: number; // 0-100
   keyInsights: string[];
+  geminiTelemetry?: AgentGeminiTelemetry;
 }
 
 // -------------------------------------------------------------
@@ -451,6 +463,7 @@ export interface RiskAgentResult {
   };
   totalScore: number; // 0-100
   keyInsights: string[];
+  geminiTelemetry?: AgentGeminiTelemetry;
 }
 
 // -------------------------------------------------------------
@@ -505,6 +518,7 @@ export interface ThesisAgentResult {
   };
   totalScore: number; // 0-100
   keyInsights: string[];
+  geminiTelemetry?: AgentGeminiTelemetry;
 }
 
 // -------------------------------------------------------------
@@ -606,6 +620,38 @@ export interface ResearchReportSnapshot {
     }>;
   };
   
+  // Tier 2: 100% Live Gemini Multi-Agent Synthesis & Fail-Closed State
+  aiResearchState?: {
+    tier: 'TIER_2_LIVE_GEMINI_AI';
+    geminiPowered: boolean;
+    status: 'AUTHORIZED' | 'NO_TRADE' | 'AI_UNAVAILABLE';
+    reason: string;
+    model: string;
+    totalTokens: number;
+    avgLatencyMs: number;
+    entryCredentials: {
+      direction: 'BUY' | 'SELL';
+      entryPrice: number;
+      stopLoss: number;
+      takeProfit: number;
+      riskRewardRatio: number;
+      convictionScore: number;
+      invalidationRule: string;
+      justification: string;
+      orderFlowBasis: string;
+    } | null;
+    agentTelemetry: Array<{
+      agentName: string;
+      status: 'SUCCESS' | 'FAILED';
+      geminiPowered: boolean;
+      model: string;
+      interactionId?: string;
+      latencyMs: number;
+      tokens: number;
+      error?: string;
+    }>;
+  };
+
   // Disclaimer
   researchDisclaimer: string;
 }

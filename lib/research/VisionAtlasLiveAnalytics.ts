@@ -10,6 +10,7 @@ import { ResearchReportSnapshot } from './types';
 import { getAssetDecimals, liveChartTelemetryService } from './LiveChartTelemetryService';
 import { calculateATR, calculateEMA, calculateRSI } from '../indicators';
 import { proximityValidationEngine, ProximityCredentialResult } from '../proximityValidationEngine';
+import { RealMarketDataService } from '../realMarketDataService';
 
 export interface LiveLiquidityWall {
   id: string;
@@ -35,6 +36,8 @@ export interface LiveVisionAtlasSnapshot {
   timeframe: string;
   priceDecimals: number;
   livePrice: number;
+  hasLiveData: boolean;
+  isSyntheticData: boolean;
   atr14: number;
   rsi14: number;
   ema20: number;
@@ -56,6 +59,78 @@ export interface LiveVisionAtlasSnapshot {
   liquidityWalls: LiveLiquidityWall[];
   zones: LiveReactionZone[];
   proximity: ProximityCredentialResult;
+  liquidityDetail: {
+    swingHighs: number[];
+    swingLows: number[];
+    equalHighs: number[];
+    equalLows: number[];
+    restingBsl: number;
+    restingSsl: number;
+    recentStopHunts: Array<{
+      side: 'BSL_HUNT' | 'SSL_HUNT';
+      level: number;
+      candlesAgo: number;
+      timestamp: string;
+    }>;
+    fairValueGaps: Array<{
+      side: 'BULLISH_FVG' | 'BEARISH_FVG';
+      low: number;
+      high: number;
+      mitigated: boolean;
+    }>;
+    drawOnLiquidityTarget: {
+      side: 'BSL' | 'SSL';
+      price: number;
+      distancePct: number;
+      rationale: string;
+    };
+  };
+  quantDetail: {
+    volatilityRegime: 'HIGH_EXPANSION' | 'NORMAL_EXPANSION' | 'COMPRESSION_SQUEEZE';
+    realizedVolPct: number;
+    hurstExponent: number;
+    zScore20: number;
+    bbKcSqueeze: boolean;
+    atrPercentile: number;
+    stepDriftPerBar: number;
+  };
+  marketDnaDetail: {
+    historicalTwins: Array<{
+      rank: number;
+      similarityPct: number;
+      timestamp: string;
+      outcomeR: number;
+      reactionSummary: string;
+    }>;
+    entryChecklist: Array<{
+      label: string;
+      status: 'CONFIRMED' | 'ACTIVE' | 'PENDING' | 'UNMET';
+      detail: string;
+    }>;
+    stats: {
+      winRatePct: number;
+      avgRMultiple: number;
+      maxDrawdownAtr: number;
+      profitFactor: number;
+      sampleCount: number;
+    };
+    confirmationLog: Array<{
+      timestamp: string;
+      event: string;
+      tone: 'emerald' | 'rose' | 'purple';
+    }>;
+    sessionFingerprint: {
+      activeSession: string;
+      avgBarRangeAtr: number;
+      wickRejectionBias: 'UPPER_SUPPLY' | 'LOWER_DEMAND' | 'BALANCED';
+    };
+  };
+  visionAtlasZones: {
+    htfBias: 'BULLISH' | 'BEARISH' | 'NEUTRAL';
+    ltfBias: 'BULLISH' | 'BEARISH' | 'NEUTRAL';
+    htfZones: Array<{ label: string; low: number; high: number; kind: string }>;
+    ltfZones: Array<{ label: string; low: number; high: number; kind: string }>;
+  };
   quantum: {
     horizonCandles: number;
     horizonLabel: string;
@@ -110,6 +185,8 @@ export function computeLiveVisionAtlasSnapshot(params: {
   livePrice?: number;
   candles?: Candle[];
   horizonCandles?: number;
+  patternLength?: number;
+  outcomeLength?: number;
   report?: ResearchReportSnapshot | null;
 }): LiveVisionAtlasSnapshot {
   const resolved = liveChartTelemetryService.resolveSymbol(params.pair);
@@ -118,6 +195,8 @@ export function computeLiveVisionAtlasSnapshot(params: {
   const dec = getAssetDecimals(resolved.assetClass, sym);
   const roundP = (v: number) => Number(v.toFixed(dec));
   const candles = params.candles || [];
+  const isSyntheticData = candles.length >= 4 && RealMarketDataService.isFlatOrSyntheticSeries(candles);
+  const hasLiveData = candles.length >= 10 && !isSyntheticData;
 
   const lastCandle = candles[candles.length - 1];
   const livePrice =
@@ -349,11 +428,287 @@ export function computeLiveVisionAtlasSnapshot(params: {
   const fib618 = roundP(swingLow + span * 0.618);
   const fib786 = roundP(swingLow + span * 0.786);
 
+  // --- Dynamic Liquidity Inspector (Swings, EQH/EQL, Stop Hunts, Unmitigated FVGs, DOL Target) ---
+  const formatCandleTs = (c?: Candle): string => {
+    if (!c) return 'LIVE';
+    const ts = typeof c.timestamp === 'number' ? c.timestamp : Date.parse(String(c.time));
+    if (Number.isFinite(ts) && ts > 0) {
+      const d = new Date(ts);
+      return `${d.toISOString().slice(0, 10)} ${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')} UTC`;
+    }
+    return String(c.time || 'LIVE');
+  };
+
+  const fractalHighs: number[] = [];
+  const fractalLows: number[] = [];
+  const stopHunts: Array<{ side: 'BSL_HUNT' | 'SSL_HUNT'; level: number; candlesAgo: number; timestamp: string }> = [];
+  for (let i = 2; i < candles.length - 2; i++) {
+    const c = candles[i];
+    if (c.high >= candles[i - 1].high && c.high >= candles[i - 2].high && c.high > candles[i + 1].high && c.high >= candles[i + 2].high) {
+      fractalHighs.push(roundP(c.high));
+    }
+    if (c.low <= candles[i - 1].low && c.low <= candles[i - 2].low && c.low < candles[i + 1].low && c.low <= candles[i + 2].low) {
+      fractalLows.push(roundP(c.low));
+    }
+  }
+  const eqTol = Math.max(atr14 * 0.18, livePrice * 0.00025);
+  const equalHighs: number[] = [];
+  for (let i = 0; i < fractalHighs.length; i++) {
+    for (let j = i + 1; j < fractalHighs.length; j++) {
+      if (Math.abs(fractalHighs[i] - fractalHighs[j]) <= eqTol) {
+        equalHighs.push(roundP((fractalHighs[i] + fractalHighs[j]) / 2));
+        break;
+      }
+    }
+  }
+  const equalLows: number[] = [];
+  for (let i = 0; i < fractalLows.length; i++) {
+    for (let j = i + 1; j < fractalLows.length; j++) {
+      if (Math.abs(fractalLows[i] - fractalLows[j]) <= eqTol) {
+        equalLows.push(roundP((fractalLows[i] + fractalLows[j]) / 2));
+        break;
+      }
+    }
+  }
+
+  for (let i = Math.max(3, candles.length - 24); i < candles.length; i++) {
+    const prevHigh = Math.max(...candles.slice(Math.max(0, i - 10), i).map((x) => x.high));
+    const prevLow = Math.min(...candles.slice(Math.max(0, i - 10), i).map((x) => x.low));
+    const cur = candles[i];
+    if (cur.high > prevHigh && cur.close < prevHigh) {
+      stopHunts.push({
+        side: 'BSL_HUNT',
+        level: roundP(cur.high),
+        candlesAgo: candles.length - 1 - i,
+        timestamp: formatCandleTs(cur),
+      });
+    } else if (cur.low < prevLow && cur.close > prevLow) {
+      stopHunts.push({
+        side: 'SSL_HUNT',
+        level: roundP(cur.low),
+        candlesAgo: candles.length - 1 - i,
+        timestamp: formatCandleTs(cur),
+      });
+    }
+  }
+
+  const fvgList: Array<{ side: 'BULLISH_FVG' | 'BEARISH_FVG'; low: number; high: number; mitigated: boolean }> = [];
+  for (let i = 2; i < candles.length; i++) {
+    const b1 = candles[i - 2];
+    const b3 = candles[i];
+    if (b3.low > b1.high) {
+      const mitigated = candles.slice(i + 1).some((f) => f.low <= b1.high);
+      fvgList.push({ side: 'BULLISH_FVG', low: roundP(b1.high), high: roundP(b3.low), mitigated });
+    } else if (b3.high < b1.low) {
+      const mitigated = candles.slice(i + 1).some((f) => f.high >= b1.low);
+      fvgList.push({ side: 'BEARISH_FVG', low: roundP(b3.high), high: roundP(b1.low), mitigated });
+    }
+  }
+  const activeFvgs = fvgList.filter((f) => !f.mitigated).slice(-4);
+  const finalFvgs = activeFvgs.length > 0 ? activeFvgs : fvgList.slice(-3);
+
+  const dolSide: 'BSL' | 'SSL' = bullishPct >= bearishPct ? 'BSL' : 'SSL';
+  const dolPrice = dolSide === 'BSL' ? bslWallPx : sslWallPx;
+  const dolDistPct = Number((((dolPrice - livePrice) / Math.max(livePrice, 1e-9)) * 100).toFixed(2));
+
+  // --- Dynamic Quant Statistical & Volatility Regime ---
+  const logReturns: number[] = [];
+  for (let i = 1; i < closes.length; i++) {
+    if (closes[i - 1] > 0 && closes[i] > 0) {
+      logReturns.push(Math.log(closes[i] / closes[i - 1]));
+    }
+  }
+  const meanRet = logReturns.length > 0 ? logReturns.reduce((a, b) => a + b, 0) / logReturns.length : 0;
+  const varRet = logReturns.length > 1
+    ? logReturns.reduce((s, r) => s + Math.pow(r - meanRet, 2), 0) / (logReturns.length - 1)
+    : 0;
+  const tfBarsPerYear = Math.max(1, Math.round((365 * 24 * 60) / getTimeframeMinutes(tf)));
+  const realizedVolPct = Number((Math.sqrt(varRet) * Math.sqrt(Math.min(tfBarsPerYear, 252 * 24)) * 100).toFixed(2));
+
+  const slice20 = closes.slice(-20);
+  const mean20 = slice20.length > 0 ? slice20.reduce((a, b) => a + b, 0) / slice20.length : livePrice;
+  const std20 = slice20.length > 1
+    ? Math.sqrt(slice20.reduce((s, v) => s + Math.pow(v - mean20, 2), 0) / slice20.length)
+    : atr14 * 0.6;
+  const zScore20 = Number(((livePrice - mean20) / Math.max(std20, 1e-9)).toFixed(2));
+  const bbUpper = mean20 + std20 * 2.0;
+  const bbLower = mean20 - std20 * 2.0;
+  const kcUpper = ema20 + atr14 * 1.5;
+  const kcLower = ema20 - atr14 * 1.5;
+  const bbKcSqueeze = bbUpper < kcUpper && bbLower > kcLower;
+
+  // R/S Hurst proxy from actual log returns
+  let hurstExponent = 0.52;
+  if (logReturns.length >= 16) {
+    let cum = 0;
+    let minCum = 0;
+    let maxCum = 0;
+    for (const r of logReturns.slice(-32)) {
+      cum += r - meanRet;
+      if (cum < minCum) minCum = cum;
+      if (cum > maxCum) maxCum = cum;
+    }
+    const rs = (maxCum - minCum) / Math.max(Math.sqrt(varRet), 1e-9);
+    const estH = Math.log(Math.max(1.2, rs)) / Math.log(Math.max(8, Math.min(32, logReturns.length)));
+    hurstExponent = Number(Math.min(0.84, Math.max(0.24, estH)).toFixed(2));
+  }
+
+  const barRanges = candles.slice(-30).map((c) => Math.max(0, c.high - c.low));
+  const curBarRange = barRanges[barRanges.length - 1] ?? atr14;
+  const belowCount = barRanges.filter((r) => r <= curBarRange).length;
+  const atrPercentile = barRanges.length > 0 ? Math.round((belowCount / barRanges.length) * 100) : 50;
+  const volatilityRegime: 'HIGH_EXPANSION' | 'NORMAL_EXPANSION' | 'COMPRESSION_SQUEEZE' =
+    bbKcSqueeze || atrPercentile <= 25
+      ? 'COMPRESSION_SQUEEZE'
+      : atrPercentile >= 72 || curBarRange > atr14 * 1.35
+      ? 'HIGH_EXPANSION'
+      : 'NORMAL_EXPANSION';
+
+  // --- Dynamic Market DNA Historical Twins, Stats & Confirmation Log ---
+  const patLen = Math.max(8, Math.min(params.patternLength || 20, Math.floor(candles.length * 0.45) || 8));
+  const outLen = Math.max(4, Math.min(params.outcomeLength || 10, Math.floor(candles.length * 0.25) || 4));
+  const twins: Array<{ rank: number; similarityPct: number; timestamp: string; outcomeR: number; reactionSummary: string }> = [];
+
+  if (candles.length >= patLen + outLen + 6) {
+    const queryVec = candles.slice(-patLen).map((c) => (c.open > 0 ? (c.close - c.open) / Math.max(atr14, 1e-9) : 0));
+    const qNorm = Math.sqrt(queryVec.reduce((s, v) => s + v * v, 0)) || 1;
+    const candidates: Array<{ idx: number; sim: number; outcomeR: number }> = [];
+
+    for (let start = 0; start <= candles.length - patLen - outLen - 2; start++) {
+      const win = candles.slice(start, start + patLen).map((c) => (c.open > 0 ? (c.close - c.open) / Math.max(atr14, 1e-9) : 0));
+      const wNorm = Math.sqrt(win.reduce((s, v) => s + v * v, 0)) || 1;
+      const dot = win.reduce((s, v, k) => s + v * queryVec[k], 0);
+      const cosine = dot / (qNorm * wNorm);
+      const simPct = Math.round(Math.max(40, Math.min(97, (cosine + 1) * 48 + 2)));
+      const anchorBar = candles[start + patLen - 1];
+      const endBar = candles[start + patLen + outLen - 1];
+      const outcomeR = Number(((endBar.close - anchorBar.close) / Math.max(atr14 * 1.15, 1e-9)).toFixed(2));
+      candidates.push({ idx: start + patLen - 1, sim: simPct, outcomeR });
+    }
+
+    candidates.sort((a, b) => b.sim - a.sim);
+    const chosenIndices: number[] = [];
+    for (const cand of candidates) {
+      if (chosenIndices.every((idx) => Math.abs(idx - cand.idx) >= 5)) {
+        chosenIndices.push(cand.idx);
+        const cBar = candles[cand.idx];
+        const dirWord = cand.outcomeR >= 0 ? 'bullish expansion' : 'bearish displacement';
+        twins.push({
+          rank: twins.length + 1,
+          similarityPct: cand.sim,
+          timestamp: formatCandleTs(cBar),
+          outcomeR: cand.outcomeR,
+          reactionSummary: `${cand.outcomeR >= 0 ? '+' : ''}${cand.outcomeR}R ${dirWord} after ${cBar.close >= ema20 ? 'discount' : 'premium'} rebalance`,
+        });
+        if (twins.length >= 3) break;
+      }
+    }
+  }
+
+  const winCount = twins.filter((t) => t.outcomeR > 0).length;
+  const twinWinRate = twins.length > 0 ? Number(((winCount / twins.length) * 100).toFixed(1)) : Number(Math.max(50, Math.max(bullishPct, bearishPct)).toFixed(1));
+  const avgRMultiple = twins.length > 0
+    ? Number((twins.reduce((s, t) => s + Math.abs(t.outcomeR), 0) / twins.length).toFixed(2))
+    : Number((proximity.riskRewardRatio || 2.5).toFixed(2));
+  const maxDdAtr = Number(Math.max(0.35, Math.min(1.9, (curBarRange / Math.max(atr14, 1e-9)) * 0.72)).toFixed(2));
+  const profitFactor = twins.length > 0
+    ? Number(
+        Math.min(
+          4.8,
+          Math.max(
+            1.1,
+            twins.filter((t) => t.outcomeR > 0).reduce((s, t) => s + t.outcomeR, 0.5) /
+              Math.max(0.4, Math.abs(twins.filter((t) => t.outcomeR <= 0).reduce((s, t) => s + t.outcomeR, -0.4)))
+          )
+        ).toFixed(2)
+      )
+    : Number(Math.max(1.4, (bullishPct / Math.max(25, bearishPct)) * 1.4).toFixed(2));
+
+  const premiumPct = Math.round(((livePrice - swingLow) / Math.max(span, 1e-9)) * 100);
+  const premZone = premiumPct >= 55 ? `PREMIUM (${premiumPct}%)` : premiumPct <= 45 ? `DISCOUNT (${premiumPct}%)` : `EQUILIBRIUM (${premiumPct}%)`;
+  const overlappingFvg = finalFvgs.find((f) => livePrice >= f.low - atr14 * 0.35 && livePrice <= f.high + atr14 * 0.35);
+
+  const entryChecklist: Array<{ label: string; status: 'CONFIRMED' | 'ACTIVE' | 'PENDING' | 'UNMET'; detail: string }> = [
+    {
+      label: `${sweepSide === 'SELL_SIDE' ? 'Sell-side' : 'Buy-side'} liquidity sweep`,
+      status: stopHunts.length > 0 || sweepCandlesAgo <= 8 ? 'CONFIRMED' : 'PENDING',
+      detail: `${sweepPrice.toFixed(dec)} (${sweepCandlesAgo}c)`,
+    },
+    {
+      label: 'Premium / Discount alignment',
+      status: premiumPct >= 55 || premiumPct <= 45 ? 'CONFIRMED' : 'ACTIVE',
+      detail: premZone,
+    },
+    {
+      label: 'Unmitigated FVG proximity',
+      status: overlappingFvg ? 'ACTIVE' : finalFvgs.length > 0 ? 'PENDING' : 'UNMET',
+      detail: overlappingFvg ? `${overlappingFvg.side.replace('_', ' ')} (${overlappingFvg.low.toFixed(dec)})` : finalFvgs.length > 0 ? `${finalFvgs.length} active zones` : 'NONE ACTIVE',
+    },
+    {
+      label: `${tf.toUpperCase()} close vs EMA20 anchor`,
+      status: livePrice >= ema20 ? 'CONFIRMED' : 'PENDING',
+      detail: `${livePrice.toFixed(dec)} vs ${ema20.toFixed(dec)}`,
+    },
+  ];
+
+  const confirmationLog: Array<{ timestamp: string; event: string; tone: 'emerald' | 'rose' | 'purple' }> = [];
+  if (stopHunts.length > 0) {
+    const latestHunt = stopHunts[stopHunts.length - 1];
+    confirmationLog.push({
+      timestamp: latestHunt.timestamp,
+      event: `${latestHunt.side === 'SSL_HUNT' ? 'Sell-Side Sweep' : 'Buy-Side Sweep'} @ ${latestHunt.level.toFixed(dec)}`,
+      tone: latestHunt.side === 'SSL_HUNT' ? 'emerald' : 'rose',
+    });
+  }
+  if (finalFvgs.length > 0) {
+    const latestFvg = finalFvgs[finalFvgs.length - 1];
+    confirmationLog.push({
+      timestamp: lastConfirmedTime,
+      event: `${latestFvg.side === 'BULLISH_FVG' ? 'Bullish FVG' : 'Bearish FVG'} [${latestFvg.low.toFixed(dec)} - ${latestFvg.high.toFixed(dec)}]`,
+      tone: 'purple',
+    });
+  }
+  confirmationLog.push({
+    timestamp: lastConfirmedTime,
+    event: structureSummary,
+    tone: bullishPct >= 55 ? 'emerald' : 'rose',
+  });
+
+  const nowHourUtc = new Date(lastTs).getUTCHours();
+  const activeSession =
+    nowHourUtc >= 12 && nowHourUtc < 16
+      ? 'London / NY Overlap'
+      : nowHourUtc >= 7 && nowHourUtc < 16
+      ? 'London Killzone'
+      : nowHourUtc >= 13 && nowHourUtc < 21
+      ? 'New York Session'
+      : 'Asia / Tokyo Session';
+  const upperWicks = recentWindow.map((c) => c.high - Math.max(c.open, c.close));
+  const lowerWicks = recentWindow.map((c) => Math.min(c.open, c.close) - c.low);
+  const avgUpWick = upperWicks.reduce((a, b) => a + b, 0) / Math.max(1, upperWicks.length);
+  const avgDnWick = lowerWicks.reduce((a, b) => a + b, 0) / Math.max(1, lowerWicks.length);
+  const wickRejectionBias: 'UPPER_SUPPLY' | 'LOWER_DEMAND' | 'BALANCED' =
+    avgUpWick > avgDnWick * 1.25 ? 'UPPER_SUPPLY' : avgDnWick > avgUpWick * 1.25 ? 'LOWER_DEMAND' : 'BALANCED';
+  const avgBarRangeAtr = Number(
+    (
+      barRanges.slice(-10).reduce((a, b) => a + b, 0) /
+      Math.max(1, Math.min(10, barRanges.length) * Math.max(atr14, 1e-9))
+    ).toFixed(2)
+  );
+
+  // HTF & LTF Execution Zones for Vision Atlas
+  const htfBias: 'BULLISH' | 'BEARISH' | 'NEUTRAL' =
+    ema20 > ema50 && bullishPct >= 55 ? 'BULLISH' : ema20 < ema50 && bearishPct >= 55 ? 'BEARISH' : 'NEUTRAL';
+  const ltfBias: 'BULLISH' | 'BEARISH' | 'NEUTRAL' =
+    livePrice > ema20 ? 'BULLISH' : livePrice < ema20 ? 'BEARISH' : 'NEUTRAL';
+
   return {
     symbol: sym,
     timeframe: tf.toUpperCase(),
     priceDecimals: dec,
     livePrice,
+    hasLiveData,
+    isSyntheticData,
     atr14,
     rsi14,
     ema20,
@@ -375,6 +730,68 @@ export function computeLiveVisionAtlasSnapshot(params: {
     liquidityWalls,
     zones,
     proximity,
+    liquidityDetail: {
+      swingHighs: fractalHighs.slice(-3),
+      swingLows: fractalLows.slice(-3),
+      equalHighs: equalHighs.slice(-3),
+      equalLows: equalLows.slice(-3),
+      restingBsl: bslWallPx,
+      restingSsl: sslWallPx,
+      recentStopHunts: stopHunts.slice(-3),
+      fairValueGaps: finalFvgs,
+      drawOnLiquidityTarget: {
+        side: dolSide,
+        price: dolPrice,
+        distancePct: dolDistPct,
+        rationale: `${dolSide === 'BSL' ? 'Buy-Side' : 'Sell-Side'} external pool at ${dolPrice.toFixed(dec)} (${dolDistPct >= 0 ? '+' : ''}${dolDistPct}%)`,
+      },
+    },
+    quantDetail: {
+      volatilityRegime,
+      realizedVolPct,
+      hurstExponent,
+      zScore20,
+      bbKcSqueeze,
+      atrPercentile,
+      stepDriftPerBar: roundP(atr14 * 0.45),
+    },
+    marketDnaDetail: {
+      historicalTwins: twins,
+      entryChecklist,
+      stats: {
+        winRatePct: twinWinRate,
+        avgRMultiple,
+        maxDrawdownAtr: maxDdAtr,
+        profitFactor,
+        sampleCount: twins.length,
+      },
+      confirmationLog,
+      sessionFingerprint: {
+        activeSession,
+        avgBarRangeAtr,
+        wickRejectionBias,
+      },
+    },
+    visionAtlasZones: {
+      htfBias,
+      ltfBias,
+      htfZones: [
+        { label: 'HTF Supply / BSL Ceiling', low: obSupplyPx, high: bslWallPx, kind: 'SUPPLY' },
+        { label: 'HTF Golden Pocket (0.618-0.786)', low: fib618, high: fib786, kind: 'FIB_OTE' },
+        { label: 'HTF Demand / SSL Floor', low: sslWallPx, high: obDemandPx, kind: 'DEMAND' },
+      ],
+      ltfZones: [
+        { label: 'LTF Execution Trigger', low: entryMin, high: entryMax, kind: 'ENTRY' },
+        ...(finalFvgs.length > 0
+          ? finalFvgs.slice(-2).map((f) => ({
+              label: f.side === 'BULLISH_FVG' ? 'LTF Bullish FVG' : 'LTF Bearish FVG',
+              low: f.low,
+              high: f.high,
+              kind: f.side,
+            }))
+          : [{ label: 'LTF Caution Buffer', low: cautionMin, high: cautionMax, kind: 'CAUTION' }]),
+      ],
+    },
     quantum: {
       horizonCandles,
       horizonLabel: formatHorizonDuration(horizonCandles, tf),
@@ -394,7 +811,9 @@ export function computeLiveVisionAtlasSnapshot(params: {
       hardResistanceTouchOdds,
     },
     marketDna: {
-      similarityScore: Math.min(96, Math.max(61, Math.round(70 + convictionGap * 0.8))),
+      similarityScore: twins.length > 0
+        ? twins[0].similarityPct
+        : Math.min(96, Math.max(61, Math.round(70 + convictionGap * 0.8))),
       matchedRegime: bullishPct >= 58 ? 'Bullish Expansion Fractal' : bearishPct >= 58 ? 'Bearish Markdown Fractal' : 'Range Mean-Reversion',
       goldenPocketLow: fib618,
       goldenPocketHigh: fib786,

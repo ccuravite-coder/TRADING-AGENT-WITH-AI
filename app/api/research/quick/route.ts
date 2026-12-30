@@ -20,19 +20,27 @@ export async function GET(req: NextRequest) {
       entry: snapshot.brief.pricing.currentPrice,
       stopLoss: snapshot.brief.pricing.currentPrice,
       takeProfit1: snapshot.brief.pricing.currentPrice,
-      fallbackThesis: snapshot.summary,
+      fallbackThesis: 'AI_UNAVAILABLE',
     });
 
+    const isPowered = geminiQuick.geminiPowered;
     return NextResponse.json({
       success: true,
+      tier: 'TIER_2_LIVE_GEMINI_AI',
       ...snapshot,
-      summary: geminiQuick.geminiPowered ? geminiQuick.data.executiveThesis : snapshot.summary,
+      quickSignal: isPowered ? snapshot.quickSignal : 'NEUTRAL_CAUTION',
+      quickGrade: isPowered ? snapshot.quickGrade : 'F',
+      noTrade: !isPowered,
+      summary: isPowered
+        ? geminiQuick.data.executiveThesis
+        : `FAIL-CLOSED NO_TRADE (AI_UNAVAILABLE): ${geminiQuick.error || 'Live Gemini API key required for Tier 2 research.'}`,
       geminiTelemetry: {
         geminiPowered: geminiQuick.geminiPowered,
         model: geminiQuick.model,
         interactionId: geminiQuick.interactionId,
         latencyMs: geminiQuick.latencyMs,
         usage: geminiQuick.usage,
+        error: geminiQuick.error,
       },
     });
   } catch (err: any) {
@@ -61,19 +69,27 @@ export async function POST(req: NextRequest) {
       entry: snapshot.brief.pricing.currentPrice,
       stopLoss: snapshot.brief.pricing.currentPrice,
       takeProfit1: snapshot.brief.pricing.currentPrice,
-      fallbackThesis: snapshot.summary,
+      fallbackThesis: 'AI_UNAVAILABLE',
     });
 
+    const isPowered = geminiQuick.geminiPowered;
     return NextResponse.json({
       success: true,
+      tier: 'TIER_2_LIVE_GEMINI_AI',
       ...snapshot,
-      summary: geminiQuick.geminiPowered ? geminiQuick.data.executiveThesis : snapshot.summary,
+      quickSignal: isPowered ? snapshot.quickSignal : 'NEUTRAL_CAUTION',
+      quickGrade: isPowered ? snapshot.quickGrade : 'F',
+      noTrade: !isPowered,
+      summary: isPowered
+        ? geminiQuick.data.executiveThesis
+        : `FAIL-CLOSED NO_TRADE (AI_UNAVAILABLE): ${geminiQuick.error || 'Live Gemini API key required for Tier 2 research.'}`,
       geminiTelemetry: {
         geminiPowered: geminiQuick.geminiPowered,
         model: geminiQuick.model,
         interactionId: geminiQuick.interactionId,
         latencyMs: geminiQuick.latencyMs,
         usage: geminiQuick.usage,
+        error: geminiQuick.error,
       },
     });
   } catch (err: any) {

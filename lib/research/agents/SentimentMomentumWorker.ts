@@ -11,6 +11,7 @@ import { communityChatEngine } from '../CommunityChatEngine';
 import { roundAssetPrice } from '../LiveChartTelemetryService';
 import { realTimeNewsEngine } from '../../newsEngine';
 import type { CurrencyPair } from '../../types';
+import { geminiBackendClient } from '../../ai/GeminiBackendClient';
 
 export class SentimentMomentumWorker {
   public async analyze(brief: DiscoveryBrief): Promise<SentimentAgentResult> {
@@ -111,23 +112,72 @@ export class SentimentMomentumWorker {
       (ofSnap && ofSnap.matchedAPlusCount > 0 ? 2 : 0) +
       (quantSnap && quantSnap.matchedAPlusCount > 0 ? 1 : 0);
 
-    // 2. Five Strictly Correlated 0-20 Sub-Scores (Live Chart Technicals + Live RSS News + Order Flow/Quant A+ Index)
-    const clampSub = (v: number) => Math.min(20, Math.max(3, Math.round(v)));
-    const newsScore = clampSub(12 + (liveArticles.length > 0 ? 2 : 0) + Math.round(newsToneScore * 5));
-    const socialScore = clampSub(10 + (velocityScore / 100) * 6 + Math.round(chatRatio * 3));
-    const analystsScore = clampSub(11 + buyRatio * 6);
-    const institutionalScore = clampSub(12 + aPlusMomAdj + (volSurge >= 1.15 ? 3 : volSurge >= 0.9 ? 1 : -1) + (hasWhaleTalk ? 2 : 0) + (basePrice >= ema20 ? 1 : -2));
-    const insiderShortScore = clampSub(11 + (squeezeBase / 20) + (bullBiasCombined >= 0 ? 2 : -2));
+    // 2. Server-side Live Gemini Sentiment & Momentum Analysis (Strict Tier 2 — Fails Closed if Unavailable)
+    const geminiSent = await geminiBackendClient.runSentimentMomentumAgent({
+      symbol: brief.symbol,
+      livePrice: basePrice,
+      rsi14,
+      macdHistogram: macdHist,
+      volumeSurgeRatio: volSurge,
+      atrPercent: atrPct,
+      rssHeadlines: liveArticles.map((a) => `${a.title} (${a.sentiment})`),
+      chatConsensus: transcript.consensusSentiment,
+      chatConsensusPct: consensusPct,
+    });
 
+    if (!geminiSent.geminiPowered) {
+      return {
+        agentName: 'Sentiment & Momentum Agent',
+        weight: 0.20,
+        status: 'FAILED',
+        newsToneScore: 0,
+        socialBuzzScore: 0,
+        wallStreetConsensus: {
+          ...wallStreetConsensus,
+          consensusRating: 'HOLD',
+        },
+        relativeStrengthVsSector,
+        institutionalActivity: {
+          ...institutionalActivity,
+          smartMoneyFlow: 'NEUTRAL',
+        },
+        insiderActivity,
+        shortInterest,
+        subScores: { news: 0, social: 0, analysts: 0, institutional: 0, insiderShort: 0 },
+        totalScore: 0,
+        keyInsights: [`FAIL-CLOSED: ${geminiSent.error || 'Live Gemini API unavailable for Sentiment & Momentum Agent.'}`],
+        geminiTelemetry: {
+          geminiPowered: false,
+          model: geminiSent.model,
+          latencyMs: geminiSent.latencyMs,
+          totalTokens: 0,
+          error: geminiSent.error,
+        },
+      };
+    }
+
+    const aiSent = geminiSent.data;
+    const clampAi = (v: number | undefined, fallbackVal: number) =>
+      Math.min(20, Math.max(0, Math.round(typeof v === 'number' && Number.isFinite(v) ? v : fallbackVal)));
+
+    const newsScore = clampAi(aiSent.subScores?.news, 12);
+    const socialScore = clampAi(aiSent.subScores?.social, 12);
+    const analystsScore = clampAi(aiSent.subScores?.analysts, 12);
+    const institutionalScore = clampAi(aiSent.subScores?.institutional, 12);
+    const insiderShortScore = clampAi(aiSent.subScores?.insiderShort, 12);
     const totalScore = newsScore + socialScore + analystsScore + institutionalScore + insiderShortScore;
 
-    const topHeadline = liveArticles[0]?.title || messages[0]?.text || 'Monitoring live price action and news wires.';
+    wallStreetConsensus.consensusRating = aiSent.consensusRating || wallStreetConsensus.consensusRating;
+    institutionalActivity.smartMoneyFlow = aiSent.smartMoneyFlow || institutionalActivity.smartMoneyFlow;
+    const finalNewsTone = Number(
+      Math.max(-1, Math.min(1, typeof aiSent.newsToneScore === 'number' ? aiSent.newsToneScore : newsToneScore)).toFixed(2)
+    );
 
     return {
       agentName: 'Sentiment & Momentum Agent',
       weight: 0.20,
       status: 'SUCCESS',
-      newsToneScore,
+      newsToneScore: finalNewsTone,
       socialBuzzScore,
       wallStreetConsensus,
       relativeStrengthVsSector,
@@ -142,16 +192,17 @@ export class SentimentMomentumWorker {
         insiderShort: insiderShortScore,
       },
       totalScore,
-      keyInsights: [
-        `Room & Wire Sentiment: ${transcript.consensusSentiment} (${buySignals} Bullish vs ${sellSignals} Bearish signals across chat & ${liveArticles.length} RSS headlines, ${consensusPct}% room consensus).`,
-        `Volume & Engagement: Live volume surge ${volSurge}x with ${velocityScore}/100 chat cadence.`,
-        `Order-Flow Commentary: ${institutionalActivity.fiiDiiNetBias}`,
-        ...(ofSnap || qMom
-          ? [`A+ Order Flow & Quant Regimes: ${ofSnap?.summary || 'OrderFlow'} | Z-Score=${qMom?.zScore20 ?? 0} (${qMom?.regime || 'EQUILIBRIUM'}), Squeeze=${qMom?.isVolatilitySqueeze ? 'ACTIVE' : 'NORMAL'}.`]
-          : []),
-        `Latest Wire/Room Context: "${topHeadline.slice(0, 110)}"`,
-        `Momentum Volatility Score: ${shortInterest.shortSqueezeScore}/100 (${shortInterest.squeezeRisk}) grounded strictly in ATR% (${atrPct}%) and RSI-14 (${rsi14}).`,
-      ],
+      keyInsights:
+        aiSent.keyInsights && aiSent.keyInsights.length > 0
+          ? aiSent.keyInsights
+          : [`Gemini Sentiment & Tape Synthesis: ${aiSent.smartMoneyFlow} | Rating ${aiSent.consensusRating}`],
+      geminiTelemetry: {
+        geminiPowered: true,
+        model: geminiSent.model,
+        interactionId: geminiSent.interactionId,
+        latencyMs: geminiSent.latencyMs,
+        totalTokens: geminiSent.usage.totalTokens,
+      },
     };
   }
 }
